@@ -31,7 +31,8 @@
       "packages/tools-manager",
       "packages/mythemes",
       "packages/xai-supergrok",
-      "packages/usage-bar"
+      "packages/usage-bar",
+      "packages/web-tools"
     ]
   },
   "private": true,

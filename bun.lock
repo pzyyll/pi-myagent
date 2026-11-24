@@ -70,6 +70,14 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
+    "packages/web-tools": {
+      "name": "@myagent/web-tools",
+      "version": "0.1.0",
+      "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*",
+        "typebox": "*",
+      },
+    },
     "packages/xai-supergrok": {
       "name": "@myagent/xai-supergrok",
       "version": "0.1.0",
@@ -181,6 +189,8 @@
     "@myagent/tools-manager": ["@myagent/tools-manager@workspace:packages/tools-manager"],
 
     "@myagent/usage-bar": ["@myagent/usage-bar@workspace:packages/usage-bar"],
+
+    "@myagent/web-tools": ["@myagent/web-tools@workspace:packages/web-tools"],
 
     "@myagent/xai-supergrok": ["@myagent/xai-supergrok@workspace:packages/xai-supergrok"],
 

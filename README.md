@@ -14,6 +14,7 @@ Each subpackage in `packages/` is independently installable via `pi install <pat
 | [`@myagent/system-prompts`](packages/system-prompts)       | extension | Appends Mr. Julian's developer instructions to the Pi system prompt.                                |
 | [`@myagent/ssh-remote`](packages/ssh-remote)               | extension | Runs read/write/edit/bash tools on a remote machine via SSH (`--ssh` flag).                         |
 | [`@myagent/tools-manager`](packages/tools-manager)         | extension | Adds a `/tools-manager` TUI for interactively enabling and disabling active tools.                  |
+| [`@myagent/web-tools`](packages/web-tools)                 | extension | Provides `web_search` and `web_fetch` through the DeepSeek Search and Fetch APIs.                   |
 | [`@myagent/ansi-themes`](packages/ansi-themes)             | theme     | Dark and light themes that follow the terminal's ANSI palette.                                      |
 
 See each package's `README.md` for configuration and usage details.
@@ -42,5 +43,6 @@ pi install ./packages/responsive-footer
 pi install ./packages/ssh-remote
 pi install ./packages/system-prompts
 pi install ./packages/tools-manager
+pi install ./packages/web-tools
 pi install ./packages/ansi-themes
 ```
