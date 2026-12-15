@@ -1,76 +1,112 @@
-// ABOUTME: Replaces Pi's footer so usage-bar and other statuses wrap on narrow terminals.
-// ABOUTME: Keeps the official usage stats and adds a system-prompt estimate as S5.2k.
+// ABOUTME: Replicates Pi's native footer (stats left, model right) with two additions: avg tok/s first, S* system-prompt estimate second.
+// ABOUTME: Keeps usage-bars on its own line and wraps other extension statuses so they stay visible on narrow terminals.
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const USAGE_BARS_STATUS_KEYS = new Set(["usage-bars", "pi-usage-bars"]);
 const CHARS_PER_TOKEN = 4;
 const SYSTEM_PROMPT_STAT_PREFIX = "S";
 
-function stripAnsi(text: string): string {
-  return text.replace(ANSI_RE, "");
+export interface FooterUsageLike {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: { total: number };
 }
 
-function charWidth(char: string): number {
-  const codePoint = char.codePointAt(0) ?? 0;
-
-  if (codePoint === 0) return 0;
-  if (codePoint < 32 || (codePoint >= 0x7f && codePoint < 0xa0)) return 0;
-  if (codePoint >= 0x300 && codePoint <= 0x36f) return 0;
-  if (codePoint >= 0xfe00 && codePoint <= 0xfe0f) return 0;
-  if (codePoint === 0x200d) return 0;
-
-  return codePoint >= 0x1100 &&
-    (codePoint <= 0x115f ||
-      codePoint === 0x2329 ||
-      codePoint === 0x232a ||
-      (codePoint >= 0x2e80 && codePoint <= 0xa4cf && codePoint !== 0x303f) ||
-      (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
-      (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
-      (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
-      (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
-      (codePoint >= 0xff00 && codePoint <= 0xff60) ||
-      (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
-      (codePoint >= 0x1f300 && codePoint <= 0x1faff) ||
-      (codePoint >= 0x20000 && codePoint <= 0x3fffd))
-    ? 2
-    : 1;
+/** Minimal structural view of a session entry, matching what the native footer reads. */
+export interface FooterEntryLike {
+  type: string;
+  message?: { role: string; usage?: FooterUsageLike };
+  usage?: FooterUsageLike;
+  thinkingLevel?: string;
 }
 
-function visibleWidth(text: string): number {
-  let width = 0;
-  for (const char of Array.from(stripAnsi(text))) {
-    width += charWidth(char);
-  }
-  return width;
+export interface UsageTotalsLike {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: number;
+  latestCacheHitRate?: number;
 }
 
-function truncateToWidth(text: string, width: number, ellipsis = "..."): string {
-  if (visibleWidth(text) <= width) return text;
-  if (width <= 0) return "";
+export interface FooterRenderEnv {
+  entries: readonly FooterEntryLike[];
+  /** Precomputed totals (native口径）; computed from entries when omitted. */
+  totals?: UsageTotalsLike;
+  cwd: string;
+  home: string | undefined;
+  gitBranch: string | null;
+  sessionName: string | undefined;
+  model: { id: string; provider: string; reasoning?: boolean; contextWindow?: number } | undefined;
+  providerCount: number;
+  thinkingLevel: string | undefined;
+  contextUsage: { percent: number | null; contextWindow?: number } | undefined;
+  autoCompaction: boolean;
+  usingSubscription: boolean;
+  systemPrompt: string;
+  tokPerSecond: number | undefined;
+  theme: { fg(color: string, text: string): string };
+}
 
-  const target = Math.max(0, width - visibleWidth(ellipsis));
-  let output = "";
-  let used = 0;
+export function computeUsageTotals(entries: readonly FooterEntryLike[]): UsageTotalsLike {
+  const totals: UsageTotalsLike = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  const add = (u: FooterUsageLike) => {
+    totals.input += u.input;
+    totals.output += u.output;
+    totals.cacheRead += u.cacheRead;
+    totals.cacheWrite += u.cacheWrite;
+    totals.cost += u.cost.total;
+  };
 
-  for (let i = 0; i < text.length;) {
-    const ansi = text.slice(i).match(/^\x1b\[[0-?]*[ -/]*[@-~]/);
-    if (ansi) {
-      output += ansi[0];
-      i += ansi[0].length;
-      continue;
+  for (const entry of entries) {
+    if (entry.type === "usage" && entry.usage) {
+      add(entry.usage);
+    } else if (entry.type === "message" && entry.message?.role === "assistant" && entry.message.usage) {
+      add(entry.message.usage);
+      const u = entry.message.usage;
+      const promptTokens = u.input + u.cacheRead + u.cacheWrite;
+      totals.latestCacheHitRate = promptTokens > 0 ? (u.cacheRead / promptTokens) * 100 : undefined;
+    } else if (entry.type === "message" && entry.message?.role === "toolResult" && entry.message.usage) {
+      add(entry.message.usage);
+    } else if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.usage) {
+      add(entry.usage);
     }
+  }
+  return totals;
+}
 
-    const char = Array.from(text.slice(i))[0];
-    const charDisplayWidth = charWidth(char);
-    if (used + charDisplayWidth > target) break;
-    output += char;
-    used += charDisplayWidth;
-    i += char.length;
+export class TokRateTracker {
+  private outputTokens = 0;
+  private generationMs = 0;
+  private startedAt: number | null = null;
+
+  start(nowMs: number): void {
+    if (this.startedAt === null) this.startedAt = nowMs;
   }
 
-  return output + ellipsis;
+  finish(nowMs: number, outputTokens: number): void {
+    if (this.startedAt === null) return;
+    const elapsed = nowMs - this.startedAt;
+    this.startedAt = null;
+    if (elapsed <= 0) return;
+    this.generationMs += elapsed;
+    this.outputTokens += Math.max(0, outputTokens);
+  }
+
+  reset(): void {
+    this.outputTokens = 0;
+    this.generationMs = 0;
+    this.startedAt = null;
+  }
+
+  rate(): number | undefined {
+    if (this.generationMs <= 0 || this.outputTokens <= 0) return undefined;
+    return this.outputTokens / (this.generationMs / 1000);
+  }
 }
 
 function sanitizeStatusText(text: string): string {
@@ -80,56 +116,28 @@ function sanitizeStatusText(text: string): string {
     .trim();
 }
 
-function wrapStatusItems(items: string[], width: number): string[] {
+export function wrapStatusItems(items: string[], width: number): string[] {
   if (width <= 0) return [];
 
   const lines: string[] = [];
   let line = "";
-  let lineWidth = 0;
-
-  const pushLine = () => {
-    lines.push(line);
-    line = "";
-    lineWidth = 0;
-  };
-
-  const appendText = (text: string) => {
-    for (let i = 0; i < text.length;) {
-      const ansi = text.slice(i).match(/^\x1b\[[0-?]*[ -/]*[@-~]/);
-      if (ansi) {
-        line += ansi[0];
-        i += ansi[0].length;
-        continue;
-      }
-
-      const char = Array.from(text.slice(i))[0];
-      const nextWidth = charWidth(char);
-      if (nextWidth > 0 && lineWidth > 0 && lineWidth + nextWidth > width) {
-        pushLine();
-      }
-
-      line += char;
-      lineWidth += nextWidth;
-      i += char.length;
-    }
-  };
-
   for (const item of items) {
     if (!item) continue;
-
-    const separator = lineWidth > 0 ? "  " : "";
-    const itemWidth = visibleWidth(item);
-    const separatorWidth = visibleWidth(separator);
-
-    if (lineWidth > 0 && lineWidth + separatorWidth + itemWidth > width) {
-      pushLine();
-    } else if (separator) {
-      appendText(separator);
+    if (visibleWidth(item) > width) {
+      if (line) {
+        lines.push(line);
+        line = "";
+      }
+      lines.push(truncateToWidth(item, width, "..."));
+    } else if (!line) {
+      line = item;
+    } else if (visibleWidth(line) + 2 + visibleWidth(item) <= width) {
+      line += `  ${item}`;
+    } else {
+      lines.push(line);
+      line = item;
     }
-
-    appendText(item);
   }
-
   if (line || lines.length === 0) lines.push(line);
   return lines;
 }
@@ -160,119 +168,131 @@ function formatCwdForFooter(cwd: string, home: string | undefined): string {
   return relativeToHome === "" ? "~" : `~${sep}${relativeToHome}`;
 }
 
-function renderDefaultFooterLines(ctx: any, theme: any, footerData: any, width: number): string[] {
-  let totalInput = 0;
-  let totalOutput = 0;
-  let totalCacheRead = 0;
-  let totalCacheWrite = 0;
-  let totalCost = 0;
-  let latestCacheHitRate: number | undefined;
-  let thinkingLevel: string | undefined;
+/** Native footer two-line render (pwd + stats/model), with tok/s and S prepended to stats. */
+export function renderFooterLines(env: FooterRenderEnv, width: number): string[] {
+  const theme = env.theme;
+  const totals = env.totals ?? computeUsageTotals(env.entries);
 
-  for (const entry of ctx.sessionManager.getEntries()) {
-    if (entry.type === "message" && entry.message.role === "assistant") {
-      totalInput += entry.message.usage.input;
-      totalOutput += entry.message.usage.output;
-      totalCacheRead += entry.message.usage.cacheRead;
-      totalCacheWrite += entry.message.usage.cacheWrite;
-      totalCost += entry.message.usage.cost.total;
+  let pwd = formatCwdForFooter(env.cwd, env.home);
+  if (env.gitBranch) pwd = `${pwd} (${env.gitBranch})`;
+  if (env.sessionName) pwd = `${pwd} • ${env.sessionName}`;
 
-      const latestPromptTokens =
-        entry.message.usage.input + entry.message.usage.cacheRead + entry.message.usage.cacheWrite;
-      latestCacheHitRate =
-        latestPromptTokens > 0 ? (entry.message.usage.cacheRead / latestPromptTokens) * 100 : undefined;
-    } else if (entry.type === "thinking_level_change") {
-      thinkingLevel = entry.thinkingLevel;
-    }
-  }
-
-  let pwd = formatCwdForFooter(ctx.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE);
-
-  const branch = footerData.getGitBranch();
-  if (branch) pwd = `${pwd} (${branch})`;
-
-  const sessionName = ctx.sessionManager.getSessionName();
-  if (sessionName) pwd = `${pwd} • ${sessionName}`;
-
-  const contextUsage = ctx.getContextUsage();
-  const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+  const contextUsage = env.contextUsage;
+  const contextWindow = contextUsage?.contextWindow ?? env.model?.contextWindow ?? 0;
   const contextPercentValue = contextUsage?.percent ?? 0;
-  const autoIndicator = ctx.session?.autoCompactionEnabled === false ? "" : " (auto)";
+  const autoIndicator = env.autoCompaction ? " (auto)" : "";
   const contextPercentDisplay =
     contextUsage?.percent === null
       ? `?/${formatTokens(contextWindow)}${autoIndicator}`
       : `${contextPercentValue.toFixed(1)}%/${formatTokens(contextWindow)}${autoIndicator}`;
 
-  let contextPercent = contextPercentDisplay;
-  if (contextPercentValue > 90) contextPercent = theme.fg("error", contextPercentDisplay);
-  else if (contextPercentValue > 70) contextPercent = theme.fg("warning", contextPercentDisplay);
-
-  const modelName = ctx.model?.id || "no-model";
-  let modelSide = modelName;
-  if (ctx.model?.reasoning) {
-    const displayedThinkingLevel = thinkingLevel || "off";
-    modelSide =
-      displayedThinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${displayedThinkingLevel}`;
-  }
-
-  if (footerData.getAvailableProviderCount() > 1 && ctx.model) {
-    modelSide = `(${ctx.model.provider}) ${modelSide}`;
-  }
+  let contextPercentStr = contextPercentDisplay;
+  if (contextPercentValue > 90) contextPercentStr = theme.fg("error", contextPercentDisplay);
+  else if (contextPercentValue > 70) contextPercentStr = theme.fg("warning", contextPercentDisplay);
 
   const statsParts: string[] = [];
-  const systemPrompt = typeof ctx.getSystemPrompt === "function" ? ctx.getSystemPrompt() : "";
-  if (systemPrompt) {
-    statsParts.push(`${SYSTEM_PROMPT_STAT_PREFIX}${formatTokens(estimateTokens(systemPrompt))}`);
+  if (env.tokPerSecond !== undefined) statsParts.push(`${Math.round(env.tokPerSecond)} tok/s`);
+  if (env.systemPrompt) {
+    statsParts.push(`${SYSTEM_PROMPT_STAT_PREFIX}${formatTokens(estimateTokens(env.systemPrompt))}`);
   }
-  if (totalInput) statsParts.push(`↑${formatTokens(totalInput)}`);
-  if (totalOutput) statsParts.push(`↓${formatTokens(totalOutput)}`);
-  if (totalCacheRead) statsParts.push(`R${formatTokens(totalCacheRead)}`);
-  if (totalCacheWrite) statsParts.push(`W${formatTokens(totalCacheWrite)}`);
-  if ((totalCacheRead > 0 || totalCacheWrite > 0) && latestCacheHitRate !== undefined) {
-    statsParts.push(`CH${latestCacheHitRate.toFixed(1)}%`);
+  if (totals.input) statsParts.push(`↑${formatTokens(totals.input)}`);
+  if (totals.output) statsParts.push(`↓${formatTokens(totals.output)}`);
+  if (totals.cacheRead) statsParts.push(`R${formatTokens(totals.cacheRead)}`);
+  if (totals.cacheWrite) statsParts.push(`W${formatTokens(totals.cacheWrite)}`);
+  if ((totals.cacheRead > 0 || totals.cacheWrite > 0) && totals.latestCacheHitRate !== undefined) {
+    statsParts.push(`CH${totals.latestCacheHitRate.toFixed(1)}%`);
+  }
+  if (totals.cost || env.usingSubscription) {
+    statsParts.push(`$${totals.cost.toFixed(3)}${env.usingSubscription ? " (sub)" : ""}`);
+  }
+  statsParts.push(contextPercentStr);
+
+  let statsLeft = statsParts.join(" ");
+  if (visibleWidth(statsLeft) > width) statsLeft = truncateToWidth(statsLeft, width, "...");
+  const statsLeftWidth = visibleWidth(statsLeft);
+
+  const modelName = env.model?.id || "no-model";
+  let rightSideWithoutProvider = modelName;
+  if (env.model?.reasoning) {
+    const thinkingLevel = env.thinkingLevel || "off";
+    rightSideWithoutProvider =
+      thinkingLevel === "off" ? `${modelName} • thinking off` : `${modelName} • ${thinkingLevel}`;
   }
 
-  const usingSubscription = ctx.model ? ctx.modelRegistry.isUsingOAuth(ctx.model) : false;
-  if (totalCost || usingSubscription) {
-    statsParts.push(`$${totalCost.toFixed(3)}${usingSubscription ? " (sub)" : ""}`);
+  let rightSide = rightSideWithoutProvider;
+  if (env.providerCount > 1 && env.model) {
+    rightSide = `(${env.model.provider}) ${rightSideWithoutProvider}`;
+    if (statsLeftWidth + 2 + visibleWidth(rightSide) > width) rightSide = rightSideWithoutProvider;
   }
-  statsParts.push(contextPercent);
 
-  let usageSide = statsParts.join(" ");
-  if (visibleWidth(usageSide) > width) usageSide = truncateToWidth(usageSide, width, "...");
-
-  let displayModelSide = modelSide;
-  let footerLine = modelSide;
-  const modelSideWidth = visibleWidth(modelSide);
-  const usageSideWidth = visibleWidth(usageSide);
-
-  if (modelSideWidth + 2 + usageSideWidth <= width) {
-    footerLine = modelSide + " ".repeat(width - modelSideWidth - usageSideWidth) + usageSide;
+  let statsLine: string;
+  if (statsLeftWidth + 2 + visibleWidth(rightSide) <= width) {
+    const padding = " ".repeat(width - statsLeftWidth - visibleWidth(rightSide));
+    statsLine = statsLeft + padding + rightSide;
   } else {
-    const availableForUsage = width - modelSideWidth - 2;
-    if (availableForUsage > 0) {
-      const truncatedUsage = truncateToWidth(usageSide, availableForUsage, "...");
-      footerLine =
-        modelSide + " ".repeat(Math.max(2, width - modelSideWidth - visibleWidth(truncatedUsage))) + truncatedUsage;
-    } else if (modelSideWidth > width) {
-      displayModelSide = truncateToWidth(modelSide, width, "...");
-      footerLine = displayModelSide;
+    const availableForRight = width - statsLeftWidth - 2;
+    if (availableForRight > 0) {
+      const truncatedRight = truncateToWidth(rightSide, availableForRight, "");
+      const padding = " ".repeat(Math.max(0, width - statsLeftWidth - visibleWidth(truncatedRight)));
+      statsLine = statsLeft + padding + truncatedRight;
+    } else {
+      statsLine = statsLeft;
     }
   }
 
-  const dimModelSide = theme.fg("dim", displayModelSide);
-  const dimRemainder = theme.fg("dim", footerLine.slice(displayModelSide.length));
-
-  return [truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "...")), dimModelSide + dimRemainder];
+  const dimStatsLeft = theme.fg("dim", statsLeft);
+  const remainder = statsLine.slice(statsLeft.length);
+  const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
+  return [pwdLine, dimStatsLeft + theme.fg("dim", remainder)];
 }
 
 export default function (pi: ExtensionAPI) {
+  const tracker = new TokRateTracker();
+  let cachedTotals: { key: string; totals: UsageTotalsLike } | null = null;
+
+  pi.on("message_start", (event) => {
+    if (event.message.role === "assistant") tracker.start(Date.now());
+  });
+
+  pi.on("message_end", (event) => {
+    if (event.message.role === "assistant") tracker.finish(Date.now(), event.message.usage?.output ?? 0);
+  });
+
   pi.on("session_start", (_event, ctx) => {
+    tracker.reset();
+    cachedTotals = null;
     ctx.ui.setFooter((_tui, theme, footerData) => ({
       invalidate() {},
 
       render(width: number): string[] {
-        const lines = renderDefaultFooterLines(ctx, theme, footerData, width);
+        const entries = ctx.sessionManager.getEntries() as unknown as FooterEntryLike[];
+        const cacheKey = `${ctx.sessionManager.getSessionId()}|${ctx.sessionManager.getLeafId()}|${entries.length}`;
+        if (!cachedTotals || cachedTotals.key !== cacheKey) {
+          cachedTotals = { key: cacheKey, totals: computeUsageTotals(entries) };
+        }
+
+        const model = ctx.model;
+        const env: FooterRenderEnv = {
+          entries: [],
+          totals: cachedTotals.totals,
+          cwd: ctx.sessionManager.getCwd(),
+          home: process.env.HOME || process.env.USERPROFILE,
+          gitBranch: footerData.getGitBranch(),
+          sessionName: ctx.sessionManager.getSessionName(),
+          model: model
+            ? { id: model.id, provider: model.provider, reasoning: model.reasoning, contextWindow: model.contextWindow }
+            : undefined,
+          providerCount: footerData.getAvailableProviderCount(),
+          thinkingLevel: ctx.thinkingLevel,
+          contextUsage: ctx.getContextUsage(),
+          autoCompaction: pi.getSettings().compaction?.enabled ?? true,
+          usingSubscription: model ? model.provider === "kimi-coding" || ctx.modelRegistry.isUsingOAuth(model) : false,
+          systemPrompt: ctx.getSystemPrompt(),
+          tokPerSecond: tracker.rate(),
+          theme: theme as unknown as FooterRenderEnv["theme"],
+        };
+
+        const lines = renderFooterLines(env, width);
         const statusEntries = Array.from(footerData.getExtensionStatuses().entries()).sort(([a], [b]) =>
           a.localeCompare(b),
         );
