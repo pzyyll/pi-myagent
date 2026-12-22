@@ -5,6 +5,8 @@ import { usagePlugin } from "./plugin.ts";
 export const messages = usagePlugin.messages({
 	en: {
 		refresh: "Refresh",
+		expand: "Show all",
+		collapse: "Collapse",
 		unavailable: "Unavailable",
 		usageLink: "Details",
 		"sign-in": "Sign in again",
@@ -12,7 +14,11 @@ export const messages = usagePlugin.messages({
 		limited: "Rate limited",
 		credits: "Credits",
 		prepaid: "Prepaid",
-		reset: (h: number, m: number) => `Resets in ${h}h ${m}m`,
+		reset: (d: number, h: number, m: number) => {
+			if (d > 0) return `Resets in ${d}d${h > 0 ? ` ${h}h` : ""}`;
+			if (h > 0) return `Resets in ${h}h${m > 0 ? ` ${m}m` : ""}`;
+			return m > 0 ? `Resets in ${m}m` : "Resets now";
+		},
 		title: "Subscription usage",
 		"five-hour": "5 hours",
 		week: "Weekly",
@@ -24,6 +30,8 @@ export const messages = usagePlugin.messages({
 	},
 	zh: {
 		refresh: "刷新",
+		expand: "展开全部",
+		collapse: "收起",
 		unavailable: "暂不可用",
 		usageLink: "用量明细",
 		"sign-in": "请重新登录",
@@ -31,7 +39,11 @@ export const messages = usagePlugin.messages({
 		limited: "已限流",
 		credits: "积分",
 		prepaid: "预付余额",
-		reset: (h: number, m: number) => `${h} 小时 ${m} 分钟后重置`,
+		reset: (d: number, h: number, m: number) => {
+			if (d > 0) return `${d} 天${h > 0 ? ` ${h} 小时` : ""}后重置`;
+			if (h > 0) return `${h} 小时${m > 0 ? ` ${m} 分钟` : ""}后重置`;
+			return m > 0 ? `${m} 分钟后重置` : "即将重置";
+		},
 		title: "订阅用量",
 		"five-hour": "5 小时",
 		week: "每周",

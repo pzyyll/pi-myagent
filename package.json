@@ -6,8 +6,9 @@
 	"type": "module",
 	"exports": {
 		"./xai-supergrok/contract": "./xai-supergrok/contract.ts",
-		"./newapi/contract": "./newapi/contract.ts",
-		"./usage-bar/contract": "./usage-bar/contract.ts"
+		"./newapi-provider/contract": "./newapi-provider/contract.ts",
+		"./usage-bar/contract": "./usage-bar/contract.ts",
+		"./web-tools/contract": "./web-tools/contract.ts"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-roam": "1.11.0",
@@ -19,7 +20,7 @@
 		"typescript": "7.1.1-rc"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-roam": "^1.10.0"
+		"@earendil-works/pi-roam": "*"
 	},
 	"engines": {
 		"node": ">=26.15.1"
@@ -27,9 +28,10 @@
 	"chord": {
 		"plugins": [
 			"xai-supergrok",
-			"newapi",
+			"newapi-provider",
 			"usage-bar",
-			"ext-status"
+			"ext-status",
+			"web-tools"
 		]
 	}
 }

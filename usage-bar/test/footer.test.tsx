@@ -122,6 +122,8 @@ it("opens by keyboard, isolates failures and refreshes the active ring with the 
 	trigger.focus();
 	await page.user.keyboard("{Enter}");
 	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	assert.ok(!panel.textContent!.includes("Account codex"));
+	await page.user.click(await page.screen.findByRole("button", { name: "展开全部" }));
 	await page.screen.findByText("暂不可用");
 	assert.ok(panel.textContent!.indexOf("Account go") < panel.textContent!.indexOf("Account codex"));
 	assert.ok(!panel.textContent!.includes("Account other"));
@@ -180,6 +182,24 @@ it("keeps the left end of both Codex arcs filled at half quota", async () => {
 	);
 });
 
+it("opens a single ring at 12 o'clock and keeps the remainder on the left", async () => {
+	const { page } = await open(async (provider) => ({
+		kind: "usage",
+		session,
+		provider,
+		channel: "grok",
+		readAt: Date.now(),
+		windows: [{ id: "week", usedPercent: 50 }],
+	}));
+	const trigger = await page.screen.findByRole("button", { name: /剩余 50%/ });
+	const segment = trigger.querySelector("svg g");
+	const fill = segment?.querySelector("circle:last-child");
+	assert.equal(segment?.getAttribute("transform"), "rotate(-90 14 14)");
+	// Used half is the gap clockwise from 12. The remaining half ends at 12 and covers the left.
+	assert.equal(fill?.getAttribute("stroke-dasharray"), "180 180");
+	assert.equal(fill?.getAttribute("stroke-dashoffset"), "180");
+});
+
 it("links the OpenCode Go section to the official usage console", async () => {
 	const { page } = await open(async (provider) =>
 		provider === go
@@ -209,4 +229,61 @@ it("links the OpenCode Go section to the official usage console", async () => {
 	);
 	assert.ok(heading?.parentElement?.contains(link));
 	assert.equal(panel.querySelectorAll('a[href="https://opencode.ai/console"]').length, 1);
+});
+
+it("shows resets longer than a day in days and hours", async () => {
+	const now = Date.now();
+	const { page } = await open(async (provider) =>
+		provider === go
+			? {
+					kind: "usage",
+					session,
+					provider,
+					channel: "go",
+					readAt: now,
+					windows: [
+						{ id: "five-hour", usedPercent: 1, resetsAt: now + (4 * 60 + 17) * 60_000 },
+						{ id: "week", usedPercent: 7, resetsAt: now + (5 * 86_400 + 12 * 3_600 + 30 * 60) * 1_000 },
+						{ id: "month", usedPercent: 28, resetsAt: now + (22 * 86_400 + 23 * 3_600 + 30 * 60) * 1_000 },
+					],
+				}
+			: { kind: "unsupported", session, provider },
+	);
+	const trigger = await page.screen.findByRole("button", { name: /剩余 93%/ });
+	trigger.focus();
+	await page.user.keyboard("{Enter}");
+	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	assert.match(panel.textContent!, /4 小时 1[67] 分钟后重置/);
+	assert.match(panel.textContent!, /5 天 12 小时后重置/);
+	assert.match(panel.textContent!, /22 天 2[23] 小时后重置/);
+	assert.ok(!panel.textContent!.includes("132 小时"));
+	assert.ok(!panel.textContent!.includes("551 小时"));
+	assert.equal(page.screen.queryByRole("button", { name: "展开全部" }), null);
+});
+
+it("keeps other channels collapsed until show all", async () => {
+	const { page } = await open(async (provider) =>
+		provider === other
+			? { kind: "unsupported", session, provider }
+			: {
+					kind: "usage",
+					session,
+					provider,
+					channel: provider === go ? "go" : "codex",
+					readAt: Date.now(),
+					windows: [{ id: "week", usedPercent: provider === go ? 4 : 20 }],
+				},
+	);
+	const trigger = await page.screen.findByRole("button", { name: /剩余 96%/ });
+	trigger.focus();
+	await page.user.keyboard("{Enter}");
+	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	assert.ok(panel.textContent!.includes("Account go"));
+	assert.ok(!panel.textContent!.includes("Account codex"));
+	await page.user.click(await page.screen.findByRole("button", { name: "展开全部" }));
+	assert.ok(panel.textContent!.includes("Account codex"));
+	assert.ok(panel.textContent!.indexOf("Account go") < panel.textContent!.indexOf("Account codex"));
+	await page.user.click(page.screen.getByRole("button", { name: "收起" }));
+	assert.ok(!panel.textContent!.includes("Account codex"));
+	assert.ok(panel.textContent!.includes("Account go"));
 });

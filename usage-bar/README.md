@@ -2,7 +2,7 @@
 
 `myroam.usage-bar` reads the remaining quota of a subscription the caller may inspect in the current session. It is not a model provider. It does not sign in, store a key, or choose a model.
 
-Select a supported model in a conversation. The ring shows the remaining quota for its account. Open the ring to see the other accounts you can inspect. The bars show the remaining quota, not the amount used. The panel shows a reset time only if the service supplies one.
+Select a supported model in a conversation. The ring shows the remaining quota for its account. Open the ring to see that account. Choose Show all to see the other accounts you can inspect. The bars show the remaining quota, not the amount used. The panel shows a reset time only if the service supplies one.
 
 The page calls `UsageReader.readUsage`. It never receives `authorize`, a token, a request header, or an upstream error body.
 

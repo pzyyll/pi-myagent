@@ -71,6 +71,18 @@
 	opacity: 0.45;
 	cursor: wait;
 }
+.expand {
+	display: block;
+	inline-size: 100%;
+	margin-top: 12px;
+	padding: 6px 8px;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	border-radius: 6px;
+	cursor: pointer;
+}
 .window {
 	margin-block: 10px;
 }

@@ -4,16 +4,18 @@ Julian's Pi Roam plugins. One repository, several plugins: the root `package.jso
 `chord.plugins`, and each folder is one plugin with its own `plugin.json`, facets and tests. Dependencies install
 once at the root.
 
-| Folder           | Plugin              | What it is                                                                                                                                              |
-| ---------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `xai-supergrok/` | `myroam.supergrok`  | SuperGrok / X Premium subscription OAuth over cli-chat-proxy, as a model provider separate from the built-in xAI provider.                              |
-| `newapi/`        | `myroam.newapi`     | NewAPI gateway accounts: model discovery, models.dev metadata, per-model API routing and thinking levels.                                               |
-| `usage-bar/`     | `myroam.usage-bar`  | Remaining quota in the composer and a panel for authorized Codex, OpenCode Go and SuperGrok subscriptions.                                              |
-| `ext-status/`    | `myroam.ext-status` | Output speed (tok/s) at the end of the session composer's footer: the last message's TPS, updated as each message ends, and a three-row detail popover. |
+| Folder             | Plugin              | What it is                                                                                                                                              |
+| ------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `xai-supergrok/`   | `myroam.supergrok`  | SuperGrok / X Premium subscription OAuth over cli-chat-proxy, as a model provider separate from the built-in xAI provider.                              |
+| `newapi-provider/` | `myroam.newapi`     | NewAPI gateway accounts: model discovery, models.dev metadata, per-model API routing and thinking levels.                                               |
+| `usage-bar/`       | `myroam.usage-bar`  | Remaining quota in the composer and a panel for authorized Codex, OpenCode Go and SuperGrok subscriptions.                                              |
+| `ext-status/`      | `myroam.ext-status` | Output speed (tok/s) at the end of the session composer's footer: the last message's TPS, updated as each message ends, and a three-row detail popover. |
+| `web-tools/`       | `myroam.web-tools`  | `search` and `fetch` agent tools through the DeepSeek Search and Fetch APIs, configured in Settings.                                                    |
 
-Each plugin's README has its settings, environment variables and rules. The model providers (`xai-supergrok`, `newapi`)
+Each plugin's README has its settings, environment variables and rules. The model providers (`xai-supergrok`, `newapi-provider`)
 are made under Settings → + New → Model provider and sign in there; `usage-bar` and `ext-status` add to Pi Roam's page with nothing to
-configure.
+configure; `web-tools` is configured under Settings → This Pi → Things → Web tools settings, with its API key kept
+in Pi's vault (and reuses the session's DeepSeek model provider for the official endpoint when no key is saved).
 
 ## Install into a Pi
 

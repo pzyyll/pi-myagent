@@ -65,6 +65,7 @@ function Footer({
 	const [hover, setHover] = useState<number>();
 	const [pending, setPending] = useState(0);
 	const [now, setNow] = useState(Date.now);
+	const [expanded, setExpanded] = useState(false);
 	const requests = useRef(new Map<ProviderId, AbortController>());
 	const load = useCallback(
 		async (provider: ProviderId, refresh = false) => {
@@ -109,7 +110,10 @@ function Footer({
 		};
 	}, [active.provider, load]);
 	useEffect(() => {
-		if (!popup.open) return;
+		if (!popup.open) {
+			setExpanded(false);
+			return;
+		}
 		setNow(Date.now());
 		for (const row of rows) if (row.provider !== active.provider) void load(row.provider);
 		const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -122,6 +126,11 @@ function Footer({
 			? current.windows.map((w) => `${t(w.id)} · ${t("remaining", percent(100 - w.usedPercent))}`)
 			: [t(current.kind)];
 	const ordered = [active, ...rows.filter((row) => row.provider !== active.provider)];
+	const shown = expanded ? ordered : ordered.filter((row) => row.provider === active.provider);
+	const more = ordered.some((row) => {
+		const sample = data[row.provider];
+		return row.provider !== active.provider && sample !== undefined && sample.kind !== "unsupported";
+	});
 	return (
 		<Popover.Root popup={popup}>
 			<Popover.Trigger className={styles.trigger} aria-label={[t("title"), active.name, ...labels].join(", ")}>
@@ -145,13 +154,13 @@ function Footer({
 								type="button"
 								disabled={pending > 0}
 								onClick={() => {
-									for (const row of ordered) void load(row.provider, true);
+									for (const row of shown) void load(row.provider, true);
 								}}
 							>
 								{t("refresh")}
 							</button>
 						</div>
-						{ordered.map(({ name, provider }) => {
+						{shown.map(({ name, provider }) => {
 							const sample = data[provider];
 							if (!sample || sample.kind === "unsupported") return null;
 							return (
@@ -170,10 +179,13 @@ function Footer({
 										<>
 											{sample.windows.map((w, i) => {
 												const left = 100 - w.usedPercent;
-												const minutes =
+												const seconds =
 													w.resetsAt === undefined
 														? undefined
-														: Math.max(0, Math.ceil((w.resetsAt - now) / 60000));
+														: Math.max(0, Math.floor((w.resetsAt - now) / 1000));
+												const days = seconds === undefined ? 0 : Math.floor(seconds / 86400);
+												const hours = seconds === undefined ? 0 : Math.floor((seconds % 86400) / 3600);
+												const minutes = seconds === undefined ? 0 : Math.floor((seconds % 3600) / 60);
 												return (
 													<div className={styles.window} key={i}>
 														<div className={styles.line}>
@@ -187,9 +199,7 @@ function Footer({
 														</div>
 														<div className={styles.line}>
 															<span>{t("remaining", percent(left))}</span>
-															{minutes !== undefined && (
-																<span>{t("reset", Math.floor(minutes / 60), minutes % 60)}</span>
-															)}
+															{seconds !== undefined && <span>{t("reset", days, hours, minutes)}</span>}
 														</div>
 													</div>
 												);
@@ -209,6 +219,11 @@ function Footer({
 								</section>
 							);
 						})}
+						{more && (
+							<button type="button" className={styles.expand} onClick={() => setExpanded((open) => !open)}>
+								{t(expanded ? "collapse" : "expand")}
+							</button>
+						)}
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>
@@ -238,9 +253,10 @@ function Ring({
 			<path d="M14 10l4 4-4 4-4-4Z" fill="currentColor" fillOpacity={0.22} />
 			{data.windows.map((w, i) => {
 				const remaining = 100 - w.usedPercent;
-				const start = -90 + (i - 0.5) * sector + gap / 2;
-				// Clockwise lower arcs end on the left. Shift the fill to that end as quota drains.
-				const anchorAtEnd = count > 1 && i > 0;
+				const single = count === 1;
+				const start = single ? -90 : -90 + (i - 0.5) * sector + gap / 2;
+				// Lower arcs end on the left. A single ring opens its used gap at 12 o'clock, so the remainder stays on the left.
+				const anchorAtEnd = !single && i > 0;
 				const filled = (span * remaining) / 100;
 				return (
 					<g
@@ -281,8 +297,8 @@ function Ring({
 								pathLength="360"
 								className={`${styles.arc} ${styles.fill}`}
 								strokeOpacity={0.62}
-								strokeDasharray={`${filled} 360`}
-								strokeDashoffset={anchorAtEnd ? filled - span : 0}
+								strokeDasharray={single ? `${filled} ${span - filled}` : `${filled} 360`}
+								strokeDashoffset={single ? filled : anchorAtEnd ? filled - span : 0}
 							/>
 						)}
 					</g>

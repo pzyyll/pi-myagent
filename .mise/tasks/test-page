@@ -7,4 +7,4 @@ set -euo pipefail
 node --disable-warning=ExperimentalWarning \
 	--import @earendil-works/pi-roam/v1/testing/page \
 	--test --test-timeout=120000 --test-force-exit \
-	"xai-supergrok/test/*.test.tsx" "newapi/test/*.test.tsx" "ext-status/test/*.test.tsx" "usage-bar/test/*.test.tsx"
+	"xai-supergrok/test/*.test.tsx" "newapi-provider/test/*.test.tsx" "ext-status/test/*.test.tsx" "usage-bar/test/*.test.tsx"
