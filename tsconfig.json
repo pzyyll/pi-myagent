@@ -1,0 +1,4 @@
+{
+	"extends": "@earendil-works/pi-roam/tsconfig.plugin.json",
+	"include": ["shared/**/*", "xai-supergrok/**/*", "newapi/**/*", "usage-bar/**/*", "ext-status/**/*"]
+}

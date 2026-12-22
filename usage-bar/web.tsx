@@ -1,0 +1,293 @@
+import {
+	BACKGROUND_CONTEXT,
+	defineFacet,
+	Translations,
+	withAbortSignal,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
+import { type ListedProvider, SessionModels, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
+import { type Held, Popover, useHeld, useMessages, usePopup } from "@earendil-works/pi-roam/v1/web";
+import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { UsageReader, type UsageRead } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { usagePlugin } from "./plugin.ts";
+import styles from "./usage.module.css";
+
+export default defineFacet((_host, self) => {
+	composerPart(self, { slot: "footer", part: usagePlugin.id("usage"), component: UsageBar });
+	self.contribute(Translations, messages.translations);
+});
+
+// Official OpenCode console. Only the fixed link opens; the page sends no credential.
+const OPENCODE_CONSOLE_URL = "https://opencode.ai/console";
+
+const MODEL = ["model"] as const,
+	LIST = ["listed"] as const,
+	NONE = [] as const;
+export function UsageBar({ where: { session, conversation } }: ComposerButtonProps) {
+	const choice = useHeld(ConversationChoice, session && conversation ? { session, conversation } : undefined, MODEL);
+	const offers = useHeld(SessionModels, session ? { workspace: session, agents: "own" } : undefined, LIST);
+	const reader = useHeld(UsageReader, session ? {} : undefined, NONE);
+	if (!session || choice.kind !== "ready" || offers.kind !== "ready" || reader.kind !== "ready") return null;
+	const rows = offers.held.data.listed.rows;
+	const active = rows.find((row) => row.provider === choice.held.data.model?.provider);
+	return active ? (
+		<Footer
+			key={JSON.stringify([session, active.provider, rows.map((row) => row.provider)])}
+			session={session}
+			active={active}
+			rows={rows}
+			reader={reader.held.plain}
+		/>
+	) : null;
+}
+
+type Snapshot = Extract<UsageRead, { kind: "usage" }>;
+type Reader = Held<typeof UsageReader>["plain"];
+function Footer({
+	session,
+	active,
+	rows,
+	reader,
+}: {
+	session: SessionId;
+	active: ListedProvider;
+	rows: readonly ListedProvider[];
+	reader: Reader;
+}) {
+	const { t } = useMessages(messages);
+	const ref = useRef(reader);
+	ref.current = reader;
+	const popup = usePopup();
+	const [data, setData] = useState<Record<string, UsageRead | undefined>>({});
+	const [hover, setHover] = useState<number>();
+	const [pending, setPending] = useState(0);
+	const [now, setNow] = useState(Date.now);
+	const requests = useRef(new Map<ProviderId, AbortController>());
+	const load = useCallback(
+		async (provider: ProviderId, refresh = false) => {
+			const inflight = requests.current;
+			if (inflight.has(provider)) return;
+			const abort = new AbortController();
+			inflight.set(provider, abort);
+			setPending(inflight.size);
+			let result: UsageRead | undefined;
+			try {
+				result = await ref.current.readUsage(
+					{ session, provider, refresh },
+					withAbortSignal(abort.signal, BACKGROUND_CONTEXT),
+				);
+			} catch {
+				// A refusal removes any prior reading without exposing the account.
+			} finally {
+				if (inflight.get(provider) === abort) {
+					inflight.delete(provider);
+					setPending(inflight.size);
+					setData((old) => ({ ...old, [provider]: result }));
+				}
+			}
+		},
+		[session],
+	);
+	useEffect(() => {
+		const inflight = requests.current;
+		let mounted = true;
+		const poll = () => {
+			if (mounted && document.visibilityState !== "hidden") void load(active.provider);
+		};
+		queueMicrotask(poll);
+		const timer = setInterval(poll, 120000);
+		document.addEventListener("visibilitychange", poll);
+		return () => {
+			mounted = false;
+			clearInterval(timer);
+			document.removeEventListener("visibilitychange", poll);
+			for (const request of inflight.values()) request.abort();
+			inflight.clear();
+		};
+	}, [active.provider, load]);
+	useEffect(() => {
+		if (!popup.open) return;
+		setNow(Date.now());
+		for (const row of rows) if (row.provider !== active.provider) void load(row.provider);
+		const timer = setInterval(() => setNow(Date.now()), 30000);
+		return () => clearInterval(timer);
+	}, [popup.open, rows, active.provider, load]);
+	const current = data[active.provider];
+	if (!current || current.kind === "unsupported") return null;
+	const labels =
+		current.kind === "usage"
+			? current.windows.map((w) => `${t(w.id)} · ${t("remaining", percent(100 - w.usedPercent))}`)
+			: [t(current.kind)];
+	const ordered = [active, ...rows.filter((row) => row.provider !== active.provider)];
+	return (
+		<Popover.Root popup={popup}>
+			<Popover.Trigger className={styles.trigger} aria-label={[t("title"), active.name, ...labels].join(", ")}>
+				{current.kind === "usage" && current.windows.length > 0 ? (
+					<Ring data={current} hover={hover} onHover={setHover} />
+				) : (
+					<span className={styles.empty}>◇</span>
+				)}
+				{!popup.open && hover !== undefined && (
+					<span role="tooltip" className={styles.tip}>
+						{labels[hover]}
+					</span>
+				)}
+			</Popover.Trigger>
+			<Popover.Portal>
+				<Popover.Positioner align="start" side="top" sideOffset={6}>
+					<Popover.Popup aria-label={t("title")} className={styles.panel}>
+						<div className={styles.line}>
+							<strong>{t("title")}</strong>
+							<button
+								type="button"
+								disabled={pending > 0}
+								onClick={() => {
+									for (const row of ordered) void load(row.provider, true);
+								}}
+							>
+								{t("refresh")}
+							</button>
+						</div>
+						{ordered.map(({ name, provider }) => {
+							const sample = data[provider];
+							if (!sample || sample.kind === "unsupported") return null;
+							return (
+								<section key={provider}>
+									<div className={styles.head}>
+										<strong>{name}</strong>
+										{sample.kind === "usage" && sample.channel === "go" && (
+											<a href={OPENCODE_CONSOLE_URL} target="_blank" rel="noopener noreferrer">
+												{t("usageLink")}
+											</a>
+										)}
+									</div>
+									{sample.kind !== "usage" ? (
+										<div>{t(sample.kind)}</div>
+									) : (
+										<>
+											{sample.windows.map((w, i) => {
+												const left = 100 - w.usedPercent;
+												const minutes =
+													w.resetsAt === undefined
+														? undefined
+														: Math.max(0, Math.ceil((w.resetsAt - now) / 60000));
+												return (
+													<div className={styles.window} key={i}>
+														<div className={styles.line}>
+															<span>
+																{t(w.id)} {w.rateLimited && t("limited")}
+															</span>
+															<span>{t("used", percent(w.usedPercent))}</span>
+														</div>
+														<div className={styles.track}>
+															<div style={{ width: `${left}%` }} />
+														</div>
+														<div className={styles.line}>
+															<span>{t("remaining", percent(left))}</span>
+															{minutes !== undefined && (
+																<span>{t("reset", Math.floor(minutes / 60), minutes % 60)}</span>
+															)}
+														</div>
+													</div>
+												);
+											})}
+											{sample.balance && (
+												<div className={styles.line}>
+													{t(sample.balance.kind)}
+													<span>
+														{sample.balance.kind === "prepaid"
+															? `$${(sample.balance.amount / 100).toFixed(2)}`
+															: sample.balance.amount}
+													</span>
+												</div>
+											)}
+										</>
+									)}
+								</section>
+							);
+						})}
+					</Popover.Popup>
+				</Popover.Positioner>
+			</Popover.Portal>
+		</Popover.Root>
+	);
+}
+function percent(value: number) {
+	return Math.round(value * 10) / 10;
+}
+
+const GAP = 22;
+function Ring({
+	data,
+	hover,
+	onHover,
+}: {
+	data: Snapshot;
+	hover: number | undefined;
+	onHover: (index?: number) => void;
+}) {
+	const count = data.windows.length,
+		sector = 360 / count,
+		gap = count === 1 ? 0 : GAP;
+	const span = sector - gap;
+	return (
+		<svg width="20" height="20" viewBox="0 0 28 28" aria-hidden="true" fill="none">
+			<path d="M14 10l4 4-4 4-4-4Z" fill="currentColor" fillOpacity={0.22} />
+			{data.windows.map((w, i) => {
+				const remaining = 100 - w.usedPercent;
+				const start = -90 + (i - 0.5) * sector + gap / 2;
+				// Clockwise lower arcs end on the left. Shift the fill to that end as quota drains.
+				const anchorAtEnd = count > 1 && i > 0;
+				const filled = (span * remaining) / 100;
+				return (
+					<g
+						key={w.id}
+						transform={`rotate(${start} 14 14)`}
+						stroke="currentColor"
+						strokeWidth="2.6"
+						strokeLinecap="round"
+						className={styles.segment}
+						data-hover={hover === undefined ? undefined : hover === i}
+						onMouseEnter={() => onHover(i)}
+						onMouseLeave={() => onHover()}
+					>
+						<circle
+							cx="14"
+							cy="14"
+							r="11.5"
+							pathLength="360"
+							strokeDasharray={`${span} 360`}
+							stroke="transparent"
+							strokeWidth="6"
+							strokeLinecap="butt"
+						/>
+						<circle
+							className={styles.arc}
+							cx="14"
+							cy="14"
+							r="11.5"
+							pathLength="360"
+							strokeDasharray={`${span} 360`}
+							strokeOpacity={0.32}
+						/>
+						{remaining > 0 && (
+							<circle
+								cx="14"
+								cy="14"
+								r="11.5"
+								pathLength="360"
+								className={`${styles.arc} ${styles.fill}`}
+								strokeOpacity={0.62}
+								strokeDasharray={`${filled} 360`}
+								strokeDashoffset={anchorAtEnd ? filled - span : 0}
+							/>
+						)}
+					</g>
+				);
+			})}
+		</svg>
+	);
+}

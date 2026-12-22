@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.usage-bar",
+	"version": "0.1.0",
+	"title": "Usage bar",
+	"description": "Shows the remaining quota of the subscriptions this session may use, in the composer footer."
+}

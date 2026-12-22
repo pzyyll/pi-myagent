@@ -1,0 +1,133 @@
+.trigger {
+	order: -1;
+	position: relative;
+	display: flex;
+	flex: none;
+	align-self: center;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	cursor: pointer;
+}
+.tip {
+	position: absolute;
+	bottom: calc(100% + 6px);
+	left: 0;
+	box-sizing: border-box;
+	white-space: nowrap;
+	pointer-events: none;
+	background: var(--semantic-color-background-surface);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	box-shadow: var(--semantic-shadow-popup);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	padding-block: calc(
+		var(--semantic-dimension-space-control-padding-block-small) - var(--semantic-dimension-border-width-default)
+	);
+	padding-inline: calc(
+		var(--semantic-dimension-space-control-padding-inline-small) - var(--semantic-dimension-border-width-default)
+	);
+}
+
+.empty {
+	inline-size: 20px;
+	line-height: 20px;
+	font-size: 16px;
+	color: var(--semantic-color-text-secondary);
+}
+.panel {
+	box-sizing: border-box;
+	inline-size: min(340px, calc(100vw - 24px));
+	max-block-size: min(65dvh, 480px);
+	overflow: auto;
+	padding: 14px;
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.panel section {
+	border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+	padding-top: 12px;
+	margin-top: 12px;
+}
+.line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.line button {
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	border-radius: 6px;
+	padding: 3px 8px;
+	cursor: pointer;
+}
+.line button:disabled {
+	opacity: 0.45;
+	cursor: wait;
+}
+.window {
+	margin-block: 10px;
+}
+.window .line:last-child {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+.track {
+	margin-block: 5px;
+	height: 5px;
+	border-radius: 6px;
+	background: color-mix(in srgb, currentColor 14%, transparent);
+	overflow: hidden;
+}
+.track > div {
+	height: 100%;
+	border-radius: inherit;
+	background: currentColor;
+}
+
+.trigger svg {
+	overflow: visible;
+}
+/* Keep the transparent hit target fixed while the visible strokes expand. */
+.arc {
+	pointer-events: none;
+	transform-box: fill-box;
+	transform-origin: center;
+	transition:
+		transform var(--semantic-transition-feedback),
+		opacity var(--semantic-transition-feedback);
+}
+@media (hover: hover) {
+	.segment[data-hover="true"] .arc {
+		transform: scale(1.16);
+	}
+	.segment[data-hover="false"] .fill {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.arc {
+		transition: none;
+	}
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.head a {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-underline-offset: 2px;
+}
+.head a:hover {
+	color: var(--semantic-color-text-primary);
+}

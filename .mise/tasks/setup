@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Install the Node toolchain and npm dependencies"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+mise install
+npm install --ignore-scripts

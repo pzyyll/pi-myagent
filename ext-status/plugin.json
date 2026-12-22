@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.ext-status",
+	"version": "0.1.0",
+	"title": "Ext Status",
+	"description": "Shows the model's output speed (tok/s) at the end of the composer footer; click it for model time, average TTFT and TPS."
+}

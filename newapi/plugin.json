@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.newapi",
+	"version": "0.1.0",
+	"title": "NewAPI Gateway",
+	"description": "A model provider for NewAPI gateways: discovers the gateway's models, routes each to its API, and maps thinking levels from models.dev."
+}
