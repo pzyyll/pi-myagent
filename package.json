@@ -31,7 +31,8 @@
 			"newapi-provider",
 			"usage-bar",
 			"ext-status",
-			"web-tools"
+			"web-tools",
+			"ext-theme"
 		]
 	}
 }
