@@ -48,7 +48,15 @@ import {
 	OFFICIAL_TOOL_ORIGIN,
 } from "./config.ts";
 import { API_KEY_METHOD, WEB_TOOLS_FLOW, WEB_TOOLS_SWITCHES, WebToolsKind, WebToolsSettingsKind } from "./contract.ts";
-import { fetchWebPage, parseFetchUrl, parseSearchQueries, searchWeb, WebToolsError } from "./deepseek.ts";
+import {
+	fetchWebPage,
+	parseFetchUrl,
+	parseSearchOptions,
+	parseSearchQueries,
+	type SearchOptions,
+	searchWeb,
+	WebToolsError,
+} from "./deepseek.ts";
 import { messages } from "./messages.ts";
 import { boundFetchedPage, boundSearchSources, mergeSources } from "./output.ts";
 import { type FetchReply, type SearchReply, WebTools } from "./own.ts";
@@ -223,7 +231,7 @@ export default defineFacet((host, self) => {
 			const runtime = object.registry(ServerRuntime);
 			const asProvider = thingAs(object, ModelProvider);
 			return {
-				search: ({ queries: list }, ctx) => searchReply(runtime.value, asProvider, admitted.session, list, ctx),
+				search: (args, ctx) => searchReply(runtime.value, asProvider, admitted.session, args, ctx),
 				fetch: ({ url }, ctx) => fetchReply(runtime.value, asProvider, admitted.session, url, ctx),
 			};
 		},
@@ -266,17 +274,33 @@ function apiKeyOf(credential: unknown): string {
 	return key.trim();
 }
 
+/** The Search API fields the worker asks the server to run. */
+interface SearchRequest {
+	readonly queries: readonly string[];
+	readonly count?: number;
+	readonly need_content?: boolean;
+	readonly ori_question?: string;
+	readonly localization?: string;
+}
+
 /** Runs the `queries` search and answers their bounded, merged output or a safe error. */
 async function searchReply(
 	runtime: ServerRuntime,
 	asProvider: InterfaceHolder<typeof ModelProvider>,
 	session: SessionId,
-	queries: readonly string[],
+	request: SearchRequest,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<SearchReply> {
 	let parsed: string[];
+	let options: SearchOptions;
 	try {
-		parsed = parseSearchQueries(queries);
+		parsed = parseSearchQueries(request.queries);
+		options = parseSearchOptions({
+			count: request.count,
+			need_content: request.need_content,
+			ori_question: request.ori_question,
+			localization: request.localization,
+		});
 	} catch (error) {
 		return { kind: "error", message: messageOf(error) };
 	}
@@ -303,7 +327,14 @@ async function searchReply(
 	const settled = await Promise.allSettled(
 		distinct.map(async (query) => {
 			try {
-				return await searchWeb({ endpoint, apiKey, fetch: globalThis.fetch, signal: requestSignal, query });
+				return await searchWeb({
+					endpoint,
+					apiKey,
+					fetch: globalThis.fetch,
+					signal: requestSignal,
+					query,
+					...options,
+				});
 			} catch (error) {
 				if (firstFailure === undefined) {
 					firstFailure = call.describeFailure(error);
@@ -316,7 +347,7 @@ async function searchReply(
 	if (firstFailure !== undefined) return { kind: "error", message: firstFailure };
 
 	const resultSets = settled.map((result) => (result.status === "fulfilled" ? result.value : []));
-	const merged = mergeSources(resultSets);
+	const merged = mergeSources(resultSets, options.count);
 	const bounded = boundSearchSources(merged.sources, merged.hasMore);
 	return { kind: "ok", output: bounded.output };
 }

@@ -197,6 +197,15 @@ describe("readUsage", () => {
 		assert.equal(fetches.length, before);
 	});
 
+	it("names supported channels from local account types without an upstream request", async () => {
+		const before = fetches.length;
+		const found = await as(owner, async (ctx) =>
+			(await ctx.get(UsageReader, {})).supported({ session, providers: [provider] }, ctx),
+		);
+		assert.deepEqual(found, []);
+		assert.equal(fetches.length, before);
+	});
+
 	it("gives a viewer without billing access no values, even after a permitted read", async () => {
 		await readUsage(owner, session, provider);
 		const before = fetches.length;

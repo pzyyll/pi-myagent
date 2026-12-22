@@ -11,6 +11,7 @@ import { type Held, Popover, useHeld, useMessages, usePopup } from "@earendil-wo
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { UsageReader, type UsageRead } from "./contract.ts";
+import { shownMinor } from "./snapshot.ts";
 import { messages } from "./messages.ts";
 import { usagePlugin } from "./plugin.ts";
 import styles from "./usage.module.css";
@@ -22,6 +23,8 @@ export default defineFacet((_host, self) => {
 
 // Official OpenCode console. Only the fixed link opens; the page sends no credential.
 const OPENCODE_CONSOLE_URL = "https://opencode.ai/console";
+const DEEPSEEK_USAGE_URL = "https://platform.deepseek.com/usage";
+const DEEPSEEK_TOP_UP_URL = "https://platform.deepseek.com/top_up";
 
 const MODEL = ["model"] as const,
 	LIST = ["listed"] as const,
@@ -66,6 +69,7 @@ function Footer({
 	const [pending, setPending] = useState(0);
 	const [now, setNow] = useState(Date.now);
 	const [expanded, setExpanded] = useState(false);
+	const [supported, setSupported] = useState<readonly ProviderId[]>();
 	const requests = useRef(new Map<ProviderId, AbortController>());
 	const load = useCallback(
 		async (provider: ProviderId, refresh = false) => {
@@ -115,27 +119,71 @@ function Footer({
 			return;
 		}
 		setNow(Date.now());
-		for (const row of rows) if (row.provider !== active.provider) void load(row.provider);
 		const timer = setInterval(() => setNow(Date.now()), 30000);
-		return () => clearInterval(timer);
-	}, [popup.open, rows, active.provider, load]);
+		const abort = new AbortController();
+		void ref.current
+			.supported(
+				{ session, providers: rows.map((row) => row.provider) },
+				withAbortSignal(abort.signal, BACKGROUND_CONTEXT),
+			)
+			.then((ids) => setSupported(ids))
+			.catch(() => setSupported([]));
+		return () => {
+			clearInterval(timer);
+			abort.abort();
+		};
+	}, [popup.open, session, rows]);
+	useEffect(() => {
+		if (!popup.open || !expanded) return;
+		for (const row of rows) if (row.provider !== active.provider) void load(row.provider);
+	}, [popup.open, expanded, rows, active.provider, load]);
 	const current = data[active.provider];
+	if (current === undefined && requests.current.has(active.provider)) {
+		return (
+			<span className={styles.trigger} role="status" aria-label={t("title")}>
+				<SquareSpinner />
+			</span>
+		);
+	}
 	if (!current || current.kind === "unsupported") return null;
+	const face = current.kind === "usage" && current.wallet !== undefined ? moneyFace(current.wallet) : undefined;
 	const labels =
 		current.kind === "usage"
-			? current.windows.map((w) => `${t(w.id)} · ${t("remaining", percent(100 - w.usedPercent))}`)
+			? current.windows.length > 0
+				? current.windows.map((w) => `${t(w.id)} · ${t("remaining", percent(100 - w.usedPercent))}`)
+				: face === undefined
+					? []
+					: [`${face.symbol}${face.integer}`]
 			: [t(current.kind)];
 	const ordered = [active, ...rows.filter((row) => row.provider !== active.provider)];
 	const shown = expanded ? ordered : ordered.filter((row) => row.provider === active.provider);
 	const more = ordered.some((row) => {
+		if (row.provider === active.provider) return false;
 		const sample = data[row.provider];
-		return row.provider !== active.provider && sample !== undefined && sample.kind !== "unsupported";
+		if (sample !== undefined) return sample.kind !== "unsupported";
+		return supported?.includes(row.provider) ?? false;
 	});
 	return (
 		<Popover.Root popup={popup}>
-			<Popover.Trigger className={styles.trigger} aria-label={[t("title"), active.name, ...labels].join(", ")}>
+			<Popover.Trigger
+				className={
+					face !== undefined && current.kind === "usage" && current.windows.length === 0
+						? `${styles.trigger} ${styles.money}`
+						: styles.trigger
+				}
+				aria-label={[t("title"), active.name, ...labels].join(", ")}
+			>
 				{current.kind === "usage" && current.windows.length > 0 ? (
 					<Ring data={current} hover={hover} onHover={setHover} />
+				) : face !== undefined ? (
+					<>
+						<span className={styles.symbol} data-symbol="">
+							{face.symbol}
+						</span>
+						<span className={styles.amount} data-amount="">
+							{face.integer}
+						</span>
+					</>
 				) : (
 					<span className={styles.empty}>◇</span>
 				)}
@@ -172,6 +220,16 @@ function Footer({
 												{t("usageLink")}
 											</a>
 										)}
+										{sample.kind === "usage" && sample.channel === "deepseek" && (
+											<span className={styles.links}>
+												<a href={DEEPSEEK_USAGE_URL} target="_blank" rel="noopener noreferrer">
+													{t("usageLink")}
+												</a>
+												<a href={DEEPSEEK_TOP_UP_URL} target="_blank" rel="noopener noreferrer">
+													{t("topUp")}
+												</a>
+											</span>
+										)}
 									</div>
 									{sample.kind !== "usage" ? (
 										<div>{t(sample.kind)}</div>
@@ -204,6 +262,18 @@ function Footer({
 													</div>
 												);
 											})}
+											{sample.wallet && (
+												<div className={styles.wallets}>
+													<div>
+														<span>{t("available")}</span>
+														<strong>{moneyText(sample.wallet.currency, sample.wallet.toppedUp)}</strong>
+													</div>
+													<div>
+														<span>{t("granted")}</span>
+														<strong>{moneyText(sample.wallet.currency, sample.wallet.granted)}</strong>
+													</div>
+												</div>
+											)}
 											{sample.balance && (
 												<div className={styles.line}>
 													{t(sample.balance.kind)}
@@ -234,7 +304,34 @@ function percent(value: number) {
 	return Math.round(value * 10) / 10;
 }
 
+type Wallet = NonNullable<Extract<UsageRead, { kind: "usage" }>["wallet"]>;
+
+function moneyFace(wallet: Wallet): { symbol: string; integer: number } {
+	return { symbol: wallet.currency === "CNY" ? "¥" : "$", integer: Math.trunc(shownMinor(wallet) / 100) };
+}
+
+function moneyText(currency: Wallet["currency"], minor: number): string {
+	const symbol = currency === "CNY" ? "¥" : "$";
+	return `${symbol}${(minor / 100).toFixed(2)}`;
+}
+
 const GAP = 22;
+function SquareSpinner() {
+	return (
+		<svg className={styles.spin} width="20" height="20" viewBox="0 0 28 28" aria-hidden="true">
+			<rect
+				x="7.91"
+				y="7.91"
+				width="12.18"
+				height="12.18"
+				rx="2.79"
+				transform="rotate(45 14 14)"
+				fill="currentColor"
+				fillOpacity={0.22}
+			/>
+		</svg>
+	);
+}
 function Ring({
 	data,
 	hover,
@@ -250,7 +347,16 @@ function Ring({
 	const span = sector - gap;
 	return (
 		<svg width="20" height="20" viewBox="0 0 28 28" aria-hidden="true" fill="none">
-			<path d="M14 10l4 4-4 4-4-4Z" fill="currentColor" fillOpacity={0.22} />
+			<rect
+				x="9.94"
+				y="9.94"
+				width="8.12"
+				height="8.12"
+				rx="1.86"
+				transform="rotate(45 14 14)"
+				fill="currentColor"
+				fillOpacity={0.22}
+			/>
 			{data.windows.map((w, i) => {
 				const remaining = 100 - w.usedPercent;
 				const single = count === 1;

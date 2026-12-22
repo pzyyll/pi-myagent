@@ -3,7 +3,7 @@
 
 export type WindowId = "five-hour" | "week" | "month";
 
-export type UsageChannelId = "codex" | "go" | "grok";
+export type UsageChannelId = "codex" | "go" | "grok" | "deepseek";
 
 /** One allowance window. `resetsAt` is an absolute time in epoch milliseconds. */
 export type UsageWindow = {
@@ -19,10 +19,23 @@ export type UsageBalance = {
 	readonly amount: number;
 };
 
+/** DeepSeek wallet amounts in minor units. 3936 CNY cents is ¥39.36. */
+export type UsageWallet = {
+	readonly currency: "CNY" | "USD";
+	readonly toppedUp: number;
+	readonly granted: number;
+};
+
 export type ParsedUsage = {
 	readonly windows: readonly UsageWindow[];
 	readonly balance?: UsageBalance;
+	readonly wallet?: UsageWallet;
 };
+
+/** The topped-up amount, or the granted amount when nothing has been topped up. */
+export function shownMinor(wallet: UsageWallet): number {
+	return wallet.toppedUp > 0 || wallet.granted === 0 ? wallet.toppedUp : wallet.granted;
+}
 
 /** A window object with only the fields that have values. */
 export function usageWindow(

@@ -32,14 +32,22 @@ export const UsageBalance = obj({
 	amount: num(),
 });
 
+/** A DeepSeek wallet. Both amounts are minor units of `currency`. */
+export const UsageWallet = obj({
+	currency: oneOf("CNY", "USD"),
+	toppedUp: num(),
+	granted: num(),
+});
+
 /** A supported channel's numbers for one provider instance. No credential and no upstream body. */
 export const UsageSnapshot = obj({
 	kind: lit("usage"),
 	session: SessionIdSchema,
 	provider: ProviderIdSchema,
-	channel: oneOf("codex", "go", "grok"),
+	channel: oneOf("codex", "go", "grok", "deepseek"),
 	windows: arr(UsageWindow),
 	balance: opt(UsageBalance),
+	wallet: opt(UsageWallet),
 	readAt: num(),
 });
 
@@ -85,6 +93,11 @@ export const UsageReader = usagePlugin.remote("reader", {
 		 * channel. A provider the session may not use is refused before any request.
 		 */
 		readUsage: method(obj({ session: SessionIdSchema, provider: ProviderIdSchema, refresh: bool() }), UsageRead),
+		/**
+		 * Which of `providers` have a usage channel this plugin reads. Local account configuration only. No credential
+		 * and no upstream request.
+		 */
+		supported: method(obj({ session: SessionIdSchema, providers: arr(ProviderIdSchema) }), arr(ProviderIdSchema)),
 	},
 });
 

@@ -11,7 +11,6 @@ export const NO_RESULTS_TEXT = "No results found.";
 export const DEFAULT_MAX_BYTES = 50 * 1024;
 export const DEFAULT_MAX_LINES = 2_000;
 
-const MAX_SEARCH_SOURCES = 10;
 const MAX_DISPLAY_CODE_POINTS = 800;
 
 export interface SearchOutput {
@@ -48,15 +47,25 @@ function projectSource(source: SearchSource): SearchSource {
 	const snippet = clipDisplayField(source.snippet);
 	const summary = clipDisplayField(source.summary);
 	const publishedAt = clipDisplayField(source.publishedAt);
+	const siteName = clipDisplayField(source.siteName);
+	const siteIcon = clipDisplayField(source.siteIcon);
 	if (title !== undefined) projected.title = title;
 	if (snippet !== undefined) projected.snippet = snippet;
 	if (summary !== undefined) projected.summary = summary;
+	if (source.content !== undefined) projected.content = source.content;
 	if (publishedAt !== undefined) projected.publishedAt = publishedAt;
+	if (source.rerankScore !== undefined) projected.rerankScore = source.rerankScore;
+	if (siteName !== undefined) projected.siteName = siteName;
+	if (siteIcon !== undefined) projected.siteIcon = siteIcon;
+	if (source.authority !== undefined) projected.authority = source.authority;
 	return projected;
 }
 
-/** Distinct queries' results merged in rank order (rank 1 of each query first), de-duplicated by URL, capped at 10. */
-export function mergeSources(resultSets: SearchSource[][]): { sources: SearchSource[]; hasMore: boolean } {
+/** Distinct queries' results merged in rank order (rank 1 of each query first), de-duplicated by URL, capped at `maxSources`. */
+export function mergeSources(
+	resultSets: SearchSource[][],
+	maxSources: number,
+): { sources: SearchSource[]; hasMore: boolean } {
 	const seen = new Set<string>();
 	const merged: SearchSource[] = [];
 	const maxRank = resultSets.reduce((max, results) => Math.max(max, results.length), 0);
@@ -70,7 +79,7 @@ export function mergeSources(resultSets: SearchSource[][]): { sources: SearchSou
 		}
 	}
 
-	return { sources: merged.slice(0, MAX_SEARCH_SOURCES), hasMore: merged.length > MAX_SEARCH_SOURCES };
+	return { sources: merged.slice(0, maxSources), hasMore: merged.length > maxSources };
 }
 
 function outputLineCount(text: string): number {

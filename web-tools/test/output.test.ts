@@ -41,10 +41,13 @@ describe("web-tools output", () => {
 		const shared: SearchSource = { url: "https://example.com/2", title: "Two", snippet: "shared" };
 		const third: SearchSource = { url: "https://example.com/3", title: "Three", snippet: "third" };
 		const fourth: SearchSource = { url: "https://example.com/4", title: "Four", snippet: "fourth" };
-		const merged = mergeSources([
-			[first, shared, third],
-			[shared, fourth],
-		]);
+		const merged = mergeSources(
+			[
+				[first, shared, third],
+				[shared, fourth],
+			],
+			10,
+		);
 
 		assert.deepEqual(
 			merged.sources.map((source) => source.url),
@@ -58,7 +61,7 @@ describe("web-tools output", () => {
 			url: `https://example.com/${index}`,
 			title: `Source ${index}`,
 		}));
-		const merged = mergeSources([results]);
+		const merged = mergeSources([results], 10);
 		assert.equal(merged.sources.length, 10);
 		assert.equal(merged.hasMore, true);
 	});
@@ -80,7 +83,7 @@ describe("web-tools output", () => {
 		}));
 		results[1]!.summary = undefined as unknown as string;
 		results[1]!.snippet = "Snippet fallback works";
-		const merged = mergeSources([results]);
+		const merged = mergeSources([results], 10);
 		const bounded = boundSearchSources(merged.sources, merged.hasMore);
 
 		assert.ok(byteLength(bounded.text) <= DEFAULT_MAX_BYTES);

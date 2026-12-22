@@ -4,6 +4,10 @@
 export const MAX_URL_CODE_POINTS = 8192;
 export const MAX_QUERY_CODE_POINTS = 128;
 export const MAX_SEARCH_QUERIES = 10;
+export const MAX_ORI_QUESTION_CODE_POINTS = 10_000;
+export const MIN_SEARCH_COUNT = 1;
+export const MAX_SEARCH_COUNT = 50;
+export const DEFAULT_SEARCH_COUNT = 10;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -12,7 +16,12 @@ export interface SearchSource {
 	title?: string;
 	snippet?: string;
 	summary?: string;
+	content?: string;
 	publishedAt?: string;
+	rerankScore?: number;
+	siteName?: string;
+	siteIcon?: string;
+	authority?: number;
 }
 
 export interface FetchedPage {
@@ -20,13 +29,19 @@ export interface FetchedPage {
 	content: string;
 }
 
+/** The Search API's optional request fields, after checks and defaults. */
+export interface SearchOptions {
+	count: number;
+	needContent: boolean;
+	oriQuestion?: string;
+	localization?: string;
+}
+
 export class WebToolsError extends Error {}
 
 export class WebToolsAbortError extends Error {}
 
 export class WebToolsInputError extends Error {}
-
-const SEARCH_RESULT_COUNT = 10;
 
 interface RequestOptions {
 	endpoint: string;
@@ -79,6 +94,47 @@ export function parseSearchQueries(value: unknown): string[] {
 		}
 	}
 	return [...value];
+}
+
+/** The Search API's optional fields, checked and defaulted (`count` 10, `need_content` false). */
+export function parseSearchOptions(value: Record<string, unknown>): SearchOptions {
+	const rawCount = value.count;
+	const count = rawCount === undefined || rawCount === null ? DEFAULT_SEARCH_COUNT : rawCount;
+	if (typeof count !== "number" || !Number.isInteger(count) || count < MIN_SEARCH_COUNT || count > MAX_SEARCH_COUNT) {
+		throw new WebToolsInputError(
+			`search "count" must be an integer from ${MIN_SEARCH_COUNT} to ${MAX_SEARCH_COUNT}.`,
+		);
+	}
+
+	const rawNeedContent = value.need_content;
+	const needContent = rawNeedContent === undefined || rawNeedContent === null ? false : rawNeedContent;
+	if (typeof needContent !== "boolean") throw new WebToolsInputError('search "need_content" must be a boolean.');
+
+	const rawOriQuestion = value.ori_question;
+	let oriQuestion: string | undefined;
+	if (rawOriQuestion !== undefined && rawOriQuestion !== null) {
+		if (typeof rawOriQuestion !== "string") throw new WebToolsInputError('search "ori_question" must be a string.');
+		if (rawOriQuestion.length < 1 || codePointLength(rawOriQuestion) > MAX_ORI_QUESTION_CODE_POINTS) {
+			throw new WebToolsInputError(
+				`search "ori_question" must be 1 to ${MAX_ORI_QUESTION_CODE_POINTS} Unicode code points.`,
+			);
+		}
+		oriQuestion = rawOriQuestion;
+	}
+
+	const rawLocalization = value.localization;
+	let localization: string | undefined;
+	if (rawLocalization !== undefined) {
+		if (typeof rawLocalization !== "string") throw new WebToolsInputError('search "localization" must be a string.');
+		localization = rawLocalization;
+	}
+
+	return {
+		count,
+		needContent,
+		...(oriQuestion === undefined ? {} : { oriQuestion }),
+		...(localization === undefined ? {} : { localization }),
+	};
 }
 
 /** `value` as the fetch tool's URL (trimmed), or a `WebToolsInputError` saying what is wrong. */
@@ -158,6 +214,12 @@ function optionalString(value: unknown): string | undefined {
 	return value;
 }
 
+function optionalNumber(value: unknown): number | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "number" || !Number.isFinite(value)) throw invalidResponse();
+	return value;
+}
+
 function readSearchResult(value: unknown): SearchSource {
 	if (!isRecord(value) || typeof value.url !== "string" || pageUrlIssue(value.url.trim())) {
 		throw invalidResponse();
@@ -167,11 +229,21 @@ function readSearchResult(value: unknown): SearchSource {
 	const title = optionalString(value.title);
 	const snippet = optionalString(value.snippet);
 	const summary = optionalString(value.summary);
+	const content = optionalString(value.content);
 	const publishedAt = optionalString(value.date);
+	const rerankScore = optionalNumber(value.rerank_score);
+	const siteName = optionalString(value.site_name);
+	const siteIcon = optionalString(value.site_icon);
+	const authority = optionalNumber(value.authority);
 	if (title !== undefined) source.title = title;
 	if (snippet !== undefined) source.snippet = snippet;
 	if (summary !== undefined) source.summary = summary;
+	if (content !== undefined && content !== "") source.content = content;
 	if (publishedAt !== undefined && publishedAt.trim()) source.publishedAt = publishedAt.trim();
+	if (rerankScore !== undefined) source.rerankScore = rerankScore;
+	if (siteName !== undefined && siteName !== "") source.siteName = siteName;
+	if (siteIcon !== undefined && siteIcon !== "") source.siteIcon = siteIcon;
+	if (authority !== undefined) source.authority = authority;
 	return source;
 }
 
@@ -188,9 +260,17 @@ function readFetchResponse(body: unknown): FetchedPage {
 }
 
 /** One search query's ranked sources. */
-export async function searchWeb(options: RequestOptions & { query: string }): Promise<SearchSource[]> {
-	const body = await postJson(options, { query: options.query, count: SEARCH_RESULT_COUNT, need_content: false });
-	return readSearchResponse(body);
+export async function searchWeb(
+	options: RequestOptions & { query: string } & Partial<SearchOptions>,
+): Promise<SearchSource[]> {
+	const body: Record<string, unknown> = {
+		query: options.query,
+		count: options.count ?? DEFAULT_SEARCH_COUNT,
+		need_content: options.needContent ?? false,
+	};
+	if (options.oriQuestion !== undefined) body.ori_question = options.oriQuestion;
+	if (options.localization !== undefined) body.localization = options.localization;
+	return readSearchResponse(await postJson(options, body));
 }
 
 /** One fetched page's title and Markdown content. */

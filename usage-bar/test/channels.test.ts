@@ -232,6 +232,62 @@ describe("supergrok", () => {
 	});
 });
 
+describe("deepseek", () => {
+	it("reads the CNY topped-up and granted balances in cents and sends the bearer key", async () => {
+		let url: string | undefined;
+		let sent: Record<string, string> | undefined;
+		const result = await fetchUsage("deepseek", { auth: { apiKey: "deepseek-key" } }, new AbortController().signal, {
+			fetch: async (input, init) => {
+				url = String(input);
+				sent = headersOf(init);
+				return json({
+					is_available: true,
+					balance_infos: [
+						{ currency: "USD", total_balance: "1.00", granted_balance: "0.00", topped_up_balance: "1.00" },
+						{
+							currency: "CNY",
+							total_balance: "39.36",
+							granted_balance: "0.00",
+							topped_up_balance: "39.36",
+						},
+					],
+				});
+			},
+		});
+		assert.equal(url, "https://api.deepseek.com/user/balance");
+		assert.equal(sent?.["Authorization"], "Bearer deepseek-key");
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.usage.windows, []);
+		assert.deepEqual(result.usage.wallet, { currency: "CNY", toppedUp: 3936, granted: 0 });
+	});
+
+	it("keeps the granted balance when nothing has been topped up", async () => {
+		const result = await fetchUsage("deepseek", { auth: { apiKey: "deepseek-key" } }, new AbortController().signal, {
+			fetch: async () =>
+				json({
+					is_available: true,
+					balance_infos: [{ currency: "CNY", granted_balance: "10.80", topped_up_balance: "0.00" }],
+				}),
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.usage.wallet, { currency: "CNY", toppedUp: 0, granted: 1080 });
+	});
+
+	it("makes no request when the API key is missing", async () => {
+		let calls = 0;
+		const result = await fetchUsage("deepseek", { auth: {} }, new AbortController().signal, {
+			fetch: async () => {
+				calls += 1;
+				return json({});
+			},
+		});
+		assert.equal(calls, 0);
+		assert.deepEqual(result, { ok: false, failure: { kind: "missing-auth" } });
+	});
+});
+
 describe("request failures", () => {
 	it("cancels a pending retry wait and does not start another attempt", async () => {
 		const controller = new AbortController();

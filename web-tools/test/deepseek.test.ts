@@ -5,6 +5,7 @@ import {
 	MAX_URL_CODE_POINTS,
 	pageUrlIssue,
 	parseFetchUrl,
+	parseSearchOptions,
 	parseSearchQueries,
 	searchWeb,
 	WebToolsAbortError,
@@ -78,6 +79,40 @@ describe("web-tools input checks", () => {
 		assert.deepEqual(parseSearchQueries([emoji, "same", "same"]), [emoji, "same", "same"]);
 	});
 
+	it("checks optional search fields and applies defaults", () => {
+		assert.deepEqual(parseSearchOptions({}), { count: 10, needContent: false });
+		assert.deepEqual(
+			parseSearchOptions({
+				count: 1,
+				need_content: true,
+				ori_question: "original question",
+				localization: "1.2.3.4",
+			}),
+			{ count: 1, needContent: true, oriQuestion: "original question", localization: "1.2.3.4" },
+		);
+		assert.deepEqual(parseSearchOptions({ count: null, need_content: null, ori_question: null }), {
+			count: 10,
+			needContent: false,
+		});
+		assert.equal(parseSearchOptions({ count: 50 }).count, 50);
+		assert.equal(parseSearchOptions({ ori_question: "x".repeat(10_000) }).oriQuestion, "x".repeat(10_000));
+
+		const invalid: Record<string, unknown>[] = [
+			{ count: 0 },
+			{ count: 51 },
+			{ count: 1.5 },
+			{ count: "10" },
+			{ need_content: "yes" },
+			{ ori_question: "" },
+			{ ori_question: "x".repeat(10_001) },
+			{ ori_question: 42 },
+			{ localization: 42 },
+		];
+		for (const value of invalid) {
+			assert.throws(() => parseSearchOptions(value), WebToolsInputError, JSON.stringify(value));
+		}
+	});
+
 	it("trims and checks fetch URLs", () => {
 		assert.throws(() => parseFetchUrl(42), WebToolsInputError);
 		assert.throws(
@@ -130,6 +165,60 @@ describe("web-tools DeepSeek client", () => {
 				publishedAt: "2026-01-01T00:00:00Z",
 			},
 			{ url: "https://example.com/null" },
+		]);
+	});
+
+	it("sends the optional search fields and reads all result fields", async () => {
+		const http = captureFetch(() =>
+			jsonResponse({
+				results: [
+					{
+						url: "https://example.com/options",
+						title: "Options",
+						snippet: "Short",
+						summary: "Long summary",
+						content: "# Page content",
+						date: "2026-06-01T00:00:00+00:00",
+						rerank_score: 2.4,
+						site_name: "Example",
+						site_icon: "https://example.com/favicon.ico",
+						authority: 3,
+					},
+				],
+			}),
+		);
+		const results = await searchWeb({
+			endpoint: "https://api.deepseek.com/v1/tools/search",
+			apiKey: "plugin-key",
+			fetch: http.fetch,
+			signal,
+			query: "options",
+			count: 25,
+			needContent: true,
+			oriQuestion: "original question",
+			localization: "1.2.3.4",
+		});
+
+		assert.deepEqual(http.requests[0]!.body, {
+			query: "options",
+			count: 25,
+			need_content: true,
+			ori_question: "original question",
+			localization: "1.2.3.4",
+		});
+		assert.deepEqual(results, [
+			{
+				url: "https://example.com/options",
+				title: "Options",
+				snippet: "Short",
+				summary: "Long summary",
+				content: "# Page content",
+				publishedAt: "2026-06-01T00:00:00+00:00",
+				rerankScore: 2.4,
+				siteName: "Example",
+				siteIcon: "https://example.com/favicon.ico",
+				authority: 3,
+			},
 		]);
 	});
 

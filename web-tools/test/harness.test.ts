@@ -292,6 +292,8 @@ describe("web-tools agent tools", () => {
 			`const errors = {};
 			 for (const [name, call] of [
 			   ["blank", () => tools.${SEARCH_TOOL}({ queries: ["   "] })],
+			   ["count", () => tools.${SEARCH_TOOL}({ queries: ["q"], count: 51 })],
+			   ["ori", () => tools.${SEARCH_TOOL}({ queries: ["q"], ori_question: "x".repeat(10001) })],
 			   ["url", () => tools.${FETCH_TOOL}({ url: "ftp://example.com/file" })],
 			 ]) {
 			   try { await call(); errors[name] = "ok"; } catch (error) { errors[name] = String(error); }
@@ -300,7 +302,59 @@ describe("web-tools agent tools", () => {
 		);
 		assert.equal(requests.length, 0);
 		assert.match(String(output.blank), /blank entries/);
+		assert.notEqual(output.count, "ok");
+		assert.notEqual(output.ori, "ok");
 		assert.match(String(output.url), /HTTP\(S\) URL/);
+	});
+
+	it("passes the optional search parameters and returns every result field", async () => {
+		await configure(localBaseUrl());
+		await saveApiKey("plugin-key");
+		responder = (request) => {
+			assert.deepEqual(request.body, {
+				query: "options",
+				count: 2,
+				need_content: true,
+				ori_question: "original question",
+				localization: "1.2.3.4",
+			});
+			return {
+				body: {
+					results: [0, 1, 2].map((index) => ({
+						url: `https://example.com/${index}`,
+						title: `Result ${index}`,
+						snippet: "Short snippet",
+						summary: "Long summary",
+						content: `# Page ${index}`,
+						date: "2026-06-01T00:00:00+00:00",
+						rerank_score: 2.4,
+						site_name: "Example",
+						site_icon: "https://example.com/favicon.ico",
+						authority: 3,
+					})),
+				},
+			};
+		};
+		const output = await runScript(
+			`return await tools.${SEARCH_TOOL}({ queries: ["options"], count: 2, need_content: true, ` +
+				`ori_question: "original question", localization: "1.2.3.4" });`,
+		);
+		assert.equal(requests.length, 1);
+		assert.equal(output.truncated, true);
+		const sources = output.sources as Record<string, unknown>[];
+		assert.equal(sources.length, 2);
+		assert.deepEqual(sources[0], {
+			url: "https://example.com/0",
+			title: "Result 0",
+			snippet: "Short snippet",
+			summary: "Long summary",
+			content: "# Page 0",
+			publishedAt: "2026-06-01T00:00:00+00:00",
+			rerankScore: 2.4,
+			siteName: "Example",
+			siteIcon: "https://example.com/favicon.ico",
+			authority: 3,
+		});
 	});
 
 	it("requires a saved key for a custom endpoint", async () => {

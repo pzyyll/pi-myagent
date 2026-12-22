@@ -1,4 +1,4 @@
-// One request path for the three fixed billing endpoints.
+// One request path for the fixed billing endpoints.
 // Transient transport failures retry. HTTP responses and bad payloads do not.
 // Redirects are not followed. The caller signal aborts the attempt and any wait.
 
@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { codexHeaders, CODEX_USAGE_URL, parseCodex } from "./channels/codex.ts";
 import { goHeaders, GO_USAGE_URL, parseGo } from "./channels/go.ts";
 import { grokHeaders, GROK_BILLING_URL, parseGrok } from "./channels/grok.ts";
+import { deepseekHeaders, DEEPSEEK_BALANCE_URL, parseDeepseek } from "./channels/deepseek.ts";
 import type { ParsedUsage, UsageChannelId } from "./snapshot.ts";
 
 export type { UsageChannelId } from "./snapshot.ts";
@@ -52,6 +53,7 @@ const CHANNELS: Record<UsageChannelId, Channel> = {
 	codex: { url: CODEX_USAGE_URL, headers: codexHeaders, parse: parseCodex },
 	go: { url: GO_USAGE_URL, headers: goHeaders, parse: parseGo },
 	grok: { url: GROK_BILLING_URL, headers: grokHeaders, parse: parseGrok },
+	deepseek: { url: DEEPSEEK_BALANCE_URL, headers: deepseekHeaders, parse: parseDeepseek },
 };
 
 /** The provider type strings this plugin knows how to bill. Anything else is unsupported. */
@@ -59,6 +61,7 @@ export function channelOf(providerType: string): UsageChannelId | undefined {
 	if (providerType === "openai-codex") return "codex";
 	if (providerType === "opencode-go") return "go";
 	if (providerType === "xai-supergrok") return "grok";
+	if (providerType === "deepseek") return "deepseek";
 	return undefined;
 }
 

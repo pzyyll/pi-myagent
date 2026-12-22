@@ -59,7 +59,14 @@ async function open(read: (provider: ProviderId, refresh: boolean) => Promise<Us
 				}),
 				{ admit },
 			);
-			host.serve(UsageReader, () => ({ readUsage: ({ provider, refresh }) => read(provider, refresh) }), { admit });
+			host.serve(
+				UsageReader,
+				() => ({
+					readUsage: ({ provider, refresh }) => read(provider, refresh),
+					supported: async ({ providers }) => providers.filter((id) => id !== other),
+				}),
+				{ admit },
+			);
 		},
 	};
 	const page = (current = await pageStandIns(
@@ -100,7 +107,11 @@ it("shows the selected account’s remaining quota, including both endpoints", a
 	});
 	assert.deepEqual(calls, [go]);
 	assert.ok(trigger.querySelector('svg[width="20"][height="20"]'));
-	assert.equal(Number(trigger.querySelector("svg > path")?.getAttribute("fill-opacity")), 0.22);
+	const hub = trigger.querySelector("svg rect");
+	assert.equal(hub?.getAttribute("fill-opacity"), "0.22");
+	assert.equal(hub?.getAttribute("width"), "8.12");
+	assert.equal(hub?.getAttribute("rx"), "1.86");
+	assert.equal(hub?.getAttribute("transform"), "rotate(45 14 14)");
 	const segments = trigger.querySelectorAll("svg g");
 	const weekly = segments[1]!;
 	await page.user.hover(weekly);
@@ -258,7 +269,8 @@ it("shows resets longer than a day in days and hours", async () => {
 	assert.match(panel.textContent!, /22 天 2[23] 小时后重置/);
 	assert.ok(!panel.textContent!.includes("132 小时"));
 	assert.ok(!panel.textContent!.includes("551 小时"));
-	assert.equal(page.screen.queryByRole("button", { name: "展开全部" }), null);
+	assert.ok(page.screen.getByRole("button", { name: "展开全部" }));
+	assert.ok(!panel.textContent!.includes("Account codex"));
 });
 
 it("keeps other channels collapsed until show all", async () => {
@@ -286,4 +298,78 @@ it("keeps other channels collapsed until show all", async () => {
 	await page.user.click(page.screen.getByRole("button", { name: "收起" }));
 	assert.ok(!panel.textContent!.includes("Account codex"));
 	assert.ok(panel.textContent!.includes("Account go"));
+});
+
+it("lists other channels immediately and reads them only after show all", async () => {
+	const seen: ProviderId[] = [];
+	const { page } = await open(async (provider) => {
+		seen.push(provider);
+		if (provider === other) return { kind: "unsupported", session, provider };
+		return {
+			kind: "usage",
+			session,
+			provider,
+			channel: provider === go ? "go" : "codex",
+			readAt: Date.now(),
+			windows: [{ id: "week", usedPercent: 4 }],
+		};
+	});
+	const trigger = await page.screen.findByRole("button", { name: /剩余 96%/ });
+	trigger.focus();
+	await page.user.keyboard("{Enter}");
+	assert.deepEqual(
+		seen.filter((id) => id !== go),
+		[],
+	);
+	await page.user.click(page.screen.getByRole("button", { name: "展开全部" }));
+	await page.screen.findByText("Account codex");
+	assert.ok(seen.includes(codex));
+	assert.ok(!page.screen.getByRole("dialog").textContent!.includes("Account other"));
+});
+
+it("shows a DeepSeek balance as an integer where the ring would be", async () => {
+	const { page } = await open(async (provider) =>
+		provider === go
+			? {
+					kind: "usage",
+					session,
+					provider,
+					channel: "deepseek",
+					readAt: Date.now(),
+					windows: [],
+					wallet: { currency: "CNY", toppedUp: 3936, granted: 0 },
+				}
+			: { kind: "unsupported", session, provider },
+	);
+	const trigger = await page.screen.findByRole("button", { name: /¥39/ });
+	assert.equal(trigger.querySelector("svg"), null);
+	assert.equal(trigger.querySelector("[data-symbol]")?.textContent, "¥");
+	assert.equal(trigger.querySelector("[data-amount]")?.textContent, "39");
+	trigger.focus();
+	await page.user.keyboard("{Enter}");
+	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	assert.match(panel.textContent!, /可用余额/);
+	assert.match(panel.textContent!, /¥39\.36/);
+	assert.match(panel.textContent!, /赠送金额/);
+	assert.match(panel.textContent!, /¥0\.00/);
+	const details = page.screen.getByRole("link", { name: "用量明细" });
+	const topUp = page.screen.getByRole("link", { name: "充值" });
+	assert.equal(details.getAttribute("href"), "https://platform.deepseek.com/usage");
+	assert.equal(topUp.getAttribute("href"), "https://platform.deepseek.com/top_up");
+	assert.equal(details.getAttribute("rel"), "noopener noreferrer");
+	assert.equal(topUp.getAttribute("rel"), "noopener noreferrer");
+});
+
+it("turns a larger square until the first reading arrives", async () => {
+	const late = Promise.withResolvers<UsageRead>();
+	const { page } = await open(() => late.promise);
+	const status = await page.screen.findByRole("status", { name: "订阅用量" });
+	const square = status.querySelector("svg rect");
+	assert.equal(square?.getAttribute("width"), "12.18");
+	assert.equal(square?.getAttribute("rx"), "2.79");
+	assert.equal(square?.getAttribute("fill-opacity"), "0.22");
+	assert.equal(page.screen.queryByRole("button", { name: /订阅用量/ }), null);
+	late.resolve(snapshot());
+	const trigger = await page.screen.findByRole("button", { name: /剩余 96%/ });
+	assert.equal(trigger.querySelector("svg rect")?.getAttribute("width"), "8.12");
 });

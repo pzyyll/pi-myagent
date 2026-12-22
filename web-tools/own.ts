@@ -4,8 +4,10 @@
 import {
 	arr,
 	bool,
+	int,
 	lit,
 	method,
+	num,
 	obj,
 	opt,
 	Server,
@@ -14,7 +16,15 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { MAX_QUERY_CODE_POINTS, MAX_SEARCH_QUERIES, MAX_URL_CODE_POINTS, type SearchSource } from "./deepseek.ts";
+import {
+	MAX_ORI_QUESTION_CODE_POINTS,
+	MAX_QUERY_CODE_POINTS,
+	MAX_SEARCH_COUNT,
+	MAX_SEARCH_QUERIES,
+	MAX_URL_CODE_POINTS,
+	MIN_SEARCH_COUNT,
+	type SearchSource,
+} from "./deepseek.ts";
 import { webToolsPlugin } from "./plugin.ts";
 
 /** One search source, as the tools answer it. */
@@ -23,7 +33,12 @@ export const SearchSourceSchema = obj({
 	title: opt(str()),
 	snippet: opt(str()),
 	summary: opt(str()),
+	content: opt(str()),
 	publishedAt: opt(str()),
+	rerankScore: opt(num()),
+	siteName: opt(str()),
+	siteIcon: opt(str()),
+	authority: opt(int()),
 });
 
 /** The search tool's value: ranked sources and whether the output limit cut them. */
@@ -81,6 +96,10 @@ export const WebTools = webToolsPlugin.remote("web-tools", {
 		search: method(
 			obj({
 				queries: arr(str({ min: 1, max: MAX_QUERY_CODE_POINTS }), { min: 1, max: MAX_SEARCH_QUERIES }),
+				count: opt(int({ min: MIN_SEARCH_COUNT, max: MAX_SEARCH_COUNT })),
+				need_content: opt(bool()),
+				ori_question: opt(str({ min: 1, max: MAX_ORI_QUESTION_CODE_POINTS })),
+				localization: opt(str()),
 			}),
 			SearchReply,
 		),

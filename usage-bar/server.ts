@@ -36,6 +36,7 @@ export default defineFacet((host) => {
 			return {
 				readUsage: ({ session, provider, refresh }, ctx) =>
 					readUsage(runtime.value, cache, asProvider, session, provider, refresh, ctx),
+				supported: ({ session, providers }, ctx) => supported(asProvider, session, providers, ctx),
 			};
 		},
 		{
@@ -78,7 +79,10 @@ async function readUsage(
 		const info = await check();
 		const channel = channelOf(info.providerType);
 		if (!channel) return { kind: "unsupported", ...scope };
-		if (info.status !== "signedIn" || info.method !== (channel === "go" ? "api_key" : "oauth")) {
+		if (
+			info.status !== "signedIn" ||
+			info.method !== (channel === "go" || channel === "deepseek" ? "api_key" : "oauth")
+		) {
 			cache.invalidate(key);
 			return { kind: "sign-in", ...scope };
 		}
@@ -128,6 +132,7 @@ async function readUsage(
 			channel,
 			windows: [...result.usage.windows],
 			...(result.usage.balance ? { balance: result.usage.balance } : {}),
+			...(result.usage.wallet ? { wallet: result.usage.wallet } : {}),
 			readAt,
 		};
 	} catch (error) {
@@ -139,6 +144,28 @@ async function readUsage(
 }
 
 /** The caller is let in on `session`'s agent thing. */
+/**
+ * The listed providers whose local account type this plugin can read. The check reads no credential and makes no
+ * upstream request.
+ */
+async function supported(
+	asProvider: InterfaceHolder<typeof ModelProvider>,
+	session: SessionId,
+	providers: readonly ProviderId[],
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<ProviderId[]> {
+	const caller = ctx.principal;
+	if (caller?.kind !== "person") throw notInSession();
+	await assertLetIn(session, caller, ctx);
+	const found: ProviderId[] = [];
+	for (const provider of providers) {
+		await assertPermitted(session, provider, ctx);
+		const info = await assertBilling(asProvider, session, provider, ctx);
+		if (channelOf(info.providerType)) found.push(provider);
+	}
+	return found;
+}
+
 async function assertLetIn(
 	session: SessionId,
 	caller: Extract<PiRoamPrincipal, { kind: "person" }>,
