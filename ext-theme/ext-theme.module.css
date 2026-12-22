@@ -1,6 +1,5 @@
-/* Terminal text: MonoLisa sets the text (and its cell width); FiraCode Nerd Font Mono is the fallback for the Nerd
-   Font icons in private-use code points MonoLisa has no glyph for, then the app's own code font stack. FiraCode
-   Nerd Font Mono draws its icons one cell wide, so the terminal's fixed cell boxes keep their columns. */
+/* Terminal text in MonoLisa Nerd Font: the Nerd Font build of MonoLisa, so text and icons come from one font at one
+   cell width. Glyphs it lacks fall back to the app's own code font stack. */
 [data-terminal] [data-terminal-screen] {
-	font-family: "MonoLisa", "FiraCode Nerd Font Mono", var(--semantic-typography-code-secondary-font-family);
+	font-family: "MonoLisa Nerd Font", var(--semantic-typography-code-secondary-font-family);
 }

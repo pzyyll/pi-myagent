@@ -3,5 +3,5 @@
 	"name": "myroam.ext-theme",
 	"version": "0.1.0",
 	"title": "Ext Theme",
-	"description": "Extra theme tweaks: terminal text in MonoLisa, with FiraCode Nerd Font Mono as the fallback for Nerd Font icons."
+	"description": "Extra theme tweaks: terminal text in MonoLisa Nerd Font, with Pi Roam's own code font stack as the fallback."
 }
