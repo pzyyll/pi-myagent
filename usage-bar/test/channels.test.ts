@@ -200,6 +200,53 @@ describe("supergrok", () => {
 		assert.deepEqual(result.usage.windows, [{ id: "week", usedPercent: 0, resetsAt: reset }]);
 	});
 
+	it("treats an omitted zero credit percent as a weekly window without a zero prepaid balance", async () => {
+		const reset = Date.parse("2026-12-29T13:37:21.626Z");
+		const result = await fetchUsage("grok", { auth: { apiKey: "token" } }, new AbortController().signal, {
+			fetch: async () =>
+				json({
+					config: {
+						currentPeriod: {
+							type: "USAGE_PERIOD_TYPE_WEEKLY",
+							start: "2026-12-22T13:37:21.626+00:00",
+							end: "2026-12-29T13:37:21.626+00:00",
+						},
+						isUnifiedBillingUser: true,
+						prepaidBalance: { val: 0 },
+					},
+				}),
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.usage.windows, [{ id: "week", usedPercent: 0, resetsAt: reset }]);
+		assert.equal(result.usage.balance, undefined);
+	});
+
+	it("reads an empty zero Cent as no prepaid balance", async () => {
+		const result = await fetchUsage("grok", { auth: { apiKey: "token" } }, new AbortController().signal, {
+			fetch: async () =>
+				json({
+					config: {
+						currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY" },
+						prepaidBalance: {},
+					},
+				}),
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.usage.windows, [{ id: "week", usedPercent: 0 }]);
+		assert.equal(result.usage.balance, undefined);
+	});
+
+	it("reports negative prepaid cents as a positive prepaid balance", async () => {
+		const result = await fetchUsage("grok", { auth: { apiKey: "token" } }, new AbortController().signal, {
+			fetch: async () => json({ config: { creditUsagePercent: 10, prepaidBalance: { val: -1250 } } }),
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.usage.balance, { kind: "prepaid", amount: 1250 });
+	});
+
 	it("reads legacy used and monthlyLimit as a month window", async () => {
 		const result = await fetchUsage("grok", { auth: { apiKey: "token" } }, new AbortController().signal, {
 			fetch: async () => json({ config: { used: 40, monthlyLimit: 100 } }),

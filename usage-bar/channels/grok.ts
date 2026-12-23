@@ -35,7 +35,8 @@ export function grokHeaders(
 
 /**
  * The weekly credit window, or the legacy monthly used/limit window.
- * A prepaid balance is kept even when it is the only number.
+ * Proto3 JSON omits a zero credit percent; a present period still makes a 0% window.
+ * A non-zero prepaid balance is kept even when it is the only number.
  */
 export function parseGrok(body: unknown, _now: number): ParsedUsage | undefined {
 	if (!isRecord(body)) return undefined;
@@ -48,13 +49,14 @@ export function parseGrok(body: unknown, _now: number): ParsedUsage | undefined 
 }
 
 function creditWindow(config: Record<string, unknown>) {
-	const used = finite(config["creditUsagePercent"] ?? config["credit_usage_percent"]);
-	if (used === undefined) return undefined;
 	const period = isRecord(config["currentPeriod"])
 		? config["currentPeriod"]
 		: isRecord(config["current_period"])
 			? config["current_period"]
 			: undefined;
+	const raw = finite(config["creditUsagePercent"] ?? config["credit_usage_percent"]);
+	if (raw === undefined && period === undefined) return undefined;
+	const used = raw ?? 0;
 	const type = text(period?.["type"] ?? period?.["period_type"] ?? period?.["periodType"]);
 	const end = text(period?.["end"] ?? config["billingPeriodEnd"] ?? config["billing_period_end"]);
 	return usageWindow(periodId(type, "week"), clampPercent(used), {
@@ -78,8 +80,10 @@ function periodId(type: string | undefined, fallback: WindowId): WindowId {
 }
 
 function prepaid(value: unknown): ParsedUsage["balance"] {
-	const amount = cents(value);
-	if (amount === undefined) return undefined;
+	const raw = cents(value);
+	if (raw === undefined) return undefined;
+	const amount = Math.abs(raw);
+	if (amount === 0) return undefined;
 	return { kind: "prepaid", amount };
 }
 
