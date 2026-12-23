@@ -172,7 +172,7 @@ it("ignores a late result when switching accounts and hides unsupported models",
 	assert.ok(!page.screen.queryByRole("button", { name: /订阅用量/ }));
 });
 
-it("keeps the left end of both Codex arcs filled at half quota", async () => {
+it("draws the short Codex arc on top and the long arc below, both filled from the left at half quota", async () => {
 	const { page } = await open(async (provider) => ({
 		kind: "usage",
 		session,
@@ -185,11 +185,24 @@ it("keeps the left end of both Codex arcs filled at half quota", async () => {
 		],
 	}));
 	const trigger = await page.screen.findByRole("button", { name: /剩余 50%/ });
-	const fills = Array.from(trigger.querySelectorAll("svg g circle:last-child"));
-	// The upper arc starts on the left. The lower arc reaches the left after 158 degrees.
+	const segments = Array.from(trigger.querySelectorAll("svg g"));
 	assert.deepEqual(
-		fills.map((fill) => Number(fill.getAttribute("stroke-dashoffset"))),
-		[0, -79],
+		segments.map((segment) => segment.getAttribute("transform")),
+		["rotate(-140 14 14)", "rotate(-10 14 14)"],
+	);
+	const tracks = segments.map((segment) => segment.querySelectorAll("circle")[1]);
+	assert.deepEqual(
+		tracks.map((track) => track.getAttribute("stroke-dasharray")),
+		["100 360", "200 360"],
+	);
+	const fills = Array.from(trigger.querySelectorAll("svg g circle:last-child"));
+	// Both arcs fill from their left end. Half quota is 50 degrees on top and 100 degrees below.
+	assert.deepEqual(
+		fills.map((fill) => [fill.getAttribute("stroke-dasharray"), fill.getAttribute("stroke-dashoffset")]),
+		[
+			["50 360", "0"],
+			["100 360", "-100"],
+		],
 	);
 });
 

@@ -316,6 +316,26 @@ function moneyText(currency: Wallet["currency"], minor: number): string {
 }
 
 const GAP = 22;
+// The two-window Codex ring: a short upper arc and a lower arc that is twice as long.
+const TWO_WINDOW_GAP = 30;
+
+/** Each arc's rotation and span in degrees, in window order. */
+function arcs(count: number): readonly { readonly start: number; readonly span: number }[] {
+	if (count === 1) return [{ start: -90, span: 360 }];
+	if (count === 2) {
+		const span = (360 - 2 * TWO_WINDOW_GAP) / 3;
+		return [
+			{ start: -90 - span / 2, span },
+			{ start: 90 - span, span: span * 2 },
+		];
+	}
+	const sector = 360 / count;
+	const span = sector - GAP;
+	return Array.from({ length: count }, (_, i) => ({
+		start: -90 + (i - 0.5) * sector + GAP / 2,
+		span,
+	}));
+}
 function SquareSpinner() {
 	return (
 		<svg className={styles.spin} width="20" height="20" viewBox="0 0 28 28" aria-hidden="true">
@@ -341,10 +361,8 @@ function Ring({
 	hover: number | undefined;
 	onHover: (index?: number) => void;
 }) {
-	const count = data.windows.length,
-		sector = 360 / count,
-		gap = count === 1 ? 0 : GAP;
-	const span = sector - gap;
+	const count = data.windows.length;
+	const layout = arcs(count);
 	return (
 		<svg width="20" height="20" viewBox="0 0 28 28" aria-hidden="true" fill="none">
 			<rect
@@ -360,7 +378,7 @@ function Ring({
 			{data.windows.map((w, i) => {
 				const remaining = 100 - w.usedPercent;
 				const single = count === 1;
-				const start = single ? -90 : -90 + (i - 0.5) * sector + gap / 2;
+				const { start, span } = layout[i]!;
 				// Lower arcs end on the left. A single ring opens its used gap at 12 o'clock, so the remainder stays on the left.
 				const anchorAtEnd = !single && i > 0;
 				const filled = (span * remaining) / 100;
