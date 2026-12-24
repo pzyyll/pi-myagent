@@ -2,7 +2,7 @@
 
 **Goal:** Build `myroam.tasks` for Pi Roam. Give people and agents one task tree per active plan, with Kanban, List and Timeline views.
 
-**Inputs:** [Tasks Widget v4](./2026-12-25-tasks.html), the [embedded source](#appendix-widget-v4-source), [DeepSeek Harness Timeline](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/timeline), `roam/AGENTS.md`, and the Pi Roam docs `pi:ui-extension-points` and `pi:harness`.
+**Inputs:** [Tasks Widget v5](./2026-12-25-tasks.html), the [embedded source](#appendix-widget-v5-source), [DeepSeek Harness Timeline](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/timeline), `roam/AGENTS.md`, and the Pi Roam docs `pi:ui-extension-points` and `pi:harness`.
 
 **Assumptions:**
 
@@ -19,7 +19,7 @@
 
 ## Prototype guide
 
-Open the HTML in a Pi Roam HTML widget, not a browser tab. It needs the host bridge. For a **new, empty** widget only, initialize its state once before opening it:
+Read the HTML source for layout and behavior. Use the live widget for interaction. The Files preview disables scripts and cannot show the task data. A browser tab has no Pi state bridge. For a **new, empty** widget only, initialize its state once before opening it:
 
 ```json
 [
@@ -28,7 +28,7 @@ Open the HTML in a Pi Roam HTML widget, not a browser tab. It needs the host bri
 ]
 ```
 
-Pass the operations to `pi__html_widgets__widget__change_state`. Never run them on an existing board. The HTML has no task data, tokens or sample conversation. The live v4 board keeps its v3 state.
+Pass the operations to `pi__html_widgets__widget__change_state`. Never run them on an existing board. The HTML has no task data, tokens or sample conversation. The live v5 board keeps its v4 state.
 
 | Inspect in the HTML            | Prototype behavior                                                                    | Native requirement                                                           |
 | ------------------------------ | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -40,6 +40,8 @@ Pass the operations to `pi__html_widgets__widget__change_state`. Never run them 
 | `alerts`                       | While open, check every 30 seconds. Choose off, 15, 30 (default) or 60 minutes.       | Count active iterations, not elapsed wall time.                              |
 
 Review path: create two tasks of weights 3 and 1. Complete the first with evidence. Confirm 75% in Timeline and one of two tasks complete in the count. Add a checklist to the second. Fold it, change the order in Kanban, then inspect Activity. Pause and resume an active task. Post a board-only comment. Do not send test messages to a live agent.
+
+The widget iframe cannot inherit theme variables. Its CSS includes a resolved subset of the official Pi light and dark tokens from `@earendil-works/design-tokens` 0.2.3. For the native plugin, use the host variables directly. Do not copy the token definitions or create a custom palette. Use `--semantic-color-background-fill-primary` for the logo, primary action and active progress segment.
 
 The prototype uses inline styles, local clocks and a flat card map. Copy behavior, not the storage format, CSS values or authorization model. A checklist can report at most 99.9% until the task is done. V1 must implement the rules below.
 
@@ -116,7 +118,7 @@ Run `mise run check:roam`, `mise run test:roam`, `mise run test:roam:page` and `
 
 Defer automatic Git and test attribution, subagent assignment, import/export, cross-session views and scheduled model reports. A working-copy diff does not identify the task that made each edit.
 
-## Appendix: Widget v4 source
+## Appendix: Widget v5 source
 
 The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byte. Update both from the same widget revision. Do not include saved state.
 
@@ -128,25 +130,80 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 	<meta name="viewport" content="width=device-width,initial-scale=1" />
 	<title>Tasks</title>
 	<style>
+		/* Pi Roam widget only: @earendil-works/design-tokens 0.2.3, dist/pi/tokens.css (resolved subset).
+ISC License
+
+Copyright (c) 2026 Earendil Inc.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+*/
+		:root {
+			--semantic-color-background-canvas: oklch(99.14% 0 0);
+			--semantic-color-text-primary: oklch(17.76% 0 0);
+			--semantic-color-border-edge: oklch(17.76% 0 0 / 0.1);
+			--semantic-color-text-link: oklch(48.15% 0.075 231.49);
+			--semantic-color-focus-ring: oklch(56.88% 0.0921 231.49);
+			--semantic-color-background-fill-primary: oklch(48.15% 0.075 231.49);
+			--semantic-color-icon-on-primary-fill: oklch(97.31% 0 0);
+			--semantic-color-text-secondary: oklch(48.15% 0 0);
+			--semantic-color-text-on-primary-fill: oklch(97.31% 0 0);
+			--semantic-color-background-fill-primary-hover: oklch(44.62% 0.0663 231.49);
+			--semantic-color-text-positive: oklch(48.15% 0.0826 158.68);
+			--semantic-color-background-fill-secondary: oklch(94.85% 0 0);
+			--semantic-color-background-surface: oklch(98.28% 0 0);
+			--semantic-shadow-popup: 2px 2px 8px 0px rgb(0% 0% 0% / 0.15);
+			--semantic-color-text-information: oklch(48.15% 0.075 231.49);
+			--semantic-color-text-on-secondary-fill-warning: oklch(48.15% 0.0971 82.36);
+			--semantic-color-text-negative: oklch(48.15% 0.1571 25);
+			--semantic-color-background-backdrop: oklch(17.76% 0 0 / 0.15);
+			--semantic-color-border-secondary: oklch(91.41% 0 0);
+			--semantic-color-border-primary: oklch(56.88% 0 0);
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--semantic-color-background-canvas: oklch(22.27% 0 0);
+				--semantic-color-text-primary: oklch(97.31% 0 0);
+				--semantic-color-border-edge: oklch(97.31% 0 0 / 0.12);
+				--semantic-color-text-link: oklch(74.2% 0.077 231.49);
+				--semantic-color-focus-ring: oklch(65.56% 0.0959 231.49);
+				--semantic-color-background-fill-primary: oklch(48.15% 0.075 231.49);
+				--semantic-color-icon-on-primary-fill: oklch(97.31% 0 0);
+				--semantic-color-text-secondary: oklch(74.2% 0 0);
+				--semantic-color-text-on-primary-fill: oklch(97.31% 0 0);
+				--semantic-color-background-fill-primary-hover: oklch(51.65% 0.0828 231.49);
+				--semantic-color-text-positive: oklch(74.2% 0.0946 158.68);
+				--semantic-color-background-fill-secondary: oklch(30.15% 0 0);
+				--semantic-color-background-surface: oklch(20.1% 0 0);
+				--semantic-shadow-popup: 2px 4px 16px 0px rgb(0% 0% 0% / 0.5);
+				--semantic-color-text-information: oklch(74.2% 0.077 231.49);
+				--semantic-color-text-on-secondary-fill-warning: oklch(82.81% 0.1101 82.36);
+				--semantic-color-text-negative: oklch(74.2% 0.1087 25);
+				--semantic-color-background-backdrop: oklch(17.76% 0 0 / 0.15);
+				--semantic-color-border-secondary: oklch(39.29% 0 0);
+				--semantic-color-border-primary: oklch(65.56% 0 0);
+			}
+		}
+		/* End Pi tokens */
 		:root {
 			color-scheme: light dark;
-			--bg: light-dark(#fafafc, #14151a);
-			--pane: light-dark(#f0f1f5, #1b1d24);
-			--card: light-dark(white, #23252f);
-			--line: light-dark(#e0e2ea, #343641);
-			--ink: light-dark(#222532, #eeeff5);
-			--mut: light-dark(#656b80, #a5a9bc);
-			--a: light-dark(#5744ce, #b1a4ff);
-			--ok: light-dark(#097555, #5ed9ab);
-			--red: light-dark(#c43b47, #ff8993);
 		}
 		* {
 			box-sizing: border-box;
 		}
 		body {
 			margin: 0;
-			background: var(--bg);
-			color: var(--ink);
+			background: var(--semantic-color-background-canvas);
+			color: var(--semantic-color-text-primary);
 			font:
 				13px/1.55 system-ui,
 				"Microsoft YaHei",
@@ -160,7 +217,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			font: inherit;
 			color: inherit;
 			background: transparent;
-			border: 1px solid var(--line);
+			border: 1px solid var(--semantic-color-border-edge);
 			border-radius: 8px;
 			padding: 7px 10px;
 			min-width: 0;
@@ -171,10 +228,10 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		}
 		button:hover,
 		select:hover {
-			border-color: var(--a);
+			border-color: var(--semantic-color-text-link);
 		}
 		:focus-visible {
-			outline: 2px solid var(--a);
+			outline: 2px solid var(--semantic-color-focus-ring);
 		}
 		button:disabled {
 			opacity: 0.5;
@@ -196,7 +253,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			display: flex;
 			gap: 3px;
 			align-items: flex-start;
-			background: #6754de;
+			background: var(--semantic-color-background-fill-primary);
 			padding: 7px;
 			border-radius: 10px;
 			height: 32px;
@@ -204,7 +261,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		.logo i {
 			width: 4px;
 			height: 18px;
-			background: white;
+			background: var(--semantic-color-icon-on-primary-fill);
 			border-radius: 2px;
 		}
 		.logo i:nth-child(2) {
@@ -222,17 +279,17 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		.mut,
 		footer {
 			font-size: 12px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 		}
 		.primary {
 			border: none;
-			background: #6350d4;
-			color: white;
+			background: var(--semantic-color-background-fill-primary);
+			color: var(--semantic-color-text-on-primary-fill);
 			font-weight: 600;
 			padding: 8px 14px;
 		}
 		.primary:hover {
-			background: #5140c3;
+			background: var(--semantic-color-background-fill-primary-hover);
 		}
 		#progress {
 			display: flex;
@@ -243,36 +300,36 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		progress {
 			width: 125px;
 			height: 6px;
-			accent-color: var(--ok);
+			accent-color: var(--semantic-color-text-positive);
 			border: 0;
 			border-radius: 5px;
 			overflow: hidden;
 		}
 		progress::-webkit-progress-bar {
-			background: var(--line);
+			background: var(--semantic-color-border-edge);
 		}
 		progress::-webkit-progress-value {
-			background: var(--ok);
+			background: var(--semantic-color-text-positive);
 		}
 		nav {
 			gap: 2px;
-			background: var(--pane);
+			background: var(--semantic-color-background-fill-secondary);
 			padding: 3px;
 			border-radius: 10px;
 		}
 		nav button {
 			border: 0;
 			padding: 6px 12px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			font-weight: 550;
 		}
 		nav button[aria-pressed="true"] {
-			background: var(--card);
-			box-shadow: 0 1px 4px #1112;
-			color: var(--a);
+			background: var(--semantic-color-background-surface);
+			box-shadow: var(--semantic-shadow-popup);
+			color: var(--semantic-color-text-link);
 		}
 		nav button:hover {
-			color: var(--a);
+			color: var(--semantic-color-text-link);
 		}
 		.tools {
 			flex-wrap: wrap;
@@ -287,33 +344,33 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			gap: 12px;
 		}
 		.lane {
-			background: var(--pane);
+			background: var(--semantic-color-background-fill-secondary);
 			border-radius: 13px;
 			padding: 10px;
 			min-height: max(300px, calc(100vh - 230px));
 		}
 		.lane.over {
-			outline: 2px dashed var(--a);
+			outline: 2px dashed var(--semantic-color-text-link);
 		}
 		.lane h3 {
 			margin: 3px 4px 13px;
 			font-size: 13px;
 		}
 		.lane h3 span {
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			font-weight: 500;
 		}
 		.todo {
-			--c: var(--mut);
+			--c: var(--semantic-color-text-secondary);
 		}
 		.doing {
-			--c: light-dark(#336ace, #83b3ff);
+			--c: var(--semantic-color-text-information);
 		}
 		.wait {
-			--c: light-dark(#ad6208, #ffc172);
+			--c: var(--semantic-color-text-on-secondary-fill-warning);
 		}
 		.done {
-			--c: var(--ok);
+			--c: var(--semantic-color-text-positive);
 		}
 		.dot {
 			color: var(--c);
@@ -327,10 +384,9 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			width: 100%;
 			overflow-wrap: anywhere;
 			border-radius: 10px;
-			background: var(--card);
+			background: var(--semantic-color-background-surface);
 			padding: 13px;
 			margin-bottom: 9px;
-			box-shadow: 0 2px 3px #11100005;
 		}
 		.card {
 			cursor: grab;
@@ -352,21 +408,21 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 				11px/1.6 ui-monospace,
 				Consolas,
 				monospace;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 		}
 		.tag {
-			background: color-mix(in srgb, currentColor 9%, transparent);
+			background: var(--semantic-color-background-fill-secondary);
 			border-radius: 5px;
 			padding: 2px 6px;
 			font-size: 11px;
-			color: var(--a);
+			color: var(--semantic-color-text-link);
 		}
 		.green {
-			color: var(--ok);
+			color: var(--semantic-color-text-positive);
 		}
 		.red,
 		#error {
-			color: var(--red);
+			color: var(--semantic-color-text-negative);
 		}
 		.chips {
 			display: flex;
@@ -377,7 +433,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		.empty {
 			text-align: center;
 			padding: 16px 4px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			font-size: 12px;
 		}
 		.row,
@@ -387,13 +443,13 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			gap: 12px;
 			margin: 0;
 			border: none;
-			border-bottom: 1px solid var(--line);
+			border-bottom: 1px solid var(--semantic-color-border-edge);
 			border-radius: 0;
 			box-shadow: none;
 		}
 		.row:hover,
 		.event:hover {
-			background: var(--pane);
+			background: var(--semantic-color-background-fill-secondary);
 		}
 		.group {
 			margin: 16px 0 6px;
@@ -421,7 +477,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		aside {
 			position: fixed;
 			inset: 0;
-			background: #10112455;
+			background: var(--semantic-color-background-backdrop);
 			z-index: 3;
 		}
 		aside[hidden] {
@@ -429,8 +485,8 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		}
 		form {
 			margin-left: auto;
-			background: var(--bg);
-			box-shadow: -10px 0 35px #1112;
+			background: var(--semantic-color-background-canvas);
+			box-shadow: var(--semantic-shadow-popup);
 			width: min(455px, 100%);
 			height: 100%;
 			overflow: auto;
@@ -439,15 +495,15 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		label {
 			display: block;
 			font-size: 12px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			margin-top: 14px;
 		}
 		form input,
 		form textarea,
 		form select {
 			width: 100%;
-			color: var(--ink);
-			background: var(--card);
+			color: var(--semantic-color-text-primary);
+			background: var(--semantic-color-background-surface);
 			font-size: 13px;
 			margin-top: 4px;
 		}
@@ -462,10 +518,10 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			position: sticky;
 			bottom: -20px;
 			padding: 14px 0 18px;
-			background: var(--bg);
+			background: var(--semantic-color-background-canvas);
 		}
 		#history p {
-			border-left: 2px solid var(--line);
+			border-left: 2px solid var(--semantic-color-border-edge);
 			padding-left: 10px;
 			overflow-wrap: anywhere;
 		}
@@ -474,8 +530,8 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			bottom: 15px;
 			left: 50%;
 			transform: translateX(-50%);
-			background: var(--ink);
-			color: var(--bg);
+			background: var(--semantic-color-text-primary);
+			color: var(--semantic-color-background-canvas);
 			border-radius: 10px;
 			padding: 10px 18px;
 			z-index: 4;
@@ -563,7 +619,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		}
 		#checks input {
 			width: auto;
-			accent-color: var(--ok);
+			accent-color: var(--semantic-color-text-positive);
 		}
 		#preview {
 			overflow-wrap: anywhere;
@@ -573,14 +629,11 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			overflow-wrap: anywhere;
 		}
 		.steps {
-			--blue: light-dark(#6979e7, #98a6ff);
-			--rail: light-dark(#d4dcfa, #454e73);
-			--track: light-dark(#e7ecf5, #363e55);
 			padding: 16px 22px 20px;
-			background: var(--card);
-			border: 1px solid var(--rail);
+			background: var(--semantic-color-background-surface);
+			border: 1px solid var(--semantic-color-border-secondary);
 			border-radius: 16px;
-			color: light-dark(#202b4c, #edf0ff);
+			color: var(--semantic-color-text-primary);
 		}
 		.treehead {
 			display: flex;
@@ -596,28 +649,28 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			font-size: 12px;
 			border: 0;
 			padding: 4px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 		}
 		.treehead button:hover,
 		.fold:hover {
-			color: var(--blue);
+			color: var(--semantic-color-text-link);
 		}
 		.bar {
 			height: 7px;
 			display: flex;
 			overflow: hidden;
 			border-radius: 6px;
-			background: var(--track);
+			background: var(--semantic-color-background-fill-secondary);
 			margin-bottom: 14px;
 		}
 		.bar i {
 			background: var(--c);
 		}
 		.bar .todo {
-			background: var(--track);
+			background: var(--semantic-color-background-fill-secondary);
 		}
 		.bar .doing {
-			background: var(--blue);
+			background: var(--semantic-color-background-fill-primary);
 		}
 		.branch {
 			position: relative;
@@ -629,7 +682,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			top: 17px;
 			width: 2px;
 			height: 100%;
-			background: var(--rail);
+			background: var(--semantic-color-border-secondary);
 		}
 		.branch .step:before {
 			display: none;
@@ -642,7 +695,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		}
 		.ratio {
 			font-size: 12px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			font-variant-numeric: tabular-nums;
 		}
 		.fold {
@@ -663,15 +716,15 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			width: calc(100% - 30px);
 			margin-left: 30px;
 			gap: 9px;
-			color: var(--mut);
+			color: var(--semantic-color-text-secondary);
 			border: 0;
 			border-radius: 0;
 			padding: 4px 0 4px 11px;
-			border-left: 1px solid var(--rail);
+			border-left: 1px solid var(--semantic-color-border-secondary);
 			overflow-wrap: anywhere;
 		}
 		.leaf:hover {
-			color: var(--blue);
+			color: var(--semantic-color-text-link);
 		}
 		.leaf:last-child {
 			margin-bottom: 6px;
@@ -700,7 +753,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			overflow-wrap: anywhere;
 		}
 		.step:hover {
-			color: var(--blue);
+			color: var(--semantic-color-text-link);
 		}
 		.step:not(:last-child):before {
 			content: "";
@@ -709,7 +762,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			top: 17px;
 			width: 2px;
 			height: 100%;
-			background: var(--rail);
+			background: var(--semantic-color-border-secondary);
 		}
 		.step:after {
 			content: "";
@@ -720,15 +773,15 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			width: 14px;
 			height: 14px;
 			border-radius: 50%;
-			background: var(--card);
-			border: 2px solid light-dark(#97a9d9, #92a3cd);
+			background: var(--semantic-color-background-surface);
+			border: 2px solid var(--semantic-color-border-primary);
 		}
 		.step.done:after {
-			background: light-dark(#308662, #57c69e);
+			background: var(--semantic-color-text-positive);
 			border: none;
 		}
 		.step.doing:after {
-			background: var(--blue);
+			background: var(--semantic-color-background-fill-primary);
 			border: none;
 		}
 		.step.wait:after {
@@ -740,11 +793,11 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 		}
 		#alerts:not(:empty),
 		#thread {
-			border: 1px solid var(--line);
+			border: 1px solid var(--semantic-color-border-edge);
 			border-radius: 10px;
 			padding: 10px;
 			margin: 10px 0;
-			background: var(--card);
+			background: var(--semantic-color-background-surface);
 		}
 		#alerts button {
 			font-size: 12px;
@@ -762,7 +815,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			flex-wrap: wrap;
 		}
 		#thread textarea {
-			background: var(--bg);
+			background: var(--semantic-color-background-canvas);
 		}
 		#thread button,
 		footer select {
@@ -770,19 +823,19 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			padding: 5px 8px;
 		}
 		#pause {
-			color: var(--a);
+			color: var(--semantic-color-text-link);
 		}
 		#thread[hidden],
 		#pause[hidden] {
 			display: none;
 		}
 		.hold {
-			color: light-dark(#955b0a, #ffc172);
+			color: var(--semantic-color-text-on-secondary-fill-warning);
 			font-size: 12px;
 		}
 		.branch .step.paused:after,
 		.bar .paused {
-			background: var(--mut);
+			background: var(--semantic-color-text-secondary);
 		}
 		.step .grow {
 			overflow-wrap: anywhere;
@@ -792,10 +845,10 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			overflow: auto;
 		}
 		.bar .blocked {
-			background: var(--red);
+			background: var(--semantic-color-text-negative);
 		}
 		.bar .doing {
-			background: var(--blue);
+			background: var(--semantic-color-background-fill-primary);
 		}
 	</style>
 	<header>
@@ -1384,7 +1437,7 @@ The block below must match [the HTML file](./2026-12-25-tasks.html) byte for byt
 			main.innerHTML = html || '<div class="empty">没有匹配的记录</div>';
 			$("#summary").textContent =
 				view === "timeline" && f === "steps"
-					? "绿：完成 · 蓝：进行中 · 橙：等你 · 空心：待办"
+					? "完成 · 进行中 · 等你 · 空心：待办"
 					: view === "timeline"
 						? n + " 条事件 · 从导入时开始记录"
 						: show.length +
