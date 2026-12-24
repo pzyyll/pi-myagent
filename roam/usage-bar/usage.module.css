@@ -1,0 +1,222 @@
+.trigger {
+	order: -1;
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	align-self: center;
+	box-sizing: border-box;
+	/* Compact icon button: the 20px ring stays put, and the fill has 2px of room around it. */
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+	margin: calc((var(--semantic-dimension-size-icon) - var(--semantic-dimension-size-small)) / 2);
+	padding: 0;
+	border: none;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	cursor: pointer;
+	transition: background-color var(--semantic-transition-feedback);
+}
+.tip {
+	position: absolute;
+	bottom: calc(100% + 6px);
+	left: 0;
+	box-sizing: border-box;
+	white-space: nowrap;
+	pointer-events: none;
+	background: var(--semantic-color-background-surface);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	box-shadow: var(--semantic-shadow-popup);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	padding-block: calc(
+		var(--semantic-dimension-space-control-padding-block-small) - var(--semantic-dimension-border-width-default)
+	);
+	padding-inline: calc(
+		var(--semantic-dimension-space-control-padding-inline-small) - var(--semantic-dimension-border-width-default)
+	);
+}
+
+.empty {
+	inline-size: 20px;
+	line-height: 20px;
+	font-size: 16px;
+	color: var(--semantic-color-text-secondary);
+}
+.panel {
+	box-sizing: border-box;
+	inline-size: min(340px, calc(100vw - 24px));
+	max-block-size: min(65dvh, 480px);
+	overflow: auto;
+	padding: 14px;
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.panel section {
+	border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+	padding-top: 12px;
+	margin-top: 12px;
+}
+.line {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.line button {
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	border-radius: 6px;
+	padding: 3px 8px;
+	cursor: pointer;
+	transition: background-color var(--semantic-transition-feedback);
+}
+.line button:disabled {
+	opacity: 0.45;
+	cursor: wait;
+}
+.expand {
+	display: block;
+	inline-size: 100%;
+	margin-top: 12px;
+	padding: 6px 8px;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+	border-radius: 6px;
+	cursor: pointer;
+	transition: background-color var(--semantic-transition-feedback);
+}
+.window {
+	margin-block: 10px;
+}
+.window .line:last-child {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+.track {
+	margin-block: 5px;
+	height: 5px;
+	border-radius: 6px;
+	background: color-mix(in srgb, currentColor 14%, transparent);
+	overflow: hidden;
+}
+.track > div {
+	height: 100%;
+	border-radius: inherit;
+	background: currentColor;
+}
+
+.money {
+	inline-size: auto;
+	padding-inline: 1px;
+	gap: 0;
+	font-variant-numeric: tabular-nums;
+}
+.symbol {
+	font-size: 9px;
+	line-height: 1;
+}
+.amount {
+	font-size: 13px;
+	font-weight: 650;
+	line-height: 1;
+}
+.links {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.wallets {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	margin-top: 10px;
+	border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+	border-radius: 8px;
+}
+.wallets > div {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 8px 10px;
+}
+.wallets > div + div {
+	border-inline-start: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+.wallets span {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+.trigger svg {
+	overflow: visible;
+}
+.trigger[role="status"] {
+	cursor: default;
+}
+.spin {
+	transform-origin: center;
+	animation: usage-square-spin 0.8s linear infinite;
+}
+@keyframes usage-square-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+/* Keep the transparent hit target fixed while the visible strokes expand. */
+.arc {
+	pointer-events: none;
+	transform-box: fill-box;
+	transform-origin: center;
+	transition:
+		transform var(--semantic-transition-feedback),
+		opacity var(--semantic-transition-feedback);
+}
+@media (hover: hover) {
+	.segment[data-hover="true"] .arc {
+		transform: scale(1.16);
+	}
+	.segment[data-hover="false"] .fill {
+		opacity: 0;
+	}
+	.trigger:hover,
+	.line button:hover:not(:disabled),
+	.expand:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+.trigger:active,
+.trigger[data-popup-open],
+.line button:active:not(:disabled),
+.expand:active {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+@media (prefers-reduced-motion: reduce) {
+	.arc {
+		transition: none;
+	}
+	.spin {
+		animation: none;
+	}
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.head a {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-underline-offset: 2px;
+}
+.head a:hover {
+	color: var(--semantic-color-text-primary);
+}

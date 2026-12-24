@@ -1,0 +1,5 @@
+/* Terminal text in MonoLisa Nerd Font: the Nerd Font build of MonoLisa, so text and icons come from one font at one
+   cell width. Glyphs it lacks fall back to the app's own code font stack. */
+[data-terminal] [data-terminal-screen] {
+	font-family: "MonoLisa Nerd Font", var(--semantic-typography-code-secondary-font-family);
+}

@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.supergrok",
+	"version": "0.1.0",
+	"title": "xAI SuperGrok",
+	"description": "A model provider for SuperGrok / X Premium subscription OAuth over cli-chat-proxy, separate from the built-in xAI provider."
+}

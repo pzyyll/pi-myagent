@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.web-tools",
+	"version": "0.1.0",
+	"title": "Web tools",
+	"description": "Web search and page fetch for the agents, through the DeepSeek Search and Fetch APIs.",
+	"icon": "public",
+	"requires": ["pi.secrets", "pi.auth"]
+}

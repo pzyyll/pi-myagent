@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run the server and logic tests"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+node --disable-warning=ExperimentalWarning \
+	--import @earendil-works/pi-roam/v1/testing/register \
+	--test --test-timeout=120000 \
+	"xai-supergrok/test/*.test.ts" "newapi-provider/test/*.test.ts" "usage-bar/test/*.test.ts" "ext-status/test/*.test.ts" "ext-prompts/test/*.test.ts" "web-tools/test/*.test.ts"
