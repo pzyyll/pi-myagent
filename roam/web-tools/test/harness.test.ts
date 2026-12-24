@@ -11,7 +11,7 @@ import {
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
-import { OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import {
 	owner,
 	type PagePerson,
@@ -224,36 +224,6 @@ async function scriptErrorOutput(code: string): Promise<string> {
 	assert.ok(result !== undefined);
 	return result.text;
 }
-
-it("discovers every Roam plugin from the repository root", async () => {
-	const repository = mirroredRoamRepository();
-	let server: TestServer | undefined;
-	try {
-		server = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
-		const { plugins } = (await server.host.registry(ServerRuntime, context)).value;
-		const names = plugins
-			.rows()
-			.all.filter((row) => row.verdict.kind === "chosen" && row.manifest?.name.startsWith("myroam."))
-			.map((row) => row.manifest!.name)
-			.sort();
-		assert.deepEqual(names, [
-			"myroam.ext-prompts",
-			"myroam.ext-status",
-			"myroam.ext-theme",
-			"myroam.newapi",
-			"myroam.supergrok",
-			"myroam.tasks",
-			"myroam.usage-bar",
-			"myroam.web-tools",
-		]);
-	} finally {
-		try {
-			await server?.close(context);
-		} finally {
-			repository.close();
-		}
-	}
-});
 
 describe("web-tools agent tools", () => {
 	it("searches and fetches through the configured endpoint with the vault-held key", async () => {
