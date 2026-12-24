@@ -642,7 +642,7 @@ export function withDefaultUserAgent(
 	headers: Record<string, string> | undefined,
 	userAgent: string,
 ): Record<string, string> {
-	const merged = { ...(headers ?? {}) };
+	const merged = { ...headers };
 	if (!hasHeaderIgnoreCase(merged, "User-Agent")) merged["User-Agent"] = userAgent;
 	return merged;
 }

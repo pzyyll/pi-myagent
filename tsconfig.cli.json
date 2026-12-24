@@ -1,5 +1,9 @@
 {
 	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"verbatimModuleSyntax": false,
+		"erasableSyntaxOnly": false
+	},
 	"include": ["cli/*/src/**/*.ts"],
 	"exclude": ["**/*.test.ts"]
 }

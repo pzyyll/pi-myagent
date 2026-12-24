@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -12,7 +15,7 @@ import {
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { OneThing, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import {
 	owner,
 	type PagePerson,
@@ -27,6 +30,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { API_KEY_METHOD, WebToolsSettingsKind } from "../contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SEARCH_TOOL = "myroam__web_tools__tools__search";
 const FETCH_TOOL = "myroam__web_tools__tools__fetch";
 
@@ -164,7 +168,7 @@ function readBody(request: IncomingMessage): Promise<string> {
 
 async function handle(request: IncomingMessage, response: ServerResponse) {
 	const text = await readBody(request);
-	let body: Record<string, unknown> = {};
+	let body: Record<string, unknown>;
 	try {
 		body = text === "" ? {} : (JSON.parse(text) as Record<string, unknown>);
 	} catch {
@@ -211,6 +215,33 @@ async function scriptErrorOutput(code: string): Promise<string> {
 	assert.ok(result !== undefined);
 	return result.text;
 }
+
+it("discovers every Roam plugin from the repository root", async () => {
+	const mirror = mkdtempSync(join(tmpdir(), "pi-roam-root-"));
+	cpSync(join(REPOSITORY_ROOT, "package.json"), join(mirror, "package.json"));
+	cpSync(join(REPOSITORY_ROOT, "roam"), join(mirror, "roam"), { recursive: true });
+	const server = await testServer({ plugins: [mirror, TEST_MODEL_PROVIDER] }, context);
+	try {
+		const { plugins } = (await server.host.registry(ServerRuntime, context)).value;
+		const names = plugins
+			.rows()
+			.all.filter((row) => row.verdict.kind === "chosen" && row.manifest?.name.startsWith("myroam."))
+			.map((row) => row.manifest!.name)
+			.sort();
+		assert.deepEqual(names, [
+			"myroam.ext-prompts",
+			"myroam.ext-status",
+			"myroam.ext-theme",
+			"myroam.newapi",
+			"myroam.supergrok",
+			"myroam.usage-bar",
+			"myroam.web-tools",
+		]);
+	} finally {
+		await server.close(context);
+		rmSync(mirror, { recursive: true, force: true });
+	}
+});
 
 describe("web-tools agent tools", () => {
 	it("searches and fetches through the configured endpoint with the vault-held key", async () => {

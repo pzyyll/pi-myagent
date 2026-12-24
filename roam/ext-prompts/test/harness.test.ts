@@ -15,7 +15,9 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-roam/v1/worke
 import { WINDOWS_BASH_SECTION, WINDOWS_BASH_TEXT } from "../windows-bash.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const BUILT_INS = fileURLToPath(new URL("../../node_modules/@earendil-works/pi-roam/plugins/", import.meta.url));
+const BUILT_INS = fileURLToPath(
+	new URL("../plugins/", import.meta.resolve("@earendil-works/pi-roam/tsconfig.plugin.json")),
+);
 
 it("adds the windows-bash section to a session's prompt on Windows while bash is offered", async () => {
 	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);

@@ -2,33 +2,61 @@
 	"name": "myagent-monorepo",
 	"version": "0.1.0",
 	"private": true,
-	"description": "Mr. Julian's monorepo of Pi extension packages.",
+	"description": "Mr. Julian's monorepo of Pi CLI extensions and Pi Roam plugins.",
 	"workspaces": [
 		"cli/*",
 		"packages/*"
 	],
+	"type": "module",
+	"exports": {
+		"./xai-supergrok/contract": "./roam/xai-supergrok/contract.ts",
+		"./newapi-provider/contract": "./roam/newapi-provider/contract.ts",
+		"./usage-bar/contract": "./roam/usage-bar/contract.ts",
+		"./web-tools/contract": "./roam/web-tools/contract.ts"
+	},
 	"scripts": {
-		"typecheck": "bun run check:cli",
+		"typecheck": "bun run check:cli && tsc -p tsconfig.roam.json --noEmit",
 		"lint:fix": "oxlint --fix .",
 		"lint": "oxlint .",
 		"format": "oxfmt --write .",
 		"format:check": "oxfmt --check .",
 		"check": "bun run typecheck && bun run lint && bun run format:check",
 		"test:cli": "bun test ./cli/",
-		"check:cli": "tsc -p tsconfig.cli.json --noEmit"
+		"check:cli": "tsc -p tsconfig.cli.json --noEmit",
+		"check:roam": "tsc -p tsconfig.roam.json && pi-roam plugin check .",
+		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/*/test/*.test.ts\"",
+		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\""
 	},
 	"devDependencies": {
 		"@earendil-works/pi-agent-core": "1.6.0",
 		"@earendil-works/pi-ai": "1.6.0",
 		"@earendil-works/pi-coding-agent": "1.6.0",
+		"@earendil-works/pi-roam": "1.11.0",
+		"@earendil-works/pi-schema": "1.11.0",
 		"@earendil-works/pi-tui": "1.6.0",
+		"@testing-library/dom": "10.4.2",
+		"@testing-library/user-event": "14.6.14",
 		"@types/bun": "^1.4.4",
+		"@types/node": "22.19.19",
+		"jsdom": "31.0.1",
 		"oxfmt": "^0.84.0",
 		"oxlint": "^1.99.0",
 		"typebox": "^1.3.7",
 		"typescript": "^6.0.3"
 	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "*"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
 	"packageManager": "bun@1.3.14",
+	"chord": {
+		"plugins": [
+			"roam/*",
+			"!roam/docs"
+		]
+	},
 	"pi": {
 		"themes": [
 			"cli/**/themes"

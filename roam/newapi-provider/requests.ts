@@ -42,7 +42,7 @@ export function withSessionHeader<O extends StreamOptions | SimpleStreamOptions 
 	if (options === undefined) return options;
 	const sessionId = options.cacheRetention === "none" ? undefined : options.sessionId;
 	if (!sessionId) return options;
-	return { ...options, headers: { ...(options.headers ?? {}), [sessionIdHeader]: sessionId } };
+	return { ...options, headers: { ...options.headers, [sessionIdHeader]: sessionId } };
 }
 
 /** The gateway's request code: one model provider whose models speak the APIs their definitions name. */

@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-#MISE description="Format the repository's files with oxfmt"
-#MISE dir="{{config_root}}"
-set -euo pipefail
-
-./node_modules/.bin/oxfmt --write .
