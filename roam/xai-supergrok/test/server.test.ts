@@ -2,7 +2,6 @@
 // provider: its info, its models from the row's catalog, its Manage refusing a non-attempt, and signing in again.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type PiRoamPrincipal, type ThingId, until } from "@earendil-works/pi-roam/v1";
 import { type AttemptId, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
@@ -15,16 +14,17 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { FALLBACK_CATALOG } from "../catalog.ts";
+import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { GrokAccountKind } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
-
 let t: TestServer;
+let repository: ReturnType<typeof mirroredRoamRepository>;
 let owner: Extract<PiRoamPrincipal, { kind: "person" }>;
 let store: TestThings;
 
 beforeEach(async () => {
-	t = await testServer({ plugins: [ROOT] }, context);
+	repository = mirroredRoamRepository(["xai-supergrok"]);
+	t = await testServer({ plugins: [repository.root] }, context);
 	// The built-in vault seeds as the server starts; let it come live before the first make spends a secret on it.
 	await new Promise((resolve) => setTimeout(resolve, 800));
 	store = await thingsStore(t.host, context);
@@ -32,6 +32,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
 	await t?.close(context);
+	repository?.close();
 });
 
 const credential = {

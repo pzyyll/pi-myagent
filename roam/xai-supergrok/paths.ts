@@ -4,8 +4,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const OIDC_ISSUER = "https://auth.x.ai";
-export const OIDC_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828";
+export { authScopeKey, OIDC_CLIENT_ID, OIDC_ISSUER } from "../../packages/xai-supergrok/src/grok-auth.ts";
+
 export const GROK_AUTH_FILE = "auth.json";
 export const GROK_BUILD_MODELS_CACHE_FILE = "models_cache.json";
 export const GROK_AGENT_ID_FILE = "agent_id";
@@ -24,9 +24,4 @@ export function grokAuthPath(): string {
 
 export function grokBuildModelsCachePath(): string {
 	return join(grokHome(), GROK_BUILD_MODELS_CACHE_FILE);
-}
-
-/** auth.json scope key: `{issuer}::{client_id}` (grok-build GrokComConfig::auth_scope). */
-export function authScopeKey(issuer: string = OIDC_ISSUER, clientId: string = OIDC_CLIENT_ID): string {
-	return `${issuer.replace(/\/+$/, "")}::${clientId}`;
 }

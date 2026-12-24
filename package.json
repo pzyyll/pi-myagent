@@ -15,7 +15,7 @@
 		"./web-tools/contract": "./roam/web-tools/contract.ts"
 	},
 	"scripts": {
-		"typecheck": "bun run check:cli && tsc -p tsconfig.roam.json --noEmit",
+		"typecheck": "bun run check:cli && tsc -p tsconfig.roam.json --noEmit && bun run check:packages",
 		"lint:fix": "oxlint --fix .",
 		"lint": "oxlint .",
 		"format": "oxfmt --write .",
@@ -25,7 +25,9 @@
 		"check:cli": "tsc -p tsconfig.cli.json --noEmit",
 		"check:roam": "tsc -p tsconfig.roam.json && pi-roam plugin check .",
 		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/*/test/*.test.ts\"",
-		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\""
+		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\"",
+		"test:packages": "bun test ./packages/",
+		"check:packages": "tsc -p tsconfig.packages.json --noEmit"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-agent-core": "1.6.0",

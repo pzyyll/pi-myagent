@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
@@ -32,13 +31,14 @@ import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { GrokAccountKind } from "../../xai-supergrok/contract.ts";
 import { FALLBACK_CATALOG } from "../../xai-supergrok/catalog.ts";
+import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { UsageReader } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MANUAL = { kind: "manual" } as const;
 const TEST_BY = { kind: "plugin", plugin: "pi.testing" as PluginName } as const;
 
 let t: TestServer;
+let repository: ReturnType<typeof mirroredRoamRepository>;
 let store: TestThings;
 let owner: PagePerson;
 let session: SessionId;
@@ -55,10 +55,8 @@ before(async () => {
 		fetches.push(input instanceof Request ? input.url : String(input));
 		return originalFetch(input, init);
 	};
-	t = await testServer(
-		{ plugins: [ROOT, TEST_MODEL_PROVIDER, fileURLToPath(new URL("../../xai-supergrok/", import.meta.url))] },
-		context,
-	);
+	repository = mirroredRoamRepository(["usage-bar", "xai-supergrok"]);
+	t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
 	store = await thingsStore(t.host, context);
 	owner = await machineOwner(t, context);
 	session = await makeSession(store.pi, "Current");
@@ -81,6 +79,7 @@ before(async () => {
 after(async () => {
 	globalThis.fetch = originalFetch;
 	await t?.close(context);
+	repository?.close();
 });
 
 describe("readUsage", () => {

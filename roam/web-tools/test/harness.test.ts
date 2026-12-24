@@ -27,9 +27,9 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { API_KEY_METHOD, WebToolsSettingsKind } from "../contract.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SEARCH_TOOL = "myroam__web_tools__tools__search";
 const FETCH_TOOL = "myroam__web_tools__tools__fetch";
@@ -50,6 +50,7 @@ interface StandInReply {
 type Responder = (request: CapturedRequest) => StandInReply;
 
 let t: TestServer;
+let repository: ReturnType<typeof mirroredRoamRepository>;
 let me: PagePerson;
 let settingsThing: ThingId;
 let h: TestHarness | undefined;
@@ -59,7 +60,8 @@ let requests: CapturedRequest[];
 let responder: Responder;
 
 before(async () => {
-	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	repository = mirroredRoamRepository(["web-tools"]);
+	t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
 	me = await owner(t, context);
 	settingsThing = await t.host.root(async (ctx) => {
 		const one = await ctx.get(OneThing, { kind: WebToolsSettingsKind.name });
@@ -82,13 +84,14 @@ after(async () => {
 	server.closeAllConnections();
 	await new Promise<void>((resolve) => server.close(() => resolve()));
 	await t.close(context);
+	repository.close();
 });
 
 beforeEach(async () => {
 	requests = [];
 	responder = () => ({ body: { results: [] } });
 	await configure("");
-	h = await testHarness(t, { plugins: [ROOT] }, context);
+	h = await testHarness(t, { plugins: [repository.plugin("web-tools")] }, context);
 });
 
 afterEach(async () => {
@@ -220,6 +223,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 	const mirror = mkdtempSync(join(tmpdir(), "pi-roam-root-"));
 	cpSync(join(REPOSITORY_ROOT, "package.json"), join(mirror, "package.json"));
 	cpSync(join(REPOSITORY_ROOT, "roam"), join(mirror, "roam"), { recursive: true });
+	cpSync(join(REPOSITORY_ROOT, "packages"), join(mirror, "packages"), { recursive: true });
 	const server = await testServer({ plugins: [mirror, TEST_MODEL_PROVIDER] }, context);
 	try {
 		const { plugins } = (await server.host.registry(ServerRuntime, context)).value;

@@ -1,7 +1,5 @@
 // ABOUTME: Registers SuperGrok subscription OAuth via cli-chat-proxy, separate from built-in xai.
 // ABOUTME: Applies the subscription wire contract at the Provider layer; Pi owns OAuth credentials.
-import { setTimeout as sleep } from "node:timers/promises";
-import { URLSearchParams } from "node:url";
 import type {
 	Api,
 	Model,
@@ -39,13 +37,16 @@ import {
 	describeGrokAuthSession,
 	EARLY_INVALIDATION_MS,
 	importCredentialsFromGrokAuth,
+	pollDeviceCodeToken,
+	refreshAccessToken,
+	requestDeviceCode,
 	type SuperGrokCredentials,
+	type XaiTokenResponse,
 } from "./grok-auth";
 import { loadModelsCatalogFromCache, saveModelsCatalogToCache } from "./models-cache";
-import { grokAgentIdPath, OIDC_CLIENT_ID, OIDC_ISSUER, piGrokAgentIdPath } from "./paths";
+import { grokAgentIdPath, grokAuthPath, OIDC_CLIENT_ID, OIDC_ISSUER, piGrokAgentIdPath } from "./paths";
 
 const OPENAI_RESPONSES_API = openAIResponsesApi();
-const CLIENT_ID = OIDC_CLIENT_ID;
 // Lockstepped grok-build CLI version sent as x-grok-client-version header.
 const GROK_CLIENT_VERSION = "1.0.46";
 
@@ -53,13 +54,8 @@ function getClientVersion(): string {
 	return GROK_CLIENT_VERSION;
 }
 
-// pi renders the device code + URL in its TUI, matching grok-build's `Ui` surface.
-const CLIENT_SURFACE = "ui";
 // Match grok-build sampler DEFAULT_CLIENT_IDENTIFIER / AGENT_PRODUCT.
 const CLIENT_IDENTIFIER = "grok-shell";
-// Match grok-build's client identifier so the proxy attributes traffic to the
-// Grok CLI product (not a generic API client) for subscription gating.
-const OAUTH_REFERRER = "grok-build";
 // Subscription OAuth path only (matches grok-build session routing).
 // Built-in Pi provider `xai` + XAI_API_KEY remains the public API-key path.
 const PROVIDER_ID = "xai-supergrok";
@@ -81,18 +77,9 @@ const AUTHENTICATE_RESPONSE_VALUE = "authenticate-response";
 const CLIENT_MODE_HEADER = "x-grok-client-mode";
 const CLIENT_MODE_VALUE = "interactive";
 const CLIENT_IDENTIFIER_HEADER = "x-grok-client-identifier";
-const TOKEN_URL = "https://auth.x.ai/oauth2/token";
-const DEVICE_AUTHORIZATION_URL = "https://auth.x.ai/oauth2/device/code";
-const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
-// Match grok-build's default personal OAuth2 scopes.
-const SCOPE =
-	"openid profile email offline_access grok-cli:access api:access conversations:read conversations:write workspaces:read workspaces:write";
 
 const DEVICE_CODE_DEFAULT_INTERVAL_MS = 5_000;
-const DEVICE_CODE_MIN_INTERVAL_MS = 1_000;
-const DEVICE_CODE_SLOW_DOWN_INCREMENT_MS = 5_000;
 const DEVICE_CODE_DEFAULT_EXPIRES_MS = 5 * 60 * 1000;
-const OAUTH_POLLING_SAFETY_MARGIN_MS = 3_000;
 
 /** Map process.platform → grok-build PlatformInfo.os. */
 function platformOs(): string {
@@ -191,38 +178,6 @@ const SESSION_ID_HEADER = "x-grok-session-id";
 const MODEL_OVERRIDE_HEADER = "x-grok-model-override";
 const USER_ID_HEADER = "x-grok-user-id";
 
-interface XaiTokenResponse {
-	access_token?: string;
-	refresh_token?: string;
-	expires_in?: number;
-	token_type?: string;
-	scope?: string;
-	id_token?: string;
-}
-
-interface DeviceCodeResponse {
-	device_code?: string;
-	user_code?: string;
-	verification_uri?: string;
-	verification_uri_complete?: string;
-	expires_in?: number;
-	interval?: number;
-}
-
-interface DeviceTokenErrorBody {
-	error?: string;
-	error_description?: string;
-}
-
-function authHeaders() {
-	return {
-		"Content-Type": "application/x-www-form-urlencoded",
-		Accept: "application/json",
-		"x-grok-client-version": getClientVersion(),
-		"x-grok-client-surface": CLIENT_SURFACE,
-	};
-}
-
 function positiveSecondsToMs(value: unknown, defaultMs: number): number {
 	const seconds = Number(value);
 	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : defaultMs;
@@ -232,46 +187,6 @@ function positiveSecondsToMs(value: unknown, defaultMs: number): number {
 function expiresAt(expiresInSeconds: unknown): number {
 	const expiresMs = positiveSecondsToMs(expiresInSeconds, 3_600_000);
 	return Math.max(Date.now(), Date.now() + expiresMs - EARLY_INVALIDATION_MS);
-}
-
-async function responseText(response: Response): Promise<string> {
-	return response.text().catch(() => "");
-}
-
-async function parseJson<T>(response: Response): Promise<T> {
-	return (await response.json()) as T;
-}
-
-async function requestDeviceCode(
-	signal?: AbortSignal,
-): Promise<Required<Pick<DeviceCodeResponse, "device_code" | "user_code" | "verification_uri">> & DeviceCodeResponse> {
-	const response = await globalThis.fetch(DEVICE_AUTHORIZATION_URL, {
-		method: "POST",
-		headers: authHeaders(),
-		body: new URLSearchParams({
-			client_id: CLIENT_ID,
-			scope: SCOPE,
-			referrer: OAUTH_REFERRER,
-		}).toString(),
-		signal,
-	});
-
-	if (!response.ok) {
-		const detail = await responseText(response);
-		throw new Error(`xAI device code request failed (${response.status})${detail ? `: ${detail}` : ""}`);
-	}
-
-	const json = await parseJson<DeviceCodeResponse>(response);
-	if (!json.device_code || !json.user_code || !json.verification_uri) {
-		throw new Error("xAI device code response is missing device_code / user_code / verification_uri");
-	}
-
-	return json as Required<Pick<DeviceCodeResponse, "device_code" | "user_code" | "verification_uri">> &
-		DeviceCodeResponse;
-}
-
-async function parseDeviceTokenError(response: Response): Promise<DeviceTokenErrorBody> {
-	return response.json().catch(() => ({})) as Promise<DeviceTokenErrorBody>;
 }
 
 function toLoginCredentials(tokens: XaiTokenResponse): SuperGrokCredentials {
@@ -429,59 +344,6 @@ async function refreshModelsFromApi(apiKey: string, baseUrl: string, signal?: Ab
 	}
 }
 
-async function pollDeviceCodeToken(device: DeviceCodeResponse, signal?: AbortSignal): Promise<XaiTokenResponse> {
-	if (!device.device_code) throw new Error("xAI device code response is missing device_code");
-
-	const expiresInMs = positiveSecondsToMs(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_MS);
-	const deadline = Date.now() + expiresInMs;
-	let intervalMs = Math.max(
-		positiveSecondsToMs(device.interval, DEVICE_CODE_DEFAULT_INTERVAL_MS),
-		DEVICE_CODE_MIN_INTERVAL_MS,
-	);
-
-	while (Date.now() < deadline) {
-		const response = await globalThis.fetch(TOKEN_URL, {
-			method: "POST",
-			headers: authHeaders(),
-			body: new URLSearchParams({
-				grant_type: DEVICE_CODE_GRANT_TYPE,
-				client_id: CLIENT_ID,
-				device_code: device.device_code,
-			}).toString(),
-			signal,
-		});
-
-		if (response.ok) return parseJson<XaiTokenResponse>(response);
-
-		const body = await parseDeviceTokenError(response);
-		const remaining = Math.max(0, deadline - Date.now());
-
-		if (body.error === "authorization_pending") {
-			await sleep(Math.min(intervalMs + OAUTH_POLLING_SAFETY_MARGIN_MS, remaining), undefined, { signal });
-			continue;
-		}
-
-		if (body.error === "slow_down") {
-			intervalMs += DEVICE_CODE_SLOW_DOWN_INCREMENT_MS;
-			await sleep(Math.min(intervalMs + OAUTH_POLLING_SAFETY_MARGIN_MS, remaining), undefined, { signal });
-			continue;
-		}
-
-		if (body.error === "access_denied" || body.error === "authorization_denied") {
-			throw new Error("xAI device authorization was denied");
-		}
-
-		if (body.error === "expired_token") {
-			throw new Error("xAI device code expired - please re-run login");
-		}
-
-		const detail = body.error_description ?? body.error ?? "";
-		throw new Error(`xAI device token exchange failed (${response.status})${detail ? `: ${detail}` : ""}`);
-	}
-
-	throw new Error("xAI device authorization timed out");
-}
-
 async function loginWithDeviceCode(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
 	const device = await requestDeviceCode(callbacks.signal);
 	callbacks.onDeviceCode({
@@ -491,7 +353,10 @@ async function loginWithDeviceCode(callbacks: OAuthLoginCallbacks): Promise<OAut
 		expiresInSeconds: positiveSecondsToMs(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_MS) / 1000,
 	});
 
-	const tokens = await pollDeviceCodeToken(device, callbacks.signal);
+	const tokens = await pollDeviceCodeToken(device, {
+		signal: callbacks.signal,
+		expiredMessage: "xAI device code expired - please re-run login",
+	});
 	const credentials = toLoginCredentials(tokens);
 	return refreshModelsCache(credentials, callbacks.signal);
 }
@@ -503,7 +368,7 @@ async function loginWithDeviceCode(callbacks: OAuthLoginCallbacks): Promise<OAut
  * - Never auto-import on session start, and never write back to ~/.grok/auth.json.
  */
 async function loginXai(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
-	const fromGrok = importCredentialsFromGrokAuth();
+	const fromGrok = importCredentialsFromGrokAuth(grokAuthPath());
 	if (fromGrok) {
 		const choice = await callbacks.onSelect({
 			message: "xAI SuperGrok login method:",
@@ -525,34 +390,6 @@ async function loginXai(callbacks: OAuthLoginCallbacks): Promise<OAuthCredential
 	}
 
 	return loginWithDeviceCode(callbacks);
-}
-
-async function refreshAccessToken(
-	refreshToken: string,
-	opts?: { principalType?: string; principalId?: string; signal?: AbortSignal },
-): Promise<XaiTokenResponse> {
-	const params = new URLSearchParams({
-		grant_type: "refresh_token",
-		refresh_token: refreshToken,
-		client_id: CLIENT_ID,
-	});
-	// grok-build includes principal_* when present (team OAuth).
-	if (opts?.principalType) params.set("principal_type", opts.principalType);
-	if (opts?.principalId) params.set("principal_id", opts.principalId);
-
-	const response = await globalThis.fetch(TOKEN_URL, {
-		method: "POST",
-		headers: authHeaders(),
-		body: params.toString(),
-		signal: opts?.signal,
-	});
-
-	if (!response.ok) {
-		const detail = await responseText(response);
-		throw new Error(`xAI token refresh failed (${response.status})${detail ? `: ${detail}` : ""}`);
-	}
-
-	return parseJson<XaiTokenResponse>(response);
 }
 
 async function refreshXaiToken(credentials: OAuthCredentials, signal: AbortSignal): Promise<OAuthCredentials> {

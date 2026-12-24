@@ -8,21 +8,25 @@ import {
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
 	testHarness,
+	type TestServer,
 	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-roam/v1/worker";
+import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { WINDOWS_BASH_SECTION, WINDOWS_BASH_TEXT } from "../windows-bash.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const BUILT_INS = fileURLToPath(
 	new URL("../plugins/", import.meta.resolve("@earendil-works/pi-roam/tsconfig.plugin.json")),
 );
 
 it("adds the windows-bash section to a session's prompt on Windows while bash is offered", async () => {
-	const t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	const repository = mirroredRoamRepository(["ext-prompts"]);
+	const root = repository.plugin("ext-prompts");
+	let t: TestServer | undefined;
 	let h: TestHarness | undefined;
 	try {
+		t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
 		const device = await t.host.root(async (ctx) => {
 			const one = await ctx.get(OneThing, { kind: ThisDevice.name });
 			await until(one.thing, (id) => id !== "", within("This device", ctx));
@@ -31,7 +35,7 @@ it("adds the windows-bash section to a session's prompt on Windows while bash is
 		h = await testHarness(
 			t,
 			{
-				plugins: [ROOT, `${BUILT_INS}tools`, `${BUILT_INS}environments`],
+				plugins: [root, `${BUILT_INS}tools`, `${BUILT_INS}environments`],
 				location: { machine: device, folder: t.home as FolderPath },
 			},
 			context,
@@ -49,7 +53,11 @@ it("adds the windows-bash section to a session's prompt on Windows while bash is
 		try {
 			await h?.close(context);
 		} finally {
-			await t.close(context);
+			try {
+				await t?.close(context);
+			} finally {
+				repository.close();
+			}
 		}
 	}
 });

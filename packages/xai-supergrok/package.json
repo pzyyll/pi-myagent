@@ -1,0 +1,7 @@
+{
+	"name": "@myagent/core-xai-supergrok",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Shared SuperGrok catalog, pricing, OAuth credential and request helpers.",
+	"type": "module"
+}

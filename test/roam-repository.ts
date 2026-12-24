@@ -1,0 +1,35 @@
+// Builds a temporary Roam repository root with the selected plugins and the shared packages.
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPOSITORY_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+export type RoamRepositoryMirror = {
+	readonly root: string;
+	plugin(name: string): string;
+	close(): void;
+};
+
+export function mirroredRoamRepository(plugins: readonly string[]): RoamRepositoryMirror {
+	const root = mkdtempSync(join(tmpdir(), "pi-roam-repository-"));
+	try {
+		const manifest = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "package.json"), "utf8")) as Record<
+			string,
+			unknown
+		>;
+		manifest.chord = { plugins: plugins.map((name) => `roam/${name}`) };
+		writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
+		cpSync(join(REPOSITORY_ROOT, "roam"), join(root, "roam"), { recursive: true });
+		cpSync(join(REPOSITORY_ROOT, "packages"), join(root, "packages"), { recursive: true });
+	} catch (error) {
+		rmSync(root, { recursive: true, force: true });
+		throw error;
+	}
+	return {
+		root,
+		plugin: (name) => join(root, "roam", name),
+		close: () => rmSync(root, { recursive: true, force: true }),
+	};
+}
