@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.ext-prompts",
+	"version": "0.1.0",
+	"title": "Ext Prompts",
+	"description": "Prompt hints for the agents: on Windows with the bash tool, redirect discarded output to /dev/null, never to nul."
+}
