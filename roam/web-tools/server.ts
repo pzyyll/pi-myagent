@@ -48,17 +48,17 @@ import {
 	OFFICIAL_TOOL_ORIGIN,
 } from "./config.ts";
 import { API_KEY_METHOD, WEB_TOOLS_FLOW, WEB_TOOLS_SWITCHES, WebToolsKind, WebToolsSettingsKind } from "./contract.ts";
+import { runSearchBatch } from "../../packages/web-tools/src/search.ts";
 import {
 	fetchWebPage,
 	parseFetchUrl,
 	parseSearchOptions,
 	parseSearchQueries,
 	type SearchOptions,
-	searchWeb,
 	WebToolsError,
 } from "./deepseek.ts";
 import { messages } from "./messages.ts";
-import { boundFetchedPage, boundSearchSources, mergeSources } from "./output.ts";
+import { boundFetchedPage } from "./output.ts";
 import { type FetchReply, type SearchReply, WebTools } from "./own.ts";
 import { webToolsPlugin } from "./plugin.ts";
 
@@ -318,38 +318,17 @@ async function searchReply(
 		return { kind: "error", message: call.describeFailure(error) };
 	}
 
-	const batch = new AbortController();
-	const requestSignal = AbortSignal.any([call.signal, batch.signal]);
-	const endpoint = buildToolEndpoint(baseUrl, "search");
-	const distinct = Array.from(new Set(parsed));
-	let firstFailure: string | undefined;
-
-	const settled = await Promise.allSettled(
-		distinct.map(async (query) => {
-			try {
-				return await searchWeb({
-					endpoint,
-					apiKey,
-					fetch: globalThis.fetch,
-					signal: requestSignal,
-					query,
-					...options,
-				});
-			} catch (error) {
-				if (firstFailure === undefined) {
-					firstFailure = call.describeFailure(error);
-					batch.abort();
-				}
-				throw error;
-			}
-		}),
-	);
-	if (firstFailure !== undefined) return { kind: "error", message: firstFailure };
-
-	const resultSets = settled.map((result) => (result.status === "fulfilled" ? result.value : []));
-	const merged = mergeSources(resultSets, options.count);
-	const bounded = boundSearchSources(merged.sources, merged.hasMore);
-	return { kind: "ok", output: bounded.output };
+	call.throwIfStopped();
+	const result = await runSearchBatch({
+		endpoint: buildToolEndpoint(baseUrl, "search"),
+		apiKey,
+		fetch: globalThis.fetch,
+		call,
+		queries: parsed,
+		options,
+	});
+	if (!result.ok) return { kind: "error", message: result.error };
+	return { kind: "ok", output: result.output };
 }
 
 /** Fetches the page and answers its bounded output or a safe error. */

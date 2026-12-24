@@ -328,18 +328,24 @@ describe("web-tools agent tools", () => {
 			 for (const [name, call] of [
 			   ["blank", () => tools.${SEARCH_TOOL}({ queries: ["   "] })],
 			   ["count", () => tools.${SEARCH_TOOL}({ queries: ["q"], count: 51 })],
+			   ["countZero", () => tools.${SEARCH_TOOL}({ queries: ["q"], count: 0 })],
+			   ["needContent", () => tools.${SEARCH_TOOL}({ queries: ["q"], need_content: "yes" })],
 			   ["ori", () => tools.${SEARCH_TOOL}({ queries: ["q"], ori_question: "x".repeat(10001) })],
 			   ["url", () => tools.${FETCH_TOOL}({ url: "ftp://example.com/file" })],
+			   ["credentials", () => tools.${FETCH_TOOL}({ url: "https://user:pass@example.com/page" })],
 			 ]) {
 			   try { await call(); errors[name] = "ok"; } catch (error) { errors[name] = String(error); }
 			 }
 			 return errors;`,
 		);
-		assert.equal(requests.length, 0);
+		assert.equal(requests.length, 0, JSON.stringify(output));
 		assert.match(String(output.blank), /blank entries/);
 		assert.notEqual(output.count, "ok");
+		assert.notEqual(output.countZero, "ok");
+		assert.notEqual(output.needContent, "ok");
 		assert.notEqual(output.ori, "ok");
 		assert.match(String(output.url), /HTTP\(S\) URL/);
+		assert.match(String(output.credentials), /credentials/);
 	});
 
 	it("passes the optional search parameters and returns every result field", async () => {

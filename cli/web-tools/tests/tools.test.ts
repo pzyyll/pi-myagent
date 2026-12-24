@@ -238,6 +238,73 @@ describe("web_search", () => {
 		});
 	});
 
+	it("passes the optional search parameters and returns every result field", async () => {
+		const context = await fixture({
+			config: { apiKey: "plugin-key" },
+			handler: (request) => {
+				expect(request.body).toEqual({
+					query: "options",
+					count: 2,
+					need_content: true,
+					ori_question: "original question",
+					localization: "1.2.3.4",
+				});
+				return jsonResponse({
+					results: [0, 1, 2].map((index) => ({
+						url: `https://example.com/${index}`,
+						title: `Result ${index}`,
+						snippet: "Short snippet",
+						summary: "Long summary",
+						content: `# Page ${index}`,
+						date: "2026-06-01T00:00:00+00:00",
+						rerank_score: 2.4,
+						site_name: "Example",
+						site_icon: "https://example.com/favicon.ico",
+						authority: 3,
+					})),
+				});
+			},
+		});
+
+		const outcome = await context.call("web_search", {
+			queries: ["options"],
+			count: 2,
+			need_content: true,
+			ori_question: "original question",
+			localization: "1.2.3.4",
+		});
+
+		expect(outcome.isError).toBe(false);
+		expect(context.requests).toHaveLength(1);
+		const output = structuredOf(outcome);
+		expect(output.truncated).toBe(true);
+		expect(output.sources).toHaveLength(2);
+		expect(output.sources[0]).toEqual({
+			url: "https://example.com/0",
+			title: "Result 0",
+			snippet: "Short snippet",
+			summary: "Long summary",
+			content: "# Page 0",
+			publishedAt: "2026-06-01T00:00:00+00:00",
+			rerankScore: 2.4,
+			siteName: "Example",
+			siteIcon: "https://example.com/favicon.ico",
+			authority: 3,
+		});
+	});
+
+	it("accepts count boundaries 1 and 50", async () => {
+		const context = await fixture({
+			config: { apiKey: "plugin-key" },
+			handler: () => jsonResponse({ results: [] }),
+		});
+		for (const count of [1, 50]) {
+			const outcome = await context.call("web_search", { queries: ["q"], count });
+			expect(outcome.isError).toBe(false);
+			expect(context.requests.at(-1)?.body).toEqual({ query: "q", count, need_content: false });
+		}
+	});
+
 	it("search can return no matches", async () => {
 		const context = await fixture({
 			config: { apiKey: "plugin-key" },
@@ -574,6 +641,14 @@ describe("web-tools validation", () => {
 			{ queries: [123] },
 			{ queries: ["x".repeat(129)] },
 			{ queries: ["ok"], extra: true },
+			{ queries: ["ok"], count: 0 },
+			{ queries: ["ok"], count: 51 },
+			{ queries: ["ok"], count: 1.5 },
+			{ queries: ["ok"], count: "10" },
+			{ queries: ["ok"], need_content: "yes" },
+			{ queries: ["ok"], ori_question: "x".repeat(10001) },
+			{ queries: ["ok"], ori_question: 42 },
+			{ queries: ["ok"], localization: 42 },
 		];
 		for (const args of invalidSearchArguments) {
 			const outcome = await context.call("web_search", args);
@@ -599,6 +674,23 @@ describe("web-tools validation", () => {
 		const valid = await context.call("web_search", { queries: [query] });
 		expect(valid.isError).toBe(false);
 		expect(context.requests[0].body.query).toBe(query);
+
+		const emojiQuestion = "😀".repeat(10_000);
+		const validOptions = await context.call("web_search", {
+			queries: ["ok"],
+			count: 50,
+			need_content: true,
+			ori_question: emojiQuestion,
+			localization: "1.2.3.4",
+		});
+		expect(validOptions.isError).toBe(false);
+		expect(context.requests[1].body).toEqual({
+			query: "ok",
+			count: 50,
+			need_content: true,
+			ori_question: emojiQuestion,
+			localization: "1.2.3.4",
+		});
 	});
 
 	it("rejects malformed config", async () => {
