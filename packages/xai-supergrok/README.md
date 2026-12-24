@@ -62,8 +62,8 @@ The wrapper preserves cancellation, retries, custom fetch, and request observers
 
 - CCP `supportsReasoningEffort` means _selectable effort_, not “emits reasoning”.
 - Models with `supportsReasoningEffort` get a Pi `thinkingLevelMap`:
-  - Server `reasoningEfforts` (if present) → only those wire values are selectable.
-  - Otherwise the grok-build legacy menu: `low` / `medium` / `high` / `xhigh` (`off` / `minimal` hidden).
+   - Server `reasoningEfforts` (if present) → only those wire values are selectable.
+   - Otherwise the grok-build legacy menu: `low` / `medium` / `high` / `xhigh` (`off` / `minimal` hidden).
 - Always-on reasoning models (e.g. `grok-composer-2.5-fast`) advertise `supportsReasoningEffort: false` but still reason; they are marked `reasoning: true` with a fixed map (no effort picker). Wire `effort` is stripped — only `summary: "concise"` is sent (same as grok-build CreateResponse when effort is unset).
 - Models without effort or always-on treatment (e.g. fallback `grok-build`) have `reasoning: false` — sending effort can 400 on the proxy.
 - Every Responses body gets `reasoning.summary = "concise"` even when effort is unset (grok-build CreateResponse shape).

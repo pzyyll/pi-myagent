@@ -58,8 +58,8 @@ The file `~/.pi/agent/@myagent/web-tools/config.json` is optional when Pi can su
 
 ```json
 {
-  "baseUrl": "https://api.llmtech.de/v1/tools",
-  "apiKey": "sk-xxx"
+	"baseUrl": "https://api.llmtech.de/v1/tools",
+	"apiKey": "sk-xxx"
 }
 ```
 

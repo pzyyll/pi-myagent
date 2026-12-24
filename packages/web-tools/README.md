@@ -26,8 +26,8 @@ Configure Pi's official `deepseek` provider through `/login`, `models.json`, or 
 
 ```json
 {
-  "baseUrl": "https://api.llmtech.de/v1/tools",
-  "apiKey": "sk-xxx"
+	"baseUrl": "https://api.llmtech.de/v1/tools",
+	"apiKey": "sk-xxx"
 }
 ```
 

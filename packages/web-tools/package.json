@@ -1,23 +1,23 @@
 {
-  "name": "@myagent/web-tools",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Pi extension that provides web_search and web_fetch through the DeepSeek Search and Fetch APIs.",
-  "keywords": [
-    "pi-package",
-    "pi-extension"
-  ],
-  "files": [
-    "src",
-    "README.md"
-  ],
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "typebox": "*"
-  },
-  "pi": {
-    "extensions": [
-      "./src/index.ts"
-    ]
-  }
+	"name": "@myagent/web-tools",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Pi extension that provides web_search and web_fetch through the DeepSeek Search and Fetch APIs.",
+	"keywords": [
+		"pi-extension",
+		"pi-package"
+	],
+	"files": [
+		"src",
+		"README.md"
+	],
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	}
 }

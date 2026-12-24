@@ -1,0 +1,31 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "unicorn", "oxc"],
+	"env": {
+		"builtin": true
+	},
+	"categories": {
+		"correctness": "error"
+	},
+	"rules": {
+		"no-control-regex": "off",
+		"no-case-declarations": "error",
+		"no-empty": "error",
+		"no-fallthrough": "error",
+		"no-prototype-builtins": "error",
+		"no-regex-spaces": "error",
+		"no-var": "error",
+		"prefer-const": "error",
+		"prefer-rest-params": "error",
+		"prefer-spread": "error",
+		"no-useless-assignment": "error",
+		"preserve-caught-error": "error",
+		"no-array-constructor": "error",
+		"@typescript-eslint/ban-ts-comment": "error",
+		"@typescript-eslint/no-empty-object-type": "error",
+		"@typescript-eslint/no-namespace": "error",
+		"@typescript-eslint/no-require-imports": "error",
+		"@typescript-eslint/no-unnecessary-type-constraint": "error",
+		"@typescript-eslint/no-unsafe-function-type": "error"
+	}
+}

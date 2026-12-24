@@ -10,33 +10,33 @@ const RULES_FILE = join(PACKAGE_ROOT, "rules", "system-append.gpt.md");
 let cachedRules: string | null | undefined;
 
 function loadRules(): string | null {
-  if (cachedRules !== undefined) return cachedRules;
-  try {
-    cachedRules = readFileSync(RULES_FILE, "utf8").trim() || null;
-  } catch {
-    cachedRules = null;
-  }
-  return `<!-- Agent Instructions -->
+	if (cachedRules !== undefined) return cachedRules;
+	try {
+		cachedRules = readFileSync(RULES_FILE, "utf8").trim() || null;
+	} catch {
+		cachedRules = null;
+	}
+	return `<!-- Agent Instructions -->
 ${cachedRules}
 <!-- Agent Instructions -->`;
 }
 
 export default function (pi: ExtensionAPI) {
-  const marker = "<project_context>";
+	const marker = "<project_context>";
 
-  pi.on("before_agent_start", (event) => {
-    const rules = loadRules();
-    if (!rules) return;
+	pi.on("before_agent_start", (event) => {
+		const rules = loadRules();
+		if (!rules) return;
 
-    let sp = event.systemPrompt;
-    if (!sp.includes(marker)) {
-      sp += "\n\n" + rules;
-    } else {
-      sp = sp.replace(marker, rules + "\n\n" + marker);
-    }
+		let sp = event.systemPrompt;
+		if (!sp.includes(marker)) {
+			sp += "\n\n" + rules;
+		} else {
+			sp = sp.replace(marker, rules + "\n\n" + marker);
+		}
 
-    return {
-      systemPrompt: sp,
-    };
-  });
+		return {
+			systemPrompt: sp,
+		};
+	});
 }
