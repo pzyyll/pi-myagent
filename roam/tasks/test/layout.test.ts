@@ -25,5 +25,13 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 		assert.match(css, /\.statusDot\[data-stage="done"\][^{]*\{[^}]*text-positive/);
 		assert.match(css, /\.statusDot\[data-stage="in_progress"\][^{]*\{[^}]*background-fill-primary/);
 		assert.match(css, /\.branchTitle\s*\{[^}]*var\(--semantic-typography-ui-primary\)/);
+		assert.match(css, /\.panel\s*\{[^}]*min-block-size: 100%/s);
+		assert.match(css, /\.content\s*\{[^}]*flex: 1 1 auto/s);
+		assert.match(css, /\.boardWrap\s*\{[^}]*flex: 1 1 auto/s);
+		assert.match(css, /\.board\s*\{[^}]*align-items: stretch/s);
+		assert.match(css, /\.cardActions\s*\{[^}]*opacity: 0/s);
+		assert.match(css, /\.card:hover \.cardActions,\s*\.card:focus-within \.cardActions\s*\{[^}]*opacity: 1/s);
+		assert.match(css, /\.cardSelected\s*\{[^}]*border-information/s);
+		assert.match(css, /\.stageGlyph\[data-stage="todo"\]/);
 	});
 });

@@ -8,7 +8,9 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: 100%;
 	min-inline-size: 0;
+	box-sizing: border-box;
 	padding: var(--semantic-dimension-space-padding-medium);
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-secondary);
@@ -325,9 +327,42 @@
 
 .content {
 	display: flex;
+	flex: 1 1 auto;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
+}
+
+.alerts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	box-sizing: border-box;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-surface);
+}
+
+.alertButton {
+	justify-content: flex-start;
+	block-size: auto;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: 0;
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	text-align: start;
+	white-space: normal;
+}
+
+.alertButton[data-hierarchy="tertiary"] {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.alertButton:hover {
+	color: var(--semantic-color-text-link);
 }
 
 /* Empty and loading */
@@ -362,13 +397,6 @@
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-typography-ui-primary-font-weight);
 	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
-	color: var(--semantic-color-text-secondary);
-}
-
-.laneEmpty {
-	display: flex;
-	justify-content: center;
-	padding-block: var(--semantic-dimension-space-padding-x-large);
 	color: var(--semantic-color-text-secondary);
 }
 
@@ -409,6 +437,34 @@
 .statusDot[data-execution="blocked"] {
 	border-color: transparent;
 	background: var(--semantic-color-text-negative);
+}
+
+.stageGlyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+	line-height: 1;
+}
+
+.stageGlyph[data-stage="todo"] {
+	color: var(--semantic-color-text-secondary);
+}
+
+.stageGlyph[data-stage="in_progress"] {
+	color: var(--semantic-color-text-information);
+}
+
+.stageGlyph[data-stage="review"] {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.stageGlyph[data-stage="done"] {
+	color: var(--semantic-color-text-positive);
 }
 
 .badge {
@@ -684,6 +740,7 @@
 /* Kanban */
 .boardWrap {
 	display: flex;
+	flex: 1 1 auto;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
@@ -691,12 +748,14 @@
 
 .board {
 	display: grid;
+	flex: 1 1 auto;
 	grid-template-columns: repeat(
 		auto-fit,
 		minmax(min(100%, calc(var(--semantic-dimension-size-max-width-content-small) / 2)), 1fr)
 	);
 	gap: var(--semantic-dimension-space-gap-small);
-	align-items: start;
+	align-items: stretch;
+	align-content: stretch;
 	min-inline-size: 0;
 }
 
@@ -705,7 +764,6 @@
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
-	min-block-size: calc(var(--semantic-dimension-size-max-width-content-small) / 2);
 	padding: var(--semantic-dimension-space-padding-small);
 	border-radius: var(--semantic-dimension-radius-large);
 	background: var(--semantic-color-background-fill-secondary);
@@ -749,7 +807,13 @@
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
 	border-radius: calc(var(--semantic-dimension-radius-medium) + var(--semantic-dimension-radius-small));
 	background: var(--semantic-color-background-surface);
+	cursor: grab;
 	overflow-wrap: anywhere;
+}
+
+.cardSelected {
+	border-color: var(--semantic-color-border-information);
+	box-shadow: inset 0 0 0 var(--semantic-dimension-border-width-focus-ring) var(--semantic-color-border-information);
 }
 
 .cardTop {
@@ -823,6 +887,15 @@
 	flex: none;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-xx-small);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--semantic-transition-feedback);
+}
+
+.card:hover .cardActions,
+.card:focus-within .cardActions {
+	opacity: 1;
+	pointer-events: auto;
 }
 
 .cardError {
@@ -1006,13 +1079,25 @@
 	min-inline-size: 0;
 }
 
-.settingsTrigger {
-	flex: none;
-	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+.footerStale {
+	display: inline-flex;
+	align-items: center;
+	min-inline-size: 0;
+}
+
+.select.footerSelect {
+	inline-size: auto;
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-control-padding-block-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-small);
 	border-radius: var(--semantic-dimension-radius-medium);
-	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.settingsButton {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
 }
 
 .synced {

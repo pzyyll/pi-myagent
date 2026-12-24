@@ -1,6 +1,6 @@
-// The Kanban view: four stage lanes with task cards ordered by sibling order. A card opens its details on the title;
-// keyboard and touch users move it with the card's buttons; dragging moves it between stages or to a position in a
-// lane. Empty lanes keep a drop target.
+// The Kanban view: four v5 stage lanes with glyph headers and equal-height columns. Cards are ordered by sibling
+// order; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
+// keyboard focus and hover. A selected card keeps the prototype's outline.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
@@ -28,9 +28,8 @@ import {
 import { messages } from "../messages.ts";
 import { EvidenceTags } from "./EvidenceTags.tsx";
 import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
-import { StatusDot } from "./StatusDot.tsx";
+import { StageGlyph } from "./StageGlyph.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
-import { TasksEmpty } from "./TasksEmpty.tsx";
 import styles from "./tasks.module.css";
 
 export type KanbanProps = {
@@ -39,11 +38,13 @@ export type KanbanProps = {
 	readonly tasks: readonly Task[];
 	readonly numbers: ReadonlyMap<TaskId, number>;
 	readonly plain: BoardPlain;
+	readonly selected?: TaskId | null;
+	readonly onSelect?: (task: TaskId) => void;
 	readonly onOpen: (task: TaskId) => void;
 };
 
 /** The board: one lane per stage, cards ordered by their sibling order. */
-export function Kanban({ tree, tasks, numbers, plain, onOpen }: KanbanProps) {
+export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen }: KanbanProps) {
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
 	const [over, setOver] = useState<TaskStage | null>(null);
@@ -90,11 +91,12 @@ export function Kanban({ tree, tasks, numbers, plain, onOpen }: KanbanProps) {
 					return (
 						<section
 							className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}
+							data-drop-over={over === stage ? "" : undefined}
 							data-lane={stage}
 							key={stage}
 							onDragLeave={() => setOver((now) => (now === stage ? null : now))}
 							onDragOver={(event) => {
-								if (dragging === null) return;
+								if (dragging === null && dropped.current === null) return;
 								event.preventDefault();
 								setOver(stage);
 							}}
@@ -109,39 +111,35 @@ export function Kanban({ tree, tasks, numbers, plain, onOpen }: KanbanProps) {
 							}}
 						>
 							<h3 className={styles.laneHead} data-lane-count={rows.length}>
-								<StatusDot execution="normal" marker="lane" stage={stage} />
+								<StageGlyph stage={stage} />
 								<span>{stageLabel(stage, t)}</span>
 								<span className={styles.laneCount} data-tasks-lane-count="">
 									{rows.length}
 								</span>
 							</h3>
-							{rows.length === 0 ? (
-								<div className={styles.laneEmpty} data-tasks-lane-empty="">
-									<TasksEmpty compact level={4} title={t("dropHere")} />
-								</div>
-							) : (
-								rows.map((task) => (
-									<TaskCard
-										key={task.id}
-										numbers={numbers}
-										onOpen={onOpen}
-										onDragStart={(id, event) => {
-											dropped.current = id;
-											setDragging(id);
-											event.dataTransfer.setData("text/plain", id);
-											event.dataTransfer.effectAllowed = "move";
-										}}
-										onDragEnd={() => {
-											setDragging(null);
-											setOver(null);
-										}}
-										plain={plain}
-										task={task}
-										tasks={tasks}
-										tree={tree}
-									/>
-								))
-							)}
+							{rows.map((task) => (
+								<TaskCard
+									key={task.id}
+									numbers={numbers}
+									onOpen={onOpen}
+									onSelect={onSelect}
+									onDragStart={(id, event) => {
+										dropped.current = id;
+										setDragging(id);
+										event.dataTransfer.setData("text/plain", id);
+										event.dataTransfer.effectAllowed = "move";
+									}}
+									onDragEnd={() => {
+										setDragging(null);
+										setOver(null);
+									}}
+									plain={plain}
+									selected={selected === task.id}
+									task={task}
+									tasks={tasks}
+									tree={tree}
+								/>
+							))}
 						</section>
 					);
 				})}
@@ -175,12 +173,25 @@ type TaskCardProps = {
 	readonly tasks: readonly Task[];
 	readonly numbers: ReadonlyMap<TaskId, number>;
 	readonly plain: BoardPlain;
+	readonly selected: boolean;
+	readonly onSelect?: (task: TaskId) => void;
 	readonly onOpen: (task: TaskId) => void;
 	readonly onDragStart: (task: TaskId, event: React.DragEvent<HTMLElement>) => void;
 	readonly onDragEnd: () => void;
 };
 
-function TaskCard({ tree, task, tasks, numbers, plain, onOpen, onDragStart, onDragEnd }: TaskCardProps) {
+function TaskCard({
+	tree,
+	task,
+	tasks,
+	numbers,
+	plain,
+	selected,
+	onSelect,
+	onOpen,
+	onDragStart,
+	onDragEnd,
+}: TaskCardProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);
 	const number = numbers.get(task.id) ?? 0;
@@ -216,13 +227,22 @@ function TaskCard({ tree, task, tasks, numbers, plain, onOpen, onDragStart, onDr
 	};
 	const stepsDone = task.steps.filter((step) => step.done).length;
 	const duration = taskDuration(task, t);
+	const openCard = () => {
+		onSelect?.(task.id);
+		onOpen(task.id);
+	};
 	return (
 		<article
-			className={styles.card}
+			className={selected ? `${styles.card} ${styles.cardSelected}` : styles.card}
+			data-selected={selected ? "true" : undefined}
 			data-task-id={task.id}
 			data-task-stage={task.stage}
 			data-tasks-kanban-card=""
 			draggable={!task.archived}
+			onClick={(event) => {
+				if ((event.target as HTMLElement).closest("button,a,input,textarea,select") !== null) return;
+				openCard();
+			}}
 			onDragEnd={onDragEnd}
 			onDragStart={(event) => onDragStart(task.id, event)}
 		>
@@ -242,7 +262,7 @@ function TaskCard({ tree, task, tasks, numbers, plain, onOpen, onDragStart, onDr
 					className={styles.cardTitle}
 					density="compact"
 					hierarchy="tertiary"
-					onClick={() => onOpen(task.id)}
+					onClick={openCard}
 					type="button"
 				>
 					{task.title}
@@ -260,7 +280,7 @@ function TaskCard({ tree, task, tasks, numbers, plain, onOpen, onDragStart, onDr
 			</div>
 			<div className={styles.cardFoot}>
 				<small className={styles.cardOwner}>{task.owner === "" ? t("ownerPlaceholder") : task.owner}</small>
-				<div className={styles.cardActions}>
+				<div className={styles.cardActions} data-tasks-card-actions="">
 					<IconButton
 						aria-label={`${t("movePrev")}: ${task.title}`}
 						density="compact"

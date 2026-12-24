@@ -47,6 +47,7 @@ import {
 	priorityLabel,
 	stageLabel,
 	taskNumbers,
+	numberText,
 } from "./projection.ts";
 import { ProgressBar } from "./ProgressBar.tsx";
 import { SelectMenu } from "./SelectMenu.tsx";
@@ -103,11 +104,21 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		{ readonly kind: "new" } | { readonly kind: "task"; readonly id: TaskId } | null
 	>(null);
 	const [intervalText, setIntervalText] = useState(String(tree.settings.reminderInterval));
+	const [staleMinutes, setStaleMinutes] = useState(30);
+	const [now, setNow] = useState(() => Date.now());
+	const [selectedTask, setSelectedTask] = useState<TaskId | null>(null);
 	const filtersPopup = usePopup();
 	const settingsPopup = usePopup();
 	useEffect(() => {
 		setIntervalText(String(tree.settings.reminderInterval));
 	}, [tree.settings.reminderInterval]);
+	useEffect(() => {
+		setNow(Date.now());
+	}, [tree.revision]);
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
 
 	const settingsAction = useAction(plain);
 	const controlAction = useAction(plain);
@@ -145,7 +156,29 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		{ value: "tree", label: t("timelineTree") },
 		{ value: "activity", label: t("timelineActivity") },
 	];
-	const openTask = (id: TaskId) => setDetail({ kind: "task", id });
+	const staleOptions = ([0, 15, 30, 60] as const).map((value) => ({
+		value: String(value),
+		label: value === 0 ? t("staleOff") : t("staleInterval", value),
+	}));
+	const staleTasks =
+		staleMinutes > 0
+			? tree.tasks
+					.filter(
+						(task) =>
+							!task.archived &&
+							task.stage === "in_progress" &&
+							task.execution === "normal" &&
+							now - task.updatedAt >= staleMinutes * 60_000,
+					)
+					.map((task) => ({
+						task,
+						minutes: Math.floor(Math.max(0, now - task.updatedAt) / 60_000),
+					}))
+			: [];
+	const openTask = (id: TaskId) => {
+		setSelectedTask(id);
+		setDetail({ kind: "task", id });
+	};
 	const activeFilterCount = (stage !== "all" ? 1 : 0) + (owner !== "" ? 1 : 0) + (priority !== "" ? 1 : 0);
 	const clearFilters = () => {
 		setStage("all");
@@ -217,7 +250,10 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					data-tasks-new-task=""
 					hierarchy="primary"
 					iconStart={<AddIcon aria-hidden="true" />}
-					onClick={() => setDetail({ kind: "new" })}
+					onClick={() => {
+						setSelectedTask(null);
+						setDetail({ kind: "new" });
+					}}
 					type="button"
 				>
 					{t("newTask")}
@@ -362,6 +398,24 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					</Popover.Root>
 				</div>
 			</div>
+			{staleTasks.length === 0 ? null : (
+				<div className={styles.alerts} data-tasks-alerts="" role="status">
+					{staleTasks.map(({ task, minutes }) => (
+						<Button
+							className={styles.alertButton}
+							data-tasks-alert={task.id}
+							density="compact"
+							hierarchy="tertiary"
+							key={task.id}
+							onClick={() => openTask(task.id)}
+							type="button"
+						>
+							<HistoryIcon aria-hidden="true" className={styles.inlineIcon} />
+							<span>{t("staleTask", numberText(numbers.get(task.id) ?? 0), task.title, minutes)}</span>
+						</Button>
+					))}
+				</div>
+			)}
 			{actionError === undefined ? null : (
 				<div className={styles.actionError}>
 					<ErrorLine text={actionError} />
@@ -389,7 +443,15 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						tree={tree}
 					/>
 				) : view === "kanban" ? (
-					<Kanban numbers={numbers} onOpen={openTask} plain={plain} tasks={tasks} tree={tree} />
+					<Kanban
+						numbers={numbers}
+						onOpen={openTask}
+						onSelect={setSelectedTask}
+						plain={plain}
+						selected={selectedTask}
+						tasks={tasks}
+						tree={tree}
+					/>
 				) : (
 					<List numbers={numbers} onOpen={openTask} tasks={tasks} />
 				)}
@@ -398,19 +460,29 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				<span className={styles.footerSummary} data-tasks-summary="">
 					{summary}
 				</span>
+				<span className={styles.footerStale} data-tasks-stale-select="">
+					<SelectMenu
+						className={styles.footerSelect}
+						label={t("staleSelectLabel")}
+						onChange={(next) => setStaleMinutes(Number(next))}
+						options={staleOptions}
+						value={String(staleMinutes)}
+					/>
+				</span>
 				<Popover.Root popup={settingsPopup}>
 					<Popover.Trigger
 						render={
-							<Button
-								className={styles.settingsTrigger}
+							<IconButton
+								aria-label={t("settingsTitle")}
+								className={styles.settingsButton}
 								data-tasks-footer-settings=""
 								density="compact"
 								hierarchy="tertiary"
-								iconStart={<SettingsIcon aria-hidden="true" className={styles.inlineIcon} />}
+								title={t("settingsTitle")}
 							/>
 						}
 					>
-						{t("settingsTitle")}
+						<SettingsIcon aria-hidden="true" className={styles.inlineIcon} />
 					</Popover.Trigger>
 					<Popover.Portal>
 						<Popover.Positioner align="start" sideOffset={4}>

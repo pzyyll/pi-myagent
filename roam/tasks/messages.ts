@@ -110,6 +110,11 @@ export const messages = tasksPlugin.messages({
 		eventsSummary: (count: number) => `${count} event${count === 1 ? "" : "s"} · newest first`,
 		tasksSummary: (count: number, active: number) => `${count} task${count === 1 ? "" : "s"} · ${active} in progress`,
 		dropHere: "Drop here",
+		staleOff: "No reminder",
+		staleInterval: (minutes: number) => `${minutes} min without update`,
+		staleSelectLabel: "In-progress task update reminder",
+		staleTask: (number: string, title: string, minutes: number) =>
+			`${number} ${title} · no update for ${minutes} min — view task →`,
 		stepRatio: (done: number, total: number) => `${done}/${total}`,
 		activeTime: (minutes: number, seconds: number) => `${minutes}m ${seconds}s`,
 		viewsLabel: "Views",
@@ -331,6 +336,11 @@ export const messages = tasksPlugin.messages({
 		eventsSummary: (count: number) => `${count} 条事件 · 从导入时开始记录`,
 		tasksSummary: (count: number, active: number) => `${count} 项任务 · ${active} 进行中`,
 		dropHere: "拖到这里",
+		staleOff: "不提醒",
+		staleInterval: (minutes: number) => `${minutes} 分钟未更新提醒`,
+		staleSelectLabel: "进行中任务未更新提醒",
+		staleTask: (number: string, title: string, minutes: number) =>
+			`${number} ${title} · 已有 ${minutes} 分钟未更新，查看任务 →`,
 		stepRatio: (done: number, total: number) => `${done}/${total}`,
 		activeTime: (minutes: number, seconds: number) => `${minutes} 分 ${seconds} 秒`,
 		viewsLabel: "视图",

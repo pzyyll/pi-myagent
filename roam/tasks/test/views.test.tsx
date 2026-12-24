@@ -388,7 +388,7 @@ describe("the tasks panel: views, board move, list, tree update and activity", (
 		// Tree update: edit the title in the detail drawer and see the tree show it.
 		await page.user.click(page.screen.getByRole("button", { name: "Timeline" }));
 		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="tree"]') !== null));
-		await page.user.click(page.screen.getByRole("button", { name: new RegExp(moving.title) }));
+		await page.user.click(page.screen.getByRole("button", { name: moving.title }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		const title = input("Title");
 		await page.user.clear(title);
@@ -603,7 +603,7 @@ describe("the tasks panel: a concurrent remote change conflicts instead of being
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Conflict target", note: "initial" }] }]);
 		const task = tree.tasks[0]!;
 		const { page, server, session } = await openPanel({ tree });
-		await page.user.click(page.screen.getByRole("button", { name: /Conflict target/ }));
+		await page.user.click(page.screen.getByRole("button", { name: "Conflict target" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 
 		// The agent (or another person) changes the task while the drawer is open; the page sees the new snapshot.
@@ -630,7 +630,7 @@ describe("the tasks panel: discussion and control requests in the drawer", () =>
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Discuss me", stage: "in_progress" }] }]);
 		const { page, server } = await openPanel({ tree });
 		const openDrawer = async () => {
-			await page.user.click(page.screen.getByRole("button", { name: /Discuss me/ }));
+			await page.user.click(page.screen.getByRole("button", { name: "Discuss me" }));
 			await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		};
 		const commentBox = () => {
@@ -745,6 +745,11 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 			"Done · In progress · Review · Hollow: To do",
 		);
 		assert.ok(document.querySelector("[data-tasks-footer-settings]") !== null);
+		assert.ok(document.querySelector("[data-tasks-stale-select]") !== null);
+		assert.match(
+			page.screen.getByLabelText("In-progress task update reminder").textContent ?? "",
+			/30 min without update/,
+		);
 		assert.ok(document.body.textContent?.includes("Synced"));
 		assert.equal(
 			document.body.textContent?.includes("Manual: only when a person asks"),
@@ -845,14 +850,22 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		assert.equal(document.querySelector('[data-lane="done"] [data-tasks-lane-count]')?.textContent, "1");
 		assert.equal(document.querySelector('[data-lane="in_progress"] [data-tasks-lane-count]')?.textContent, "1");
 		assert.equal(document.querySelector('[data-lane="todo"] [data-tasks-lane-count]')?.textContent, "0");
-		assert.ok(
-			document.querySelector('[data-lane="todo"] [data-tasks-lane-empty]') !== null,
-			"empty lane drop target",
+		const laneGlyphs = [...document.querySelectorAll<HTMLElement>("[data-lane] [data-lane-glyph]")].map((node) => [
+			node.getAttribute("data-stage"),
+			node.textContent,
+		]);
+		assert.deepEqual(laneGlyphs, [
+			["todo", "○"],
+			["in_progress", "◉"],
+			["review", "◇"],
+			["done", "✓"],
+		]);
+		assert.equal(
+			document.querySelector('[data-lane="todo"] [data-tasks-lane-empty]'),
+			null,
+			"empty lanes have no placeholder",
 		);
-		assert.match(
-			document.querySelector('[data-lane="todo"] [data-tasks-lane-empty]')?.textContent ?? "",
-			/Drop here/,
-		);
+		assert.equal(document.querySelector('[data-lane="todo"]')?.textContent?.includes("Drop here"), false);
 
 		const done = document.querySelector<HTMLElement>('[data-tasks-kanban-card][data-task-stage="done"]');
 		assert.ok(done !== null);
@@ -881,9 +894,17 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 			getData: () => "",
 			effectAllowed: "move",
 		};
+		assert.equal(
+			document.querySelector('[data-lane="todo"]')?.getAttribute("data-drop-over"),
+			null,
+			"no drop feedback before dragging",
+		);
 		fireEvent.dragStart(doing!, { dataTransfer });
 		const todoLane = document.querySelector<HTMLElement>('[data-lane="todo"]')!;
 		fireEvent.dragOver(todoLane, { dataTransfer });
+		await waitFor(() =>
+			assert.notEqual(todoLane.getAttribute("data-drop-over"), null, "the lane shows drop feedback while hovered"),
+		);
 		fireEvent.drop(todoLane, { dataTransfer, clientY: 0 });
 		await waitFor(() =>
 			assert.ok(
@@ -1001,6 +1022,47 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		assert.ok(actions?.textContent?.includes("Archive"));
 		assert.ok(actions?.textContent?.includes("Cancel"));
 		assert.ok(actions?.textContent?.includes("Save"));
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("shows the stale banner from updatedAt, changes the view-local threshold, and selects the opened card", async () => {
+		const tree = buildTree([
+			{ kind: "create", tasks: [{ title: "Stale working", stage: "in_progress", owner: "Ann" }] },
+		]);
+		tree.tasks[0]!.updatedAt = (Date.now() - 45 * 60_000 - 5_000) as never;
+		const { page, server } = await openPanel({ tree });
+		const threshold = page.screen.getByLabelText("In-progress task update reminder");
+		assert.match(threshold.textContent ?? "", /30 min without update/);
+		const alerts = document.querySelector("[data-tasks-alerts]");
+		assert.ok(alerts !== null, "the stale banner is above the view");
+		assert.match(alerts.textContent ?? "", /#01 Stale working · no update for 45 min — view task →/);
+		const callsBefore = server.calls.length;
+		await choose(page, "In-progress task update reminder", "60 min without update");
+		await waitFor(() =>
+			assert.equal(document.querySelector("[data-tasks-alerts]"), null, "60 minutes hides a 45 minute task"),
+		);
+		assert.equal(server.calls.length, callsBefore, "the stale threshold is view-local, not a task command");
+		await choose(page, "In-progress task update reminder", "15 min without update");
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-alerts]") !== null));
+		await choose(page, "In-progress task update reminder", "30 min without update");
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-alerts]") !== null));
+		await page.user.click(page.screen.getByRole("button", { name: "Kanban" }));
+		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="kanban"]') !== null));
+		await page.user.click(document.querySelector<HTMLElement>("[data-tasks-alert]")!);
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
+		assert.equal(
+			document.querySelector('[data-tasks-kanban-card][data-selected="true"]')?.getAttribute("data-task-id"),
+			tree.tasks[0]!.id,
+		);
+		await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+		await waitFor(() => assert.equal(document.querySelector("[data-tasks-detail]"), null));
+		assert.ok(
+			document.querySelector('[data-tasks-kanban-card][data-selected="true"]') !== null,
+			"the selected card keeps its outline after the drawer closes",
+		);
+		const card = document.querySelector<HTMLElement>("[data-tasks-kanban-card]");
+		assert.ok(card?.querySelector("[data-tasks-card-actions]") !== null);
+		assert.ok(card?.querySelector('[aria-label^="Move down:"]') !== null, "actions keep accessible names");
 		assert.deepEqual(page.errors, []);
 	});
 
