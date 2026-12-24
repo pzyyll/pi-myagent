@@ -5,11 +5,13 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
 	type CatalogModel,
+	catalogFromCacheModelsMap,
 	isAlwaysOnReasoningModel,
 	isRecord,
 	parseRemoteModelEntry,
 	parseRemoteModels,
 } from "./catalog";
+export { catalogFromCacheModelsMap };
 
 /** CCP supportsReasoningEffort: true only when effort is selectable (not always-on). */
 function catalogSupportsReasoningEffort(model: CatalogModel): boolean {
@@ -77,30 +79,6 @@ function atomicWriteJson(path: string, value: unknown): void {
 	const body = `${JSON.stringify(value, null, 2)}\n`;
 	writeFileSync(tmp, body, { encoding: "utf8", mode: 0o600 });
 	renameSync(tmp, path);
-}
-
-/**
- * Convert a models_cache-style `models` map into CatalogModel[].
- * Accepts either full `{ info: {...} }` entries or bare remote model objects.
- */
-export function catalogFromCacheModelsMap(models: unknown): CatalogModel[] {
-	if (!isRecord(models)) return [];
-	const out: CatalogModel[] = [];
-	const seen = new Set<string>();
-	for (const [key, value] of Object.entries(models)) {
-		let entry: unknown = value;
-		if (isRecord(value) && value.info !== undefined) {
-			entry = value.info;
-		}
-		const parsed = parseRemoteModelEntry(entry);
-		if (!parsed) continue;
-		// Prefer map key when info.id/model missing aliases already handled.
-		const id = parsed.id || key;
-		if (seen.has(id)) continue;
-		seen.add(id);
-		out.push(id === parsed.id ? parsed : { ...parsed, id });
-	}
-	return out;
 }
 
 function parseModelsCacheFile(value: unknown): ModelsCacheFile | undefined {

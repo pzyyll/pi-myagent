@@ -426,3 +426,24 @@ export async function fetchApiModelsCatalog(
 	const rawEntries = isRecord(payload) && Array.isArray(payload.data) ? (payload.data as unknown[]) : [];
 	return { models, rawEntries, etag, origin };
 }
+
+/**
+ * Convert a models_cache-style `models` map into CatalogModel[].
+ * Accepts either full `{ info: {...} }` entries or bare remote model objects.
+ */
+export function catalogFromCacheModelsMap(models: unknown): CatalogModel[] {
+	if (!isRecord(models)) return [];
+	const out: CatalogModel[] = [];
+	const seen = new Set<string>();
+	for (const [key, value] of Object.entries(models)) {
+		let entry: unknown = value;
+		if (isRecord(value) && value.info !== undefined) entry = value.info;
+		const parsed = parseRemoteModelEntry(entry);
+		if (!parsed) continue;
+		const id = parsed.id || key;
+		if (seen.has(id)) continue;
+		seen.add(id);
+		out.push(id === parsed.id ? parsed : { ...parsed, id });
+	}
+	return out;
+}

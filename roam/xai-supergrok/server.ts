@@ -53,6 +53,7 @@ import {
 import { AccountRowSchema, CatalogSchema, GrokAccountKind, SUPERGROK_PROVIDER } from "./contract.ts";
 import {
 	credentialsFromTokens,
+	deviceCodeTiming,
 	EARLY_INVALIDATION_MS,
 	importCredentialsFromGrokAuth,
 	pollDeviceCodeToken,
@@ -72,16 +73,9 @@ import { xaiSuperGrokPlugin } from "./plugin.ts";
 const GROK_CLIENT_VERSION = "1.0.46";
 const CLIENT_MODE_VALUE = "interactive";
 const TOKEN_AUTH_VALUE = "xai-grok-cli";
-const DEVICE_CODE_DEFAULT_INTERVAL_MS = 5_000;
-const DEVICE_CODE_DEFAULT_EXPIRES_MS = 5 * 60 * 1000;
 
 const METHOD_OAUTH = "oauth";
 const METHOD_IMPORT = "import-grok";
-
-function positiveSecondsToMs(value: unknown, defaultMs: number): number {
-	const seconds = Number(value);
-	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : defaultMs;
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Errors
@@ -667,12 +661,13 @@ export function grokFlow(): CredentialFlow {
 				credential = imported;
 			} else if (method === METHOD_OAUTH) {
 				const device = await requestDeviceCode(interaction.signal);
+				const timing = deviceCodeTiming(device);
 				interaction.notify({
 					type: "device_code",
 					userCode: device.user_code,
 					verificationUri: device.verification_uri_complete ?? device.verification_uri,
-					intervalSeconds: positiveSecondsToMs(device.interval, DEVICE_CODE_DEFAULT_INTERVAL_MS) / 1000,
-					expiresInSeconds: positiveSecondsToMs(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_MS) / 1000,
+					intervalSeconds: timing.intervalSeconds,
+					expiresInSeconds: timing.expiresInSeconds,
 				});
 				const tokens = await pollDeviceCodeToken(device, {
 					signal: interaction.signal,

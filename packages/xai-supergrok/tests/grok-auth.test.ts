@@ -1,6 +1,6 @@
 // Shared xAI OAuth request construction and token helpers.
 import { afterEach, describe, expect, it } from "bun:test";
-import { requestDeviceCode, refreshAccessToken } from "../src/grok-auth.ts";
+import { deviceCodeTiming, requestDeviceCode, refreshAccessToken } from "../src/grok-auth.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -64,5 +64,24 @@ describe("xAI OAuth requests", () => {
 		expect(device.device_code).toBe("device-1");
 		expect(device.user_code).toBe("USER-1");
 		expect(device.verification_uri).toBe("https://accounts.x.ai/device");
+	});
+});
+
+describe("device code timing", () => {
+	it("uses 5 second intervals and 5 minute expiry by default", () => {
+		expect(deviceCodeTiming({})).toEqual({ intervalSeconds: 5, expiresInSeconds: 300 });
+	});
+
+	it("keeps positive seconds and falls back for invalid values", () => {
+		expect(deviceCodeTiming({ interval: 10, expires_in: 120 })).toEqual({
+			intervalSeconds: 10,
+			expiresInSeconds: 120,
+		});
+		for (const value of [0, -1, "nope", null, undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(deviceCodeTiming({ interval: value as number, expires_in: value as number })).toEqual({
+				intervalSeconds: 5,
+				expiresInSeconds: 300,
+			});
+		}
 	});
 });

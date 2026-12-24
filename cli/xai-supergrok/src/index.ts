@@ -35,6 +35,7 @@ import {
 import {
 	credentialsFromTokens,
 	describeGrokAuthSession,
+	deviceCodeTiming,
 	EARLY_INVALIDATION_MS,
 	importCredentialsFromGrokAuth,
 	pollDeviceCodeToken,
@@ -77,9 +78,6 @@ const AUTHENTICATE_RESPONSE_VALUE = "authenticate-response";
 const CLIENT_MODE_HEADER = "x-grok-client-mode";
 const CLIENT_MODE_VALUE = "interactive";
 const CLIENT_IDENTIFIER_HEADER = "x-grok-client-identifier";
-
-const DEVICE_CODE_DEFAULT_INTERVAL_MS = 5_000;
-const DEVICE_CODE_DEFAULT_EXPIRES_MS = 5 * 60 * 1000;
 
 /** Map process.platform → grok-build PlatformInfo.os. */
 function platformOs(): string {
@@ -346,11 +344,12 @@ async function refreshModelsFromApi(apiKey: string, baseUrl: string, signal?: Ab
 
 async function loginWithDeviceCode(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
 	const device = await requestDeviceCode(callbacks.signal);
+	const timing = deviceCodeTiming(device);
 	callbacks.onDeviceCode({
 		userCode: device.user_code,
 		verificationUri: device.verification_uri_complete ?? device.verification_uri,
-		intervalSeconds: positiveSecondsToMs(device.interval, DEVICE_CODE_DEFAULT_INTERVAL_MS) / 1000,
-		expiresInSeconds: positiveSecondsToMs(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_MS) / 1000,
+		intervalSeconds: timing.intervalSeconds,
+		expiresInSeconds: timing.expiresInSeconds,
 	});
 
 	const tokens = await pollDeviceCodeToken(device, {

@@ -22,10 +22,10 @@ const SCOPE =
 const GROK_CLIENT_VERSION = "1.0.46";
 const CLIENT_SURFACE = "ui";
 const OAUTH_REFERRER = "grok-build";
-const DEVICE_CODE_DEFAULT_INTERVAL_MS = 5_000;
+const DEVICE_CODE_DEFAULT_INTERVAL_SECONDS = 5;
 const DEVICE_CODE_MIN_INTERVAL_MS = 1_000;
 const DEVICE_CODE_SLOW_DOWN_INCREMENT_MS = 5_000;
-const DEVICE_CODE_DEFAULT_EXPIRES_MS = 5 * 60 * 1000;
+const DEVICE_CODE_DEFAULT_EXPIRES_SECONDS = 5 * 60;
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3_000;
 
 export type GrokAuthMode = "web_login" | "oidc" | "external" | "api_key";
@@ -379,9 +379,22 @@ function authHeaders(): Record<string, string> {
 	};
 }
 
-function positiveSecondsToMs(value: unknown, defaultMs: number): number {
+export interface DeviceCodeTiming {
+	readonly intervalSeconds: number;
+	readonly expiresInSeconds: number;
+}
+
+/** Positive device-code interval and expiry seconds, with 5 s and 5 min defaults. */
+export function deviceCodeTiming(device: Pick<DeviceCodeResponse, "interval" | "expires_in">): DeviceCodeTiming {
+	return {
+		intervalSeconds: positiveSeconds(device.interval, DEVICE_CODE_DEFAULT_INTERVAL_SECONDS),
+		expiresInSeconds: positiveSeconds(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_SECONDS),
+	};
+}
+
+function positiveSeconds(value: unknown, fallback: number): number {
 	const seconds = Number(value);
-	return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : defaultMs;
+	return Number.isFinite(seconds) && seconds > 0 ? seconds : fallback;
 }
 
 async function responseText(response: Response): Promise<string> {
@@ -414,12 +427,10 @@ export async function pollDeviceCodeToken(
 	opts: { signal?: AbortSignal; expiredMessage: string },
 ): Promise<XaiTokenResponse> {
 	if (!device.device_code) throw new Error("xAI device code response is missing device_code");
-	const expiresInMs = positiveSecondsToMs(device.expires_in, DEVICE_CODE_DEFAULT_EXPIRES_MS);
+	const timing = deviceCodeTiming(device);
+	const expiresInMs = timing.expiresInSeconds * 1000;
 	const deadline = Date.now() + expiresInMs;
-	let intervalMs = Math.max(
-		positiveSecondsToMs(device.interval, DEVICE_CODE_DEFAULT_INTERVAL_MS),
-		DEVICE_CODE_MIN_INTERVAL_MS,
-	);
+	let intervalMs = Math.max(timing.intervalSeconds * 1000, DEVICE_CODE_MIN_INTERVAL_MS);
 
 	while (Date.now() < deadline) {
 		const response = await globalThis.fetch(TOKEN_URL, {
