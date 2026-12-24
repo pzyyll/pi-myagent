@@ -14,6 +14,7 @@ install once at the repository root.
 | `roam/web-tools/`       | `myroam.web-tools`   | `search` and `fetch` agent tools through the DeepSeek Search and Fetch APIs, configured in Settings.                                                              |
 | `roam/ext-theme/`       | `myroam.ext-theme`   | Extra theme tweaks: terminal text in MonoLisa Nerd Font.                                                                                                          |
 | `roam/tasks/`           | `myroam.tasks`       | One task tree per active plan: Kanban, List and Timeline views in a session side pane, a detail drawer, comments and control requests, and four agent task tools. |
+| `roam/watchdog/`        | `myroam.watchdog`    | Execution limits for unattended tools: bounded `bash` timeouts, active code-mode budget, repeated traceback detection, and a per-run recovery limit.              |
 
 Each plugin's README has its settings, environment variables and rules. The model providers (`xai-supergrok`, `newapi-provider`)
 are made under Settings → + New → Model provider and sign in there; `usage-bar` and `ext-status` add to Pi Roam's page with nothing to

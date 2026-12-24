@@ -24,6 +24,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 			"myroam.supergrok",
 			"myroam.tasks",
 			"myroam.usage-bar",
+			"myroam.watchdog",
 			"myroam.web-tools",
 		]);
 	} finally {
