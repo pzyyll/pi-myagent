@@ -197,6 +197,21 @@
 .expand:active {
 	background: var(--semantic-color-background-fill-ghost-neutral-active);
 }
+.trigger:focus-visible,
+.line button:focus-visible,
+.expand:focus-visible,
+.head a:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 0;
+}
+@media (forced-colors: active) {
+	.trigger:focus-visible,
+	.line button:focus-visible,
+	.expand:focus-visible,
+	.head a:focus-visible {
+		outline-color: Highlight;
+	}
+}
 @media (prefers-reduced-motion: reduce) {
 	.arc {
 		transition: none;

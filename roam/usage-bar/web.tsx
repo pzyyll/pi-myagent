@@ -195,7 +195,7 @@ function Footer({
 			</Popover.Trigger>
 			<Popover.Portal>
 				<Popover.Positioner align="start" side="top" sideOffset={6}>
-					<Popover.Popup aria-label={t("title")} className={styles.panel}>
+					<Popover.Popup aria-label={t("title")} className={styles.panel} initialFocus={false}>
 						<div className={styles.line}>
 							<strong>{t("title")}</strong>
 							<button

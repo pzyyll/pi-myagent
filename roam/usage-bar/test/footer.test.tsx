@@ -133,6 +133,7 @@ it("opens by keyboard, isolates failures and refreshes the active ring with the 
 	trigger.focus();
 	await page.user.keyboard("{Enter}");
 	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	assert.equal(document.activeElement === trigger, true);
 	assert.ok(!panel.textContent!.includes("Account codex"));
 	await page.user.click(await page.screen.findByRole("button", { name: "展开全部" }));
 	await page.screen.findByText("暂不可用");
