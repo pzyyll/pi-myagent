@@ -1,44 +1,50 @@
-# pi-myroam
+# Pi Roam plugins
 
-Julian's Pi Roam plugins. One repository, several plugins: the root `package.json` lists them under
-`chord.plugins`, and each folder is one plugin with its own `plugin.json`, facets and tests. Dependencies install
-once at the root.
+Julian's Pi Roam plugins live under `roam/` in the monorepo. The root `package.json` lists them under `chord.plugins`
+(`roam/*`, excluding `roam/docs`); each folder is one plugin with its own `plugin.json`, facets and tests. Dependencies
+install once at the repository root.
 
-| Folder             | Plugin               | What it is                                                                                                                                              |
-| ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `xai-supergrok/`   | `myroam.supergrok`   | SuperGrok / X Premium subscription OAuth over cli-chat-proxy, as a model provider separate from the built-in xAI provider.                              |
-| `newapi-provider/` | `myroam.newapi`      | NewAPI gateway accounts: model discovery, models.dev metadata, per-model API routing and thinking levels.                                               |
-| `usage-bar/`       | `myroam.usage-bar`   | Remaining quota in the composer and a panel for authorized Codex, OpenCode Go, SuperGrok and DeepSeek accounts.                                         |
-| `ext-status/`      | `myroam.ext-status`  | Output speed (tok/s) at the end of the session composer's footer: the last message's TPS, updated as each message ends, and a three-row detail popover. |
-| `ext-prompts/`     | `myroam.ext-prompts` | Prompt hints for the agents: on Windows with the `bash` tool offered, use `/dev/null` instead of `nul`.                                                 |
-| `web-tools/`       | `myroam.web-tools`   | `search` and `fetch` agent tools through the DeepSeek Search and Fetch APIs, configured in Settings.                                                    |
-| `ext-theme/`       | `myroam.ext-theme`   | Extra theme tweaks: terminal text in MonoLisa Nerd Font.                                                                                                |
+| Folder                  | Plugin               | What it is                                                                                                                                              |
+| ----------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `roam/xai-supergrok/`   | `myroam.supergrok`   | SuperGrok / X Premium subscription OAuth over cli-chat-proxy, as a model provider separate from the built-in xAI provider.                              |
+| `roam/newapi-provider/` | `myroam.newapi`      | NewAPI gateway accounts: model discovery, models.dev metadata, per-model API routing and thinking levels.                                               |
+| `roam/usage-bar/`       | `myroam.usage-bar`   | Remaining quota in the composer and a panel for authorized Codex, OpenCode Go, SuperGrok and DeepSeek accounts.                                         |
+| `roam/ext-status/`      | `myroam.ext-status`  | Output speed (tok/s) at the end of the session composer's footer: the last message's TPS, updated as each message ends, and a three-row detail popover. |
+| `roam/ext-prompts/`     | `myroam.ext-prompts` | Prompt hints for the agents: on Windows with the `bash` tool offered, use `/dev/null` instead of `nul`.                                                 |
+| `roam/web-tools/`       | `myroam.web-tools`   | `search` and `fetch` agent tools through the DeepSeek Search and Fetch APIs, configured in Settings.                                                    |
+| `roam/ext-theme/`       | `myroam.ext-theme`   | Extra theme tweaks: terminal text in MonoLisa Nerd Font.                                                                                                |
 
 Each plugin's README has its settings, environment variables and rules. The model providers (`xai-supergrok`, `newapi-provider`)
 are made under Settings → + New → Model provider and sign in there; `usage-bar` and `ext-status` add to Pi Roam's page with nothing to
 configure; `web-tools` is configured under Settings → This Pi → Things → Web tools settings, with its API key kept
 in Pi's vault (and reuses the session's DeepSeek model provider for the official endpoint when no key is saved).
 
+Shared protocol and quota code lives under `packages/` and is imported through repository-relative paths. Each adapter
+keeps its host registrations, vault access, headers, polling, permissions and retry behavior.
+
 ## Install into a Pi
 
 From a terminal, with the Pi running:
 
 ```sh
-pi-roam plugin install <this folder>
+pi-roam plugin install <repository root>
 ```
 
-Or add the repository as a source on the Plugins page. The Pi's own dependencies are the ones the plugins run on;
+Or add the repository root as a source on the Plugins page. The Pi's own dependencies are the ones the plugins run on;
 this repository installs `@earendil-works/pi-roam` only for types and tests.
 
 ## Development
 
+Run from the repository root (not this folder):
+
 ```sh
-mise run setup           # Node 26.15.1 (mise.toml) and npm install --ignore-scripts
-mise run format          # oxfmt writes the repository's formatting (.oxfmtrc.json)
-mise run check           # tsc, oxfmt --check and pi-roam plugin check
-mise run test            # server and logic tests (node --test)
-mise run test:page       # page tests (*.test.tsx), when there are any
+bun install --frozen-lockfile   # one root install for both hosts
+bun run check:roam              # tsc for roam/* plus pi-roam plugin check .
+bun run test:roam               # server and logic tests (node --test)
+bun run test:roam:page          # page tests (*.test.tsx)
+bun run check                   # all type checks, plugin check, Oxlint and Oxfmt check
 ```
 
-The tasks live in `.mise/tasks/`; `mise tasks` lists them. `mise.toml` pins Node 26.15.1, the version
-`pi-roam` commands need. Oxfmt formats only; there is no linter in this repository.
+`mise.toml` at the root pins Node 26.15.1, the version `pi-roam` commands need. Formatting and linting are shared
+with the CLI packages (`.oxfmtrc.json`, `.oxlintrc.json`). Roam tests load plugins through the repository root manifest
+using the mirror helper in `test/roam-repository.ts`.

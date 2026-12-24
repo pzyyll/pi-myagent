@@ -15,19 +15,20 @@
 		"./web-tools/contract": "./roam/web-tools/contract.ts"
 	},
 	"scripts": {
-		"typecheck": "bun run check:cli && tsc -p tsconfig.roam.json --noEmit && bun run check:packages",
-		"lint:fix": "oxlint --fix .",
+		"typecheck": "tsc -p tsconfig.cli.json --noEmit && tsc -p tsconfig.roam.json --noEmit && tsc -p tsconfig.packages.json --noEmit",
+		"test": "bun run test:cli && bun run test:packages && bun run test:roam && bun run test:roam:page",
+		"check": "bun run typecheck && pi-roam plugin check . && bun run lint && bun run format:check",
 		"lint": "oxlint .",
+		"lint:fix": "oxlint --fix .",
 		"format": "oxfmt --write .",
 		"format:check": "oxfmt --check .",
-		"check": "bun run typecheck && bun run lint && bun run format:check",
-		"test:cli": "bun test ./cli/",
 		"check:cli": "tsc -p tsconfig.cli.json --noEmit",
+		"check:packages": "tsc -p tsconfig.packages.json --noEmit",
 		"check:roam": "tsc -p tsconfig.roam.json && pi-roam plugin check .",
-		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/*/test/*.test.ts\"",
-		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\"",
+		"test:cli": "bun test ./cli/",
 		"test:packages": "bun test ./packages/",
-		"check:packages": "tsc -p tsconfig.packages.json --noEmit"
+		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/*/test/*.test.ts\"",
+		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\""
 	},
 	"devDependencies": {
 		"@earendil-works/pi-agent-core": "1.6.0",

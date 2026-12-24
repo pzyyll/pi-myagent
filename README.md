@@ -1,48 +1,51 @@
 # myagent-monorepo
 
-Mr. Julian's monorepo of [Pi](https://pi.dev) extension and theme packages.
+Mr. Julian's monorepo of Pi CLI extensions and Pi Roam plugins. One root manifest, one Bun lockfile, one toolchain.
 
-Each subpackage in `packages/` is independently installable via `pi install <path>`.
+## Layout
 
-## Packages
+| Path         | What it holds                                                                                          | Loader              |
+| ------------ | ------------------------------------------------------------------------------------------------------ | ------------------- |
+| `cli/*`      | Pi CLI extensions and themes, listed in root `package.json` `pi.extensions`, `pi.themes`, `pi.prompts` | Pi CLI              |
+| `roam/*`     | Pi Roam plugins, listed in root `package.json` `chord.plugins`                                         | Pi Roam             |
+| `packages/*` | Shared host-independent TypeScript imported by both adapters                                           | repository-relative |
+| `test/`      | Shared test helpers (Roam repository mirror)                                                           | tests               |
 
-| Package                                                    | Type      | Description                                                                                         |
-| ---------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------- |
-| [`@myagent/ccswitch-provider`](packages/ccswitch-provider) | extension | Wires the local `ccswitch` provider with Claude Code billing headers.                               |
-| [`@myagent/claude-indicator`](packages/claude-indicator)   | extension | Claude Code-style streaming indicator (`✶ Pouncing…`) with randomized verbs and themeable colours.  |
-| [`@myagent/responsive-footer`](packages/responsive-footer) | extension | Wraps third-party footer status segments across multiple lines so they stay visible on narrow TTYs. |
-| [`@myagent/system-prompts`](packages/system-prompts)       | extension | Appends Mr. Julian's developer instructions to the Pi system prompt.                                |
-| [`@myagent/ssh-remote`](packages/ssh-remote)               | extension | Runs read/write/edit/bash tools on a remote machine via SSH (`--ssh` flag).                         |
-| [`@myagent/tools-manager`](packages/tools-manager)         | extension | Adds a `/tools-manager` TUI for interactively enabling and disabling active tools.                  |
-| [`@myagent/web-tools`](packages/web-tools)                 | extension | Provides `web_search` and `web_fetch` through the DeepSeek Search and Fetch APIs.                   |
-| [`@myagent/ansi-themes`](packages/ansi-themes)             | theme     | Dark and light themes that follow the terminal's ANSI palette.                                      |
+The Roam adapters keep registrations, credentials, storage, UI and lifecycle in each host. Shared packages hold the common domain code and carry private `@myagent/core-*` manifests.
 
-See each package's `README.md` for configuration and usage details.
+### CLI packages (`cli/`)
+
+`auto-session-name`, `claude-indicator`, `mythemes` (`@myagent/ansi-themes`), `responsive-footer`, `system-prompts`, `tools-manager`, `usage-bar`, `web-tools`, `xai-supergrok`. See each package's `README.md`.
+
+### Roam plugins (`roam/`)
+
+`xai-supergrok`, `newapi-provider`, `usage-bar`, `ext-status`, `ext-prompts`, `web-tools`, `ext-theme`. See `roam/README.md` and each plugin's `README.md`.
 
 ## Development
 
-This repo uses [bun workspaces](https://bun.com/docs/install/workspaces) and [mise](https://mise.jdx.dev) for tool versions.
+Requires Node 26.15.1 (`mise.toml`) and Bun. Dependencies install once at the root; `bunfig.toml` uses the hoisted linker so the host package types resolve for both hosts.
 
 ```bash
-mise install            # install pinned node + bun
-bun install             # link workspace packages
-bun run typecheck
-bun run lint
-bun run format:check
-bun run check           # all of the above
+mise install                    # Node 26.15.1 and Bun
+bun install --frozen-lockfile   # link workspaces and install tools
+bun run check                   # tsc (CLI, Roam, shared), pi-roam plugin check, Oxlint, Oxfmt check
+bun run test                    # CLI, shared packages, Roam, Roam page suites
+bun run format                  # Oxfmt write
 ```
 
-## Local install into Pi
-
-Each package is independent:
+Targeted commands:
 
 ```bash
-pi install ./packages/ccswitch-provider
-pi install ./packages/claude-indicator
-pi install ./packages/responsive-footer
-pi install ./packages/ssh-remote
-pi install ./packages/system-prompts
-pi install ./packages/tools-manager
-pi install ./packages/web-tools
-pi install ./packages/ansi-themes
+bun run check:cli               # tsc -p tsconfig.cli.json
+bun run check:packages          # tsc -p tsconfig.packages.json
+bun run check:roam              # tsc -p tsconfig.roam.json && pi-roam plugin check .
+bun run test:cli                # bun test ./cli/
+bun run test:packages           # bun test ./packages/
+bun run test:roam               # node --test Roam server and logic tests
+bun run test:roam:page          # node --test Roam page tests
 ```
+
+## Loading into Pi
+
+- Pi CLI discovers the CLI packages from the repository root manifest (`pi.extensions`); individual extension paths such as `./cli/web-tools` also load through the same Node loader.
+- Pi Roam discovers the seven plugins from the root manifest (`chord.plugins`: `roam/*`, excluding `roam/docs`). Install the repository root folder with `pi-roam plugin install <this folder>` or add it as a source on the Plugins page. The Roam tests load through the same root manifest.
