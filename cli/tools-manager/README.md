@@ -16,9 +16,7 @@ before that request can leave the previous selection in the saved session.
 
 ## Install
 
-```bash
-pi install ./cli/tools-manager
-```
+This extension is enabled by the repository root manifest. See [Loading into Pi](../../README.md#loading-into-pi) for registering the checkout root; do not install this subfolder as a second source.
 
 ## Usage
 

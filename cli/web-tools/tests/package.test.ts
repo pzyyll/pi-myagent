@@ -16,6 +16,24 @@ import {
 const cleanups: Array<() => void> = [];
 const packageDir = resolve(import.meta.dir, "..");
 const repositoryRoot = resolve(packageDir, "../..");
+const ROOT_EXTENSION_FOLDERS = [
+	"auto-session-name",
+	"claude-indicator",
+	"responsive-footer",
+	"tools-manager",
+	"mythemes",
+	"xai-supergrok",
+	"usage-bar",
+	"web-tools",
+] as const;
+
+function normalized(path: string): string {
+	return path.replaceAll("\\", "/");
+}
+
+const expectedRootExtensionPaths = ROOT_EXTENSION_FOLDERS.map((folder) =>
+	normalized(resolve(repositoryRoot, "cli", folder, "src", "index.ts")),
+).sort();
 
 function seedAssistant(manager: SessionManager) {
 	manager.appendMessage({
@@ -74,7 +92,12 @@ async function loadFrom(target: string) {
 	cleanups.push(() => session.dispose());
 	await session.bindExtensions({ mode: "print" });
 
-	return { session, errors: resourceLoader.getExtensions().errors };
+	const loaded = resourceLoader.getExtensions();
+	return {
+		session,
+		errors: loaded.errors,
+		extensionPaths: loaded.extensions.map((extension) => normalized(extension.path)).sort(),
+	};
 }
 
 afterEach(() => {
@@ -85,18 +108,34 @@ describe("web-tools package loading", () => {
 	it.each([
 		["package", packageDir],
 		["repository root", repositoryRoot],
-	])("loads from the %s", async (_name, target) => {
-		const { session, errors } = await loadFrom(target);
+	])("loads from the %s", async (name, target) => {
+		const { session, errors, extensionPaths } = await loadFrom(target);
 
 		expect(errors).toEqual([]);
+		if (name === "repository root") expect(extensionPaths).toEqual(expectedRootExtensionPaths);
 		expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["web_search", "web_fetch"]));
 
 		const search = session.getToolDefinition("web_search");
-		expect(search?.parameters).toMatchObject({
-			type: "object",
-			required: ["queries"],
-			properties: { queries: { type: "array" } },
+		const searchParameters = search?.parameters as {
+			required?: string[];
+			properties?: Record<string, unknown>;
+		};
+		expect(searchParameters.required).toEqual(["queries"]);
+		expect(Object.keys(searchParameters.properties ?? {}).sort()).toEqual([
+			"count",
+			"localization",
+			"need_content",
+			"ori_question",
+			"queries",
+		]);
+		expect(searchParameters.properties).toMatchObject({
+			queries: { type: "array" },
+			count: { type: "integer" },
+			need_content: { type: "boolean" },
+			localization: { type: "string" },
 		});
+		expect(JSON.stringify(searchParameters.properties?.ori_question)).toContain('"type":"string"');
+		expect(JSON.stringify(searchParameters.properties?.ori_question)).toContain('"type":"null"');
 		expect(search?.outputSchema).toMatchObject({
 			type: "object",
 			required: ["sources", "truncated"],

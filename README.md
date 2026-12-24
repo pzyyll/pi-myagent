@@ -47,7 +47,11 @@ bun run test:roam:page          # node --test Roam page tests
 
 ## Loading into Pi
 
-The whole checkout is the supported installation unit. Raw individual folders are not portable standalone sources, because their relative imports reach `shared/`.
+The whole checkout is the supported installation unit. From this checkout root, register the repository as a source for the host you use:
 
-- Pi CLI discovers the enabled CLI packages from the repository root manifest (`pi.extensions`). In-tree checks can load the repository root or an individual source folder within this checkout through the Node loader.
-- Pi Roam discovers the seven plugins from the root manifest (`chord.plugins`: `roam/*`, excluding `roam/docs`). Install the repository root folder with `pi-roam plugin install <this folder>` or add it as a source on the Plugins page. The Roam tests load through the same root manifest. Do not register a second source with the same plugin identities.
+```sh
+pi install .                 # Pi CLI: enables the eight cli/* extension entries
+pi-roam plugin install .     # Pi Roam: loads the seven roam/* plugins
+```
+
+`pi install .` is the Pi CLI alternative to `pi install ./cli/<extension>`; `pi-roam plugin install .` is the Pi Roam alternative to registering a `roam/<plugin>` folder. Do not install or register individual subfolders or another checkout with the same extension or plugin identities. To avoid duplicate sources, replace any previously registered source for the same identities with this checkout instead of keeping both; never register two copies at once. Tests and checks never register a live source.
