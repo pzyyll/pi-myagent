@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { startCall } from "../call.ts";
-import { WebToolsAbortError, WebToolsError } from "../deepseek.ts";
+import { startCall } from "../../../shared/web-tools/call.ts";
+import { WebToolsAbortError, WebToolsError } from "../../../shared/web-tools/deepseek.ts";
 
 describe("web-tools call lifetime", () => {
 	it("reports a caller's cancellation first", () => {

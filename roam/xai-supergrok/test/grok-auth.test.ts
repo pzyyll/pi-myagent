@@ -11,7 +11,7 @@ import {
 	EARLY_INVALIDATION_MS,
 	importCredentialsFromGrokAuth,
 	isGrokAuthExpired,
-} from "../grok-auth.ts";
+} from "../../../shared/xai-supergrok/grok-auth.ts";
 import { authScopeKey } from "../paths.ts";
 
 function jwt(payload: Record<string, unknown>): string {

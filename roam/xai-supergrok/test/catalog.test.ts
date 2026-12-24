@@ -14,7 +14,7 @@ import {
 	peekJwtUserId,
 	sanitizeModelsCatalog,
 	thinkingLevelMapForCatalog,
-} from "../catalog.ts";
+} from "../../../shared/xai-supergrok/catalog.ts";
 
 function jwt(payload: Record<string, unknown>): string {
 	const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");

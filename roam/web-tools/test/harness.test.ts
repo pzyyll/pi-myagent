@@ -223,7 +223,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 	const mirror = mkdtempSync(join(tmpdir(), "pi-roam-root-"));
 	cpSync(join(REPOSITORY_ROOT, "package.json"), join(mirror, "package.json"));
 	cpSync(join(REPOSITORY_ROOT, "roam"), join(mirror, "roam"), { recursive: true });
-	cpSync(join(REPOSITORY_ROOT, "packages"), join(mirror, "packages"), { recursive: true });
+	cpSync(join(REPOSITORY_ROOT, "shared"), join(mirror, "shared"), { recursive: true });
 	const server = await testServer({ plugins: [mirror, TEST_MODEL_PROVIDER] }, context);
 	try {
 		const { plugins } = (await server.host.registry(ServerRuntime, context)).value;

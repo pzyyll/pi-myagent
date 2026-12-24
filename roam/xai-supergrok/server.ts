@@ -49,7 +49,7 @@ import {
 	fetchModelsCatalogDetailed,
 	isCatalogModel,
 	peekJwtUserId,
-} from "./catalog.ts";
+} from "../../shared/xai-supergrok/catalog.ts";
 import { AccountRowSchema, CatalogSchema, GrokAccountKind, SUPERGROK_PROVIDER } from "./contract.ts";
 import {
 	credentialsFromTokens,
@@ -60,7 +60,7 @@ import {
 	refreshAccessToken,
 	requestDeviceCode,
 	type SuperGrokCredential,
-} from "./grok-auth.ts";
+} from "../../shared/xai-supergrok/grok-auth.ts";
 import { messages } from "./messages.ts";
 import { catalogToDefinition, ENV_AGENT_ID, ENV_USER_ID, oauthBaseUrl } from "./models.ts";
 import { loadGrokBuildCatalog } from "./models-cache.ts";

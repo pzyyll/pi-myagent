@@ -92,18 +92,6 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/usage-bar": {
-      "name": "@myagent/core-usage-bar",
-      "version": "0.1.0",
-    },
-    "packages/web-tools": {
-      "name": "@myagent/core-web-tools",
-      "version": "0.1.0",
-    },
-    "packages/xai-supergrok": {
-      "name": "@myagent/core-xai-supergrok",
-      "version": "0.1.0",
-    },
   },
   "packages": {
     "@anthropic-ai/sdk": ["@anthropic-ai/sdk@0.129.0", "", { "dependencies": { "json-schema-to-ts": "^3.1.1", "standardwebhooks": "^1.0.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw=="],
@@ -303,12 +291,6 @@
     "@myagent/auto-session-name": ["@myagent/auto-session-name@workspace:cli/auto-session-name"],
 
     "@myagent/claude-indicator": ["@myagent/claude-indicator@workspace:cli/claude-indicator"],
-
-    "@myagent/core-usage-bar": ["@myagent/core-usage-bar@workspace:packages/usage-bar"],
-
-    "@myagent/core-web-tools": ["@myagent/core-web-tools@workspace:packages/web-tools"],
-
-    "@myagent/core-xai-supergrok": ["@myagent/core-xai-supergrok@workspace:packages/xai-supergrok"],
 
     "@myagent/responsive-footer": ["@myagent/responsive-footer@workspace:cli/responsive-footer"],
 

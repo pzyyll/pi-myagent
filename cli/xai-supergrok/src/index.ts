@@ -31,7 +31,7 @@ import {
 	modelsListUrl,
 	peekJwtUserId,
 	thinkingLevelMapForCatalog,
-} from "./catalog";
+} from "../../../shared/xai-supergrok/catalog.ts";
 import {
 	credentialsFromTokens,
 	describeGrokAuthSession,
@@ -43,7 +43,7 @@ import {
 	requestDeviceCode,
 	type SuperGrokCredentials,
 	type XaiTokenResponse,
-} from "./grok-auth";
+} from "../../../shared/xai-supergrok/grok-auth.ts";
 import { loadModelsCatalogFromCache, saveModelsCatalogToCache } from "./models-cache";
 import { grokAgentIdPath, grokAuthPath, OIDC_CLIENT_ID, OIDC_ISSUER, piGrokAgentIdPath } from "./paths";
 

@@ -39,7 +39,7 @@ import { ModelProvider, SessionModels } from "@earendil-works/pi-roam/v1/provide
 import { type InterfaceHolder, ServerRuntime, thingAs, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { startCall, type ToolCall } from "./call.ts";
+import { startCall, type ToolCall } from "../../shared/web-tools/call.ts";
 import {
 	buildToolEndpoint,
 	DEFAULT_TOOL_BASE_URL,
@@ -48,7 +48,7 @@ import {
 	OFFICIAL_TOOL_ORIGIN,
 } from "./config.ts";
 import { API_KEY_METHOD, WEB_TOOLS_FLOW, WEB_TOOLS_SWITCHES, WebToolsKind, WebToolsSettingsKind } from "./contract.ts";
-import { runSearchBatch } from "../../packages/web-tools/src/search.ts";
+import { runSearchBatch } from "../../shared/web-tools/search.ts";
 import {
 	fetchWebPage,
 	parseFetchUrl,
@@ -56,9 +56,9 @@ import {
 	parseSearchQueries,
 	type SearchOptions,
 	WebToolsError,
-} from "./deepseek.ts";
+} from "../../shared/web-tools/deepseek.ts";
 import { messages } from "./messages.ts";
-import { boundFetchedPage } from "./output.ts";
+import { boundFetchedPage } from "../../shared/web-tools/output.ts";
 import { type FetchReply, type SearchReply, WebTools } from "./own.ts";
 import { webToolsPlugin } from "./plugin.ts";
 

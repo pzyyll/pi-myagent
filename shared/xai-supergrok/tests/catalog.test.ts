@@ -1,6 +1,6 @@
 // Shared SuperGrok catalog parsing and effort menus.
 import { describe, expect, it } from "bun:test";
-import { catalogFromCacheModelsMap, parseRemoteModelEntry } from "../src/catalog.ts";
+import { catalogFromCacheModelsMap, parseRemoteModelEntry } from "../catalog.ts";
 
 describe("parseRemoteModelEntry", () => {
 	it("parses camelCase grok-build style entries", () => {

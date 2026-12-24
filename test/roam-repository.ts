@@ -22,7 +22,7 @@ export function mirroredRoamRepository(plugins: readonly string[]): RoamReposito
 		manifest.chord = { plugins: plugins.map((name) => `roam/${name}`) };
 		writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
 		cpSync(join(REPOSITORY_ROOT, "roam"), join(root, "roam"), { recursive: true });
-		cpSync(join(REPOSITORY_ROOT, "packages"), join(root, "packages"), { recursive: true });
+		cpSync(join(REPOSITORY_ROOT, "shared"), join(root, "shared"), { recursive: true });
 	} catch (error) {
 		rmSync(root, { recursive: true, force: true });
 		throw error;

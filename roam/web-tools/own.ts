@@ -24,7 +24,7 @@ import {
 	MAX_URL_CODE_POINTS,
 	MIN_SEARCH_COUNT,
 	type SearchSource,
-} from "./deepseek.ts";
+} from "../../shared/web-tools/deepseek.ts";
 import { webToolsPlugin } from "./plugin.ts";
 
 /** One search source, as the tools answer it. */

@@ -12,7 +12,7 @@ import {
 	WebToolsError,
 	WebToolsInputError,
 	type FetchLike,
-} from "../src/deepseek.ts";
+} from "../deepseek.ts";
 
 const signal = new AbortController().signal;
 

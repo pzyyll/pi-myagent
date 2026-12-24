@@ -1,7 +1,7 @@
 // OpenAI Codex OAuth usage: GET https://chatgpt.com/backend-api/wham/usage.
 // Header rules follow the Codex client. The supplied ChatGPT account id wins over the token claim.
 
-import { parseCodexQuota } from "../../../packages/usage-bar/src/channels/codex.ts";
+import { parseCodexQuota } from "../../../shared/usage-bar/channels/codex.ts";
 import { bearer, header, isRecord, jwtPayload } from "../parse.ts";
 import type { ParsedUsage } from "../snapshot.ts";
 import type { ChannelAuth } from "../request.ts";

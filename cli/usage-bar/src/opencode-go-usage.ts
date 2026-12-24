@@ -5,7 +5,7 @@ import {
 	isGoRateLimited,
 	type GoWindow,
 	type GoWindowKey,
-} from "../../../packages/usage-bar/src/channels/opencode-go.ts";
+} from "../../../shared/usage-bar/channels/opencode-go.ts";
 import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,

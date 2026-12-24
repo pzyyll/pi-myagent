@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { SearchSource } from "../deepseek.ts";
+import type { SearchSource } from "../../../shared/web-tools/deepseek.ts";
 import {
 	boundFetchedPage,
 	boundFetchContent,
@@ -15,7 +15,7 @@ import {
 	renderSearchText,
 	SEARCH_TRUNCATED_NOTICE,
 	UNTRUSTED_NOTICE,
-} from "../output.ts";
+} from "../../../shared/web-tools/output.ts";
 
 function byteLength(text: string): number {
 	return Buffer.byteLength(text, "utf8");

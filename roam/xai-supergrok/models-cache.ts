@@ -2,7 +2,7 @@
 // Pi Roam keeps its own catalog in the plugin's store; this file only reads what Grok Build left on disk.
 
 import { readFileSync } from "node:fs";
-import { catalogFromCacheModelsMap, type CatalogModel, isRecord } from "./catalog.ts";
+import { catalogFromCacheModelsMap, type CatalogModel, isRecord } from "../../shared/xai-supergrok/catalog.ts";
 export { catalogFromCacheModelsMap };
 import { grokBuildModelsCachePath } from "./paths.ts";
 

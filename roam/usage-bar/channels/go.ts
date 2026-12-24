@@ -1,7 +1,7 @@
 // OpenCode Go usage: GET https://opencode.ai/zen/go/v1/usage with the provider's bearer key.
 // Absent windows stay absent. A rate-limited window keeps its flag and its reset time.
 
-import { parseGoQuota } from "../../../packages/usage-bar/src/channels/opencode-go.ts";
+import { parseGoQuota } from "../../../shared/usage-bar/channels/opencode-go.ts";
 import { bearer } from "../parse.ts";
 import type { ParsedUsage } from "../snapshot.ts";
 import type { ChannelAuth } from "../request.ts";

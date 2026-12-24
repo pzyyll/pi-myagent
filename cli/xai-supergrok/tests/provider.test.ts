@@ -17,7 +17,7 @@ import {
 	refreshXaiModels,
 	SEED_MODELS,
 } from "../src/index";
-import type { CatalogModel } from "../src/catalog";
+import type { CatalogModel } from "../../../shared/xai-supergrok/catalog.ts";
 import { saveModelsCatalogToCache } from "../src/models-cache";
 import { grokModelsCachePath } from "../src/paths";
 

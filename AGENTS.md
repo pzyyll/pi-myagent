@@ -15,8 +15,11 @@ Implement features and themes that work correctly in Pi CLI and Pi Roam. Before 
 # Repository
 
 - `cli/*`: Pi CLI extension and theme packages (root `pi.extensions`, `pi.themes`, `pi.prompts`)
-- `roam/*`: Pi Roam plugins (root `chord.plugins`); shared code is imported from `packages/*`
-- Put CLI package tests under `cli/*/tests/`, shared package tests under `packages/*/tests/`, and Roam tests under `roam/*/test/` (not next to `src/`)
+- `roam/*`: Pi Roam plugins (root `chord.plugins`)
+- `shared/*`: host-independent domain TypeScript imported directly by both hosts through relative `.ts` paths; no build step
+- The whole checkout is the supported installation unit. Raw individual folders are not portable standalone sources. Do not register a second source with the same plugin identities.
+- Shared Web Tools and SuperGrok behavior uses the original `pi-myroam` commit `83c335b` as its reference; host adapters keep credentials, storage, UI, registrations and lifecycle.
+- Put CLI package tests under `cli/*/tests/`, shared tests under `shared/*/tests/`, and Roam tests under `roam/*/test/` (not next to `src/`)
 
 # Constraints
 
@@ -28,18 +31,18 @@ Implement features and themes that work correctly in Pi CLI and Pi Roam. Before 
 
 # Commands
 
-| Purpose              | Command                         |
-| -------------------- | ------------------------------- |
-| Install              | `bun install --frozen-lockfile` |
-| Lint                 | `bun run lint`                  |
-| Type-check           | `bun run typecheck`             |
-| Format               | `bun run format`                |
-| All checks           | `bun run check`                 |
-| All tests            | `bun run test`                  |
-| CLI tests            | `bun run test:cli`              |
-| Shared package tests | `bun run test:packages`         |
-| Roam tests           | `bun run test:roam`             |
-| Roam page tests      | `bun run test:roam:page`        |
+| Purpose         | Command                         |
+| --------------- | ------------------------------- |
+| Install         | `bun install --frozen-lockfile` |
+| Lint            | `bun run lint`                  |
+| Type-check      | `bun run typecheck`             |
+| Format          | `bun run format`                |
+| All checks      | `bun run check`                 |
+| All tests       | `bun run test`                  |
+| CLI tests       | `bun run test:cli`              |
+| Shared tests    | `bun run test:shared`           |
+| Roam tests      | `bun run test:roam`             |
+| Roam page tests | `bun run test:roam:page`        |
 
 # Validation
 

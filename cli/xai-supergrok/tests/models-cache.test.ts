@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CatalogModel } from "../src/catalog";
+import type { CatalogModel } from "../../../shared/xai-supergrok/catalog.ts";
 import {
 	buildModelsCacheMap,
 	catalogFromCacheModelsMap,

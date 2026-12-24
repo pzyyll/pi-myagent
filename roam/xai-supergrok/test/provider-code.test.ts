@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Api, Model } from "@earendil-works/pi-roam/v1/worker";
-import { FALLBACK_CATALOG } from "../catalog.ts";
+import { FALLBACK_CATALOG } from "../../../shared/xai-supergrok/catalog.ts";
 import { catalogToDefinition, XAI_RESPONSES_COMPAT } from "../models.ts";
 import {
 	alignGrokBuildResponsesPayload,

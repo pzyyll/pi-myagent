@@ -12,7 +12,7 @@ import {
 	WebToolsError,
 	WebToolsInputError,
 	type FetchLike,
-} from "../deepseek.ts";
+} from "../../../shared/web-tools/deepseek.ts";
 
 interface CapturedRequest {
 	url: string;

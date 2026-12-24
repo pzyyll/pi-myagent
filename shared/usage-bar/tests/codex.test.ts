@@ -1,6 +1,6 @@
 // Shared Codex quota decoding. Hosts keep their own headers and views.
 import { describe, expect, it } from "bun:test";
-import { parseCodexQuota } from "../src/channels/codex.ts";
+import { parseCodexQuota } from "../channels/codex.ts";
 
 const NOW = 1_700_000_000_000;
 

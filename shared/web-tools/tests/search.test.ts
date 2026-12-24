@@ -1,8 +1,8 @@
 // Shared Web Tools search batch execution: query scheduling, merging and sibling cancellation.
 import { describe, expect, it } from "bun:test";
-import { startCall } from "../src/call.ts";
-import { runSearchBatch } from "../src/search.ts";
-import type { FetchLike } from "../src/deepseek.ts";
+import { startCall } from "../call.ts";
+import { runSearchBatch } from "../search.ts";
+import type { FetchLike } from "../deepseek.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

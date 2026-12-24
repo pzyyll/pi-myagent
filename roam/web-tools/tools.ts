@@ -29,9 +29,9 @@ import {
 	parseSearchQueries,
 	type SearchOptions,
 	WebToolsInputError,
-} from "./deepseek.ts";
+} from "../../shared/web-tools/deepseek.ts";
 import { FetchAnswer, SearchAnswer, WebTools } from "./own.ts";
-import { renderFetchText, renderSearchText } from "./output.ts";
+import { renderFetchText, renderSearchText } from "../../shared/web-tools/output.ts";
 
 /** `search`: the web search tool's installed name. */
 export const WEB_TOOLS_SEARCH = agentTool(WebToolsKind.name, "search");

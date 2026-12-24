@@ -1,7 +1,7 @@
 // The prefab xAI price table.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { OFFICIAL_XAI_PRICING, resolveXaiModelCost, ZERO_COST } from "../pricing.ts";
+import { OFFICIAL_XAI_PRICING, resolveXaiModelCost, ZERO_COST } from "../../../shared/xai-supergrok/pricing.ts";
 
 it("resolves aliases and leaves unknown ids at zero", () => {
 	assert.deepEqual(resolveXaiModelCost("grok-4.5"), OFFICIAL_XAI_PRICING["grok-4.5"]);

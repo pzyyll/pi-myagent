@@ -1,6 +1,6 @@
 // Shared OpenCode Go quota decoding. Hosts keep their own headers and views.
 import { describe, expect, it } from "bun:test";
-import { parseGoQuota } from "../src/channels/opencode-go.ts";
+import { parseGoQuota } from "../channels/opencode-go.ts";
 
 const NOW = 1_700_000_000_000;
 

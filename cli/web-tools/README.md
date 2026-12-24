@@ -4,11 +4,10 @@ A [Pi](https://pi.dev) extension that provides `web_search` and `web_fetch` thro
 
 ## Install
 
-If you already installed the repository root as a Pi package, do not install this subpackage separately. Otherwise, run this command from the repository root:
-
-```bash
-pi install ./cli/web-tools
-```
+This extension is part of the [repository root](../..) package. Install or enable the repository root as your Pi source;
+do not install this subfolder separately or register a second source with the same tool names. The checkout is the
+supported source unit because the extension imports `shared/web-tools/` directly with no build step. Raw individual
+folders are not portable outside this checkout.
 
 If another extension provides `web_search` or `web_fetch`, enable only one provider for each tool name.
 
@@ -41,11 +40,22 @@ The extension never creates or modifies this file. An explicit key is stored in 
 
 ## Usage
 
-`web_search` accepts 1-10 queries. Each query is non-blank and at most 128 Unicode code points. The extension sends one request per distinct query and merges results in rank order.
+`web_search` accepts 1-10 queries through `queries`. Each query is non-blank and at most 128 Unicode code points. Optional fields follow the DeepSeek Search API:
+
+- `count`: results per query from 1 to 50 (default 10); it also caps the merged sources.
+- `need_content`: boolean (default `false`) that asks for page content in each result's `content` field.
+- `ori_question`: the user's original question, 1-10000 Unicode code points (default omitted); `null` is treated as absent.
+- `localization`: optional IP address string used to localize results.
 
 ```json
-{ "queries": ["site:deepseek.com API docs", "DeepSeek function calling"] }
+{
+	"queries": ["site:deepseek.com API docs", "DeepSeek function calling"],
+	"count": 5,
+	"need_content": true
+}
 ```
+
+The extension sends one request per distinct query with the same options and merges sources in rank order, de-duplicated by URL. Sources include `url`, optional `title`, `snippet`, `summary`, `content`, `publishedAt`, `rerankScore`, `siteName`, `siteIcon` and `authority` when the API returns them.
 
 `web_fetch` accepts one absolute HTTP(S) URL. The URL must have a host, must not contain a username or password, and is limited to 8192 Unicode code points.
 
@@ -57,7 +67,7 @@ Search results and fetched pages include a notice that the content is untrusted.
 
 ## Billing and limits
 
-- Search returns at most 10 merged sources. A batch makes one billable request per distinct query, up to 10 requests per call.
+- Search returns at most `count` merged sources (default 10, maximum 50). A batch makes one billable request per distinct query, up to 10 requests per call.
 - Fetch returns Markdown clipped to Pi's output limit (50 KiB or 2,000 lines). The `truncated` field reports clipping.
 - Each tool call has a 30-second timeout. The extension does not retry automatically.
 - The DeepSeek API may charge your account for each search or fetch request.

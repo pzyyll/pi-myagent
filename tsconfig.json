@@ -4,6 +4,11 @@
 		"target": "ES2022",
 		"lib": ["ES2022"],
 		"allowSyntheticDefaultImports": true,
-		"forceConsistentCasingInFileNames": true
-	}
+		"forceConsistentCasingInFileNames": true,
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"types": ["node", "bun"]
+	},
+	"include": ["shared/**/*.ts"],
+	"exclude": ["node_modules", "dist", ".worktrees"]
 }

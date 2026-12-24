@@ -2,7 +2,7 @@
 // Client headers match the SuperGrok provider. There is no second login flow here.
 // A weekly used percent of 0 is a real value.
 
-import { parseGrokQuota } from "../../../packages/usage-bar/src/channels/grok.ts";
+import { parseGrokQuota } from "../../../shared/usage-bar/channels/grok.ts";
 import { bearer, jwtPayload } from "../parse.ts";
 import type { ParsedUsage } from "../snapshot.ts";
 import type { ChannelAuth } from "../request.ts";

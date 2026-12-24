@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { FALLBACK_CATALOG } from "../catalog.ts";
+import { FALLBACK_CATALOG } from "../../../shared/xai-supergrok/catalog.ts";
 import { authScopeKey } from "../paths.ts";
 import { grokFlow } from "../server.ts";
 

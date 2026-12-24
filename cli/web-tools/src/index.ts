@@ -14,9 +14,9 @@ import {
 	resolveToolBaseUrl,
 	type WebToolsConfig,
 } from "./config";
-import { startCall } from "../../../packages/web-tools/src/call.ts";
-import { boundFetchedPage, renderFetchText, renderSearchText } from "../../../packages/web-tools/src/output.ts";
-import { runSearchBatch } from "../../../packages/web-tools/src/search.ts";
+import { startCall } from "../../../shared/web-tools/call.ts";
+import { boundFetchedPage, renderFetchText, renderSearchText } from "../../../shared/web-tools/output.ts";
+import { runSearchBatch } from "../../../shared/web-tools/search.ts";
 import {
 	fetchWebPage,
 	MAX_ORI_QUESTION_CODE_POINTS,
@@ -31,7 +31,7 @@ import {
 	WebToolsInputError,
 	type FetchLike,
 	type SearchOptions,
-} from "./deepseek";
+} from "../../../shared/web-tools/deepseek.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 

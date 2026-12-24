@@ -30,7 +30,7 @@ import {
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { GrokAccountKind } from "../../xai-supergrok/contract.ts";
-import { FALLBACK_CATALOG } from "../../xai-supergrok/catalog.ts";
+import { FALLBACK_CATALOG } from "../../../shared/xai-supergrok/catalog.ts";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { UsageReader } from "../contract.ts";
 

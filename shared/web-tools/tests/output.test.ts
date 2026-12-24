@@ -1,6 +1,6 @@
 // Shared Web Tools output bounding and rendering.
 import { describe, expect, it } from "bun:test";
-import type { SearchSource } from "../src/deepseek.ts";
+import type { SearchSource } from "../deepseek.ts";
 import {
 	boundFetchedPage,
 	boundFetchContent,
@@ -15,7 +15,7 @@ import {
 	renderSearchText,
 	SEARCH_TRUNCATED_NOTICE,
 	UNTRUSTED_NOTICE,
-} from "../src/output.ts";
+} from "../output.ts";
 
 const byteLength = (text: string) => Buffer.byteLength(text, "utf8");
 const lineCount = (text: string) => (text === "" ? 0 : text.split("\n").length);

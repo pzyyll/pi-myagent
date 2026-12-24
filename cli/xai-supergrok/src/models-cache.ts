@@ -10,7 +10,7 @@ import {
 	isRecord,
 	parseRemoteModelEntry,
 	parseRemoteModels,
-} from "./catalog";
+} from "../../../shared/xai-supergrok/catalog.ts";
 export { catalogFromCacheModelsMap };
 
 /** CCP supportsReasoningEffort: true only when effort is selectable (not always-on). */

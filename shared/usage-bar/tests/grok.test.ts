@@ -1,6 +1,6 @@
 // Shared SuperGrok quota decoding. The host adapters keep their own headers and rendering.
 import { describe, expect, it } from "bun:test";
-import { parseGrokQuota } from "../src/channels/grok.ts";
+import { parseGrokQuota } from "../channels/grok.ts";
 
 describe("Grok quota decoding", () => {
 	it("treats an omitted zero credit percent as a weekly window without a zero prepaid balance", () => {

@@ -11,7 +11,7 @@ import type {
 	TranscriptContext,
 } from "@earendil-works/pi-roam/v1/worker";
 import { openAIResponsesApi } from "@earendil-works/pi-roam/v1/worker";
-import { isAlwaysOnReasoningModel, isRecord, peekJwtUserId } from "./catalog.ts";
+import { isAlwaysOnReasoningModel, isRecord, peekJwtUserId } from "../../shared/xai-supergrok/catalog.ts";
 import { SUPERGROK_PROVIDER } from "./contract.ts";
 import { ENV_AGENT_ID, ENV_USER_ID, XAI_RESPONSES_COMPAT } from "./models.ts";
 

@@ -12,7 +12,7 @@ import {
 	grokAuthToCredentials,
 	importCredentialsFromGrokAuth,
 	isGrokAuthExpired,
-} from "../src/grok-auth";
+} from "../../../shared/xai-supergrok/grok-auth.ts";
 import { authScopeKey } from "../src/paths";
 
 function tempAuthPath(): { dir: string; path: string } {

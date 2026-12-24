@@ -4,7 +4,7 @@ import {
 	decodeCodexCredits,
 	parseCodexRateLimitWindows,
 	type CodexWindow,
-} from "../../../packages/usage-bar/src/channels/codex.ts";
+} from "../../../shared/usage-bar/channels/codex.ts";
 import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,

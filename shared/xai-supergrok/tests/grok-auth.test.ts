@@ -1,6 +1,6 @@
 // Shared xAI OAuth request construction and token helpers.
 import { afterEach, describe, expect, it } from "bun:test";
-import { deviceCodeTiming, requestDeviceCode, refreshAccessToken } from "../src/grok-auth.ts";
+import { deviceCodeTiming, requestDeviceCode, refreshAccessToken } from "../grok-auth.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -11,7 +11,7 @@ afterEach(() => {
 describe("xAI OAuth requests", () => {
 	it("builds the refresh_token request with client headers and principal claims", async () => {
 		let seen: { url: string; method?: string; headers: Headers; body: string } | undefined;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 			seen = {
 				url: String(input),
 				method: init?.method,
@@ -41,7 +41,7 @@ describe("xAI OAuth requests", () => {
 
 	it("requests a device code with the grok-build client fields", async () => {
 		let seen: { url: string; headers: Headers; body: string } | undefined;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
 			seen = { url: String(input), headers: new Headers(init?.headers), body: String(init?.body) };
 			return Response.json({
 				device_code: "device-1",

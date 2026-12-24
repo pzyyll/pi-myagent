@@ -4,7 +4,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export { authScopeKey, OIDC_CLIENT_ID, OIDC_ISSUER } from "../../../packages/xai-supergrok/src/grok-auth.ts";
+export { authScopeKey, OIDC_CLIENT_ID, OIDC_ISSUER } from "../../../shared/xai-supergrok/grok-auth.ts";
 
 export const GROK_AUTH_FILE = "auth.json";
 /** Pi-owned catalog cache under ~/.pi/agent (grok-build uses ~/.grok/models_cache.json). */

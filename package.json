@@ -4,8 +4,7 @@
 	"private": true,
 	"description": "Mr. Julian's monorepo of Pi CLI extensions and Pi Roam plugins.",
 	"workspaces": [
-		"cli/*",
-		"packages/*"
+		"cli/*"
 	],
 	"type": "module",
 	"exports": {
@@ -15,20 +14,20 @@
 		"./web-tools/contract": "./roam/web-tools/contract.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc -p tsconfig.cli.json --noEmit && tsc -p tsconfig.roam.json --noEmit && tsc -p tsconfig.packages.json --noEmit",
-		"test": "bun run test:cli && bun run test:packages && bun run test:roam && bun run test:roam:page",
+		"typecheck": "tsc -p tsconfig.cli.json --noEmit && tsc -p tsconfig.roam.json --noEmit && tsc -p tsconfig.json --noEmit",
+		"test": "bun run test:cli && bun run test:shared && bun run test:roam && bun run test:roam:page",
 		"check": "bun run typecheck && pi-roam plugin check . && bun run lint && bun run format:check",
 		"lint": "oxlint .",
 		"lint:fix": "oxlint --fix .",
 		"format": "oxfmt --write .",
 		"format:check": "oxfmt --check .",
 		"check:cli": "tsc -p tsconfig.cli.json --noEmit",
-		"check:packages": "tsc -p tsconfig.packages.json --noEmit",
 		"check:roam": "tsc -p tsconfig.roam.json && pi-roam plugin check .",
 		"test:cli": "bun test ./cli/",
-		"test:packages": "bun test ./packages/",
 		"test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"roam/*/test/*.test.ts\"",
-		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\""
+		"test:roam:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit \"roam/*/test/*.test.tsx\"",
+		"check:shared": "tsc -p tsconfig.json --noEmit",
+		"test:shared": "bun test ./shared/"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-agent-core": "1.6.0",

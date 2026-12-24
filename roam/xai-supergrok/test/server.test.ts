@@ -13,7 +13,7 @@ import {
 	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { FALLBACK_CATALOG } from "../catalog.ts";
+import { FALLBACK_CATALOG } from "../../../shared/xai-supergrok/catalog.ts";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { GrokAccountKind } from "../contract.ts";
 

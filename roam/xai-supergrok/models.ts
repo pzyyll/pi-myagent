@@ -1,7 +1,7 @@
 // How a catalog entry becomes a pi-ai model definition: shared by the server's definitions and the worker's requests.
 
-import type { CatalogModel } from "./catalog.ts";
-import { thinkingLevelMapForCatalog } from "./catalog.ts";
+import type { CatalogModel } from "../../shared/xai-supergrok/catalog.ts";
+import { thinkingLevelMapForCatalog } from "../../shared/xai-supergrok/catalog.ts";
 import { SUPERGROK_PROVIDER } from "./contract.ts";
 
 /** The environment key the server passes the account's user id in, when its credential knows one. */

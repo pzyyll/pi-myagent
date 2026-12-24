@@ -4,7 +4,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export { authScopeKey, OIDC_CLIENT_ID, OIDC_ISSUER } from "../../packages/xai-supergrok/src/grok-auth.ts";
+export { authScopeKey, OIDC_CLIENT_ID, OIDC_ISSUER } from "../../shared/xai-supergrok/grok-auth.ts";
 
 export const GROK_AUTH_FILE = "auth.json";
 export const GROK_BUILD_MODELS_CACHE_FILE = "models_cache.json";

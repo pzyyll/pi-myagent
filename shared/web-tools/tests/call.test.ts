@@ -1,7 +1,7 @@
 // Shared Web Tools call lifetime and failure wording.
 import { describe, expect, it } from "bun:test";
-import { startCall } from "../src/call.ts";
-import { WebToolsAbortError, WebToolsError } from "../src/deepseek.ts";
+import { startCall } from "../call.ts";
+import { WebToolsAbortError, WebToolsError } from "../deepseek.ts";
 
 describe("web-tools call lifetime", () => {
 	it("reports a caller's cancellation first", () => {

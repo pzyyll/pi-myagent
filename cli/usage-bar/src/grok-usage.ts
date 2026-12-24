@@ -1,6 +1,6 @@
 // ABOUTME: Pure SuperGrok billing parser/renderer for cli-chat-proxy credits payloads.
 // ABOUTME: Maps GetGrokCreditsConfig JSON (incl. productUsage) into footer and /usages details.
-import { parseGrokQuota } from "../../../packages/usage-bar/src/channels/grok.ts";
+import { parseGrokQuota } from "../../../shared/usage-bar/channels/grok.ts";
 import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,

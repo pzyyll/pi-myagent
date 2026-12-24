@@ -1,7 +1,7 @@
 // Shared fallback pricing for the SuperGrok catalog.
 import { describe, expect, it } from "bun:test";
-import { FALLBACK_CATALOG } from "../src/catalog.ts";
-import { OFFICIAL_XAI_PRICING, resolveXaiModelCost, ZERO_COST } from "../src/pricing.ts";
+import { FALLBACK_CATALOG } from "../catalog.ts";
+import { OFFICIAL_XAI_PRICING, resolveXaiModelCost, ZERO_COST } from "../pricing.ts";
 
 describe("fallback pricing", () => {
 	it("prices the fallback catalog from the official table", () => {
