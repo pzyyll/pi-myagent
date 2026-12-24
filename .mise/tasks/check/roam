@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Type-check and validate Roam plugins"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+./node_modules/.bin/tsc -p tsconfig.roam.json
+./node_modules/.bin/pi-roam plugin check .

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Type-check CLI, Roam and shared sources"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+./node_modules/.bin/tsc -p tsconfig.cli.json --noEmit
+./node_modules/.bin/tsc -p tsconfig.roam.json --noEmit
+./node_modules/.bin/tsc -p tsconfig.json --noEmit

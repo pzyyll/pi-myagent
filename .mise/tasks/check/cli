@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Type-check CLI extensions"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+./node_modules/.bin/tsc -p tsconfig.cli.json --noEmit

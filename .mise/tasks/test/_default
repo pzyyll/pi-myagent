@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run all four test suites"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+mise run test:cli
+mise run test:shared
+mise run test:roam
+mise run test:roam:page

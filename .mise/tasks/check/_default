@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run type checks, Roam plugin checks, lint and formatting checks"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+mise run typecheck
+./node_modules/.bin/pi-roam plugin check .
+mise run lint
+mise run format:check

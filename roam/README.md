@@ -42,11 +42,11 @@ Run from the repository root (not this folder):
 
 ```sh
 bun install --frozen-lockfile   # one root install for both hosts
-bun run check:roam              # tsc for roam/* plus pi-roam plugin check .
-bun run test:shared             # shared domain tests (bun test ./shared/)
-bun run test:roam               # server and logic tests (node --test)
-bun run test:roam:page          # page tests (*.test.tsx)
-bun run check                   # all type checks, plugin check, Oxlint and Oxfmt check
+mise run check:roam             # tsc for roam/* plus pi-roam plugin check .
+mise run test:shared            # shared domain tests (bun test ./shared/)
+mise run test:roam              # server and logic tests (node --test)
+mise run test:roam:page         # page tests (*.test.tsx)
+mise run check                  # all type checks, plugin check, Oxlint and Oxfmt check
 ```
 
 `mise.toml` at the root pins Node 26.15.1, the version `pi-roam` commands need. Formatting and linting are shared

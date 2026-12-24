@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run Roam server and logic tests"
+#MISE dir="{{config_root}}"
+set -euo pipefail
+
+node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 "roam/*/test/*.test.ts"

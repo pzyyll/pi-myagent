@@ -28,21 +28,21 @@ Requires Node 26.15.1 (`mise.toml`) and Bun. Dependencies install once at the ro
 ```bash
 mise install                    # Node 26.15.1 and Bun
 bun install --frozen-lockfile   # install workspace links and tools
-bun run check                   # tsc (CLI, Roam, shared), pi-roam plugin check, Oxlint, Oxfmt check
-bun run test                    # CLI, shared, Roam, Roam page suites
-bun run format                  # Oxfmt write
+mise run check                  # tsc (CLI, Roam, shared), pi-roam plugin check, Oxlint, Oxfmt check
+mise run test                   # CLI, shared, Roam, Roam page suites
+mise run format                 # Oxfmt write
 ```
 
 Targeted commands:
 
 ```bash
-bun run check:cli               # tsc -p tsconfig.cli.json
-bun run check:shared            # tsc -p tsconfig.json
-bun run check:roam              # tsc -p tsconfig.roam.json && pi-roam plugin check .
-bun run test:cli                # bun test ./cli/
-bun run test:shared             # bun test ./shared/
-bun run test:roam               # node --test Roam server and logic tests
-bun run test:roam:page          # node --test Roam page tests
+mise run check:cli              # tsc -p tsconfig.cli.json
+mise run check:shared           # tsc -p tsconfig.json
+mise run check:roam             # tsc -p tsconfig.roam.json && pi-roam plugin check .
+mise run test:cli               # bun test ./cli/
+mise run test:shared            # bun test ./shared/
+mise run test:roam              # node --test Roam server and logic tests
+mise run test:roam:page         # node --test Roam page tests
 ```
 
 ## Loading into Pi

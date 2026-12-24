@@ -34,19 +34,19 @@ Implement features and themes that work correctly in Pi CLI and Pi Roam. Before 
 | Purpose         | Command                         |
 | --------------- | ------------------------------- |
 | Install         | `bun install --frozen-lockfile` |
-| Lint            | `bun run lint`                  |
-| Type-check      | `bun run typecheck`             |
-| Format          | `bun run format`                |
-| All checks      | `bun run check`                 |
-| All tests       | `bun run test`                  |
-| CLI tests       | `bun run test:cli`              |
-| Shared tests    | `bun run test:shared`           |
-| Roam tests      | `bun run test:roam`             |
-| Roam page tests | `bun run test:roam:page`        |
+| Lint            | `mise run lint`                 |
+| Type-check      | `mise run typecheck`            |
+| Format          | `mise run format`               |
+| All checks      | `mise run check`                |
+| All tests       | `mise run test`                 |
+| CLI tests       | `mise run test:cli`             |
+| Shared tests    | `mise run test:shared`          |
+| Roam tests      | `mise run test:roam`            |
+| Roam page tests | `mise run test:roam:page`       |
 
 # Validation
 
-After a change, run the most relevant check: targeted tests for changed behavior, type checks, lint, or `bun run check`. Roam loader changes also need `bun run test:roam` and `bun run test:roam:page`. If validation cannot run, state why and give the next best check.
+After a change, run the most relevant check: targeted tests for changed behavior, type checks, lint, or `mise run check`. Roam loader changes also need `mise run test:roam` and `mise run test:roam:page`. If validation cannot run, state why and give the next best check.
 
 # Stop Rules
 
