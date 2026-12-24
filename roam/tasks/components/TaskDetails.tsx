@@ -21,6 +21,7 @@ import {
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { type BoardPlain, eventSummary, numberText, priorityLabel, stageLabel, type Translator } from "./projection.ts";
+import { EvidenceTags } from "./EvidenceTags.tsx";
 import { SelectMenu } from "./SelectMenu.tsx";
 import { TasksEmpty } from "./TasksEmpty.tsx";
 import styles from "./tasks.module.css";
@@ -238,6 +239,14 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 	const comments = task === null ? [] : tree.comments.filter((comment) => comment.task === task.id);
 	const history = task === null ? [] : [...tree.events].filter((event) => event.task === task.id).reverse();
 
+	const evidenceLines = lines(evidence);
+	const showControl =
+		task !== null &&
+		!archived &&
+		(pendingRequest !== undefined ||
+			task.execution === "paused" ||
+			(task.stage === "in_progress" && task.execution === "normal"));
+
 	return (
 		<Drawer.Root
 			onOpenChange={(open) => {
@@ -251,17 +260,18 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 					<Drawer.Popup className={styles.drawer} data-tasks-detail="">
 						<div className={styles.drawerHead}>
 							<Drawer.Title className={styles.drawerTitle}>
-								{task === null ? t("newTaskTitle") : `${numberText(number)} · ${t("detailTitle")}`}
+								{task === null ? t("newTaskTitle") : `${numberText(number)} / ${t("detailTitle")}`}
 							</Drawer.Title>
 							<IconButton aria-label={t("close")} density="compact" hierarchy="tertiary" onClick={onClose}>
 								<CloseIcon />
 							</IconButton>
 						</div>
 						<div className={styles.form}>
-							<label className={styles.field}>
+							<label className={styles.field} data-detail-field="title">
 								<span>{t("fieldTitle")}</span>
 								<Input
 									aria-label={t("fieldTitle")}
+									className={styles.titleInput}
 									disabled={archived}
 									maxLength={120}
 									onChange={(event) => setTitle(event.currentTarget.value)}
@@ -269,9 +279,10 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								/>
 							</label>
 							<div className={styles.fieldRow}>
-								<div className={styles.field}>
+								<div className={styles.field} data-detail-field="stage">
 									<span>{t("fieldStage")}</span>
 									<SelectMenu
+										className={styles.fieldSelect}
 										disabled={archived}
 										label={t("fieldStage")}
 										onChange={setStage}
@@ -279,7 +290,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 										value={stage}
 									/>
 								</div>
-								<label className={styles.field}>
+								<label className={styles.field} data-detail-field="owner">
 									<span>{t("fieldOwner")}</span>
 									<Input
 										aria-label={t("fieldOwner")}
@@ -292,7 +303,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								</label>
 							</div>
 							<div className={styles.fieldRow}>
-								<label className={styles.field}>
+								<label className={styles.field} data-detail-field="weight">
 									<span>{t("fieldWeight")}</span>
 									<Input
 										aria-label={t("fieldWeight")}
@@ -302,19 +313,48 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 										value={weight}
 									/>
 								</label>
-								<div className={styles.field}>
-									<span>{t("fieldPriority")}</span>
-									<SelectMenu
-										disabled={archived}
-										label={t("fieldPriority")}
-										onChange={setPriority}
-										options={priorityOptions}
-										value={priority}
-									/>
-								</div>
+								{task === null ? null : (
+									<div className={styles.controlField} data-detail-field="control" data-tasks-control="">
+										{pendingRequest === undefined ? (
+											showControl ? (
+												<Button
+													density="compact"
+													disabled={controlAction.pending}
+													hierarchy="secondary"
+													onClick={() =>
+														void requestControl(task.execution === "paused" ? "resume" : "pause")
+													}
+													type="button"
+												>
+													{task.execution === "paused" ? t("resumeTask") : t("pauseTask")}
+												</Button>
+											) : null
+										) : (
+											<p
+												className={styles.pendingRequest}
+												data-control-pending={pendingRequest.action}
+												role="status"
+											>
+												{pendingRequest.action === "pause" ? t("pausePending") : t("resumePending")}
+											</p>
+										)}
+									</div>
+								)}
 							</div>
+							{task === null || !showControl ? null : <small className={styles.hint}>{t("pauseHint")}</small>}
+							<label className={styles.field} data-detail-field="priority">
+								<span>{t("fieldPriority")}</span>
+								<SelectMenu
+									className={styles.fieldSelect}
+									disabled={archived}
+									label={t("fieldPriority")}
+									onChange={setPriority}
+									options={priorityOptions}
+									value={priority}
+								/>
+							</label>
 							{task === null ? null : (
-								<label className={styles.field}>
+								<label className={styles.field} data-detail-field="block">
 									<span>{t("fieldBlockReason")}</span>
 									<Input
 										aria-label={t("fieldBlockReason")}
@@ -326,7 +366,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 									/>
 								</label>
 							)}
-							<label className={styles.checkField}>
+							<label className={styles.checkField} data-detail-field="review">
 								<input
 									checked={requiresReview}
 									disabled={archived}
@@ -335,7 +375,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								/>
 								<span>{t("fieldRequiresReview")}</span>
 							</label>
-							<label className={styles.field}>
+							<label className={styles.field} data-detail-field="note">
 								<span>{t("fieldNote")}</span>
 								<TextArea
 									aria-label={t("fieldNote")}
@@ -346,41 +386,11 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 									value={note}
 								/>
 							</label>
-							{task === null ? null : (
-								<section className={styles.detailSection} data-tasks-control="">
-									{pendingRequest === undefined ? (
-										!archived &&
-										(task.execution === "paused" ||
-											(task.stage === "in_progress" && task.execution === "normal")) ? (
-											<Button
-												density="compact"
-												disabled={controlAction.pending}
-												hierarchy="secondary"
-												onClick={() =>
-													void requestControl(task.execution === "paused" ? "resume" : "pause")
-												}
-												type="button"
-											>
-												{task.execution === "paused" ? t("resumeTask") : t("pauseTask")}
-											</Button>
-										) : null
-									) : (
-										<p
-											className={styles.pendingRequest}
-											data-control-pending={pendingRequest.action}
-											role="status"
-										>
-											{pendingRequest.action === "pause" ? t("pausePending") : t("resumePending")}
-										</p>
-									)}
-									<small className={styles.hint}>{t("pauseHint")}</small>
-								</section>
-							)}
-							<section className={styles.detailSection}>
+							<section className={styles.detailSection} data-detail-field="steps">
 								<b>{t("fieldSteps")}</b>
 								<div className={styles.stepsEditor}>
 									{steps.map((step, index) => (
-										<div className={styles.stepRow} key={step.id ?? `new-${index}`}>
+										<div className={styles.stepRow} data-step-row="" key={step.id ?? `new-${index}`}>
 											<input
 												aria-label={`${t("stepPlaceholder")}: ${step.title}`}
 												checked={step.done}
@@ -418,7 +428,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 									{t("addStep")}
 								</Button>
 							</section>
-							<label className={styles.field}>
+							<label className={styles.field} data-detail-field="evidence">
 								<span>{t("fieldEvidence")}</span>
 								<TextArea
 									aria-label={t("fieldEvidence")}
@@ -429,8 +439,11 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 									rows={3}
 									value={evidence}
 								/>
+								<div className={styles.chips} data-evidence-preview="">
+									<EvidenceTags lines={evidenceLines} />
+								</div>
 							</label>
-							<label className={styles.field}>
+							<label className={styles.field} data-detail-field="result">
 								<span>{t("fieldResult")}</span>
 								<TextArea
 									aria-label={t("fieldResult")}
@@ -442,10 +455,14 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								/>
 							</label>
 							{task === null ? null : (
-								<section className={styles.detailSection} data-tasks-discussion="">
+								<section
+									className={`${styles.detailSection} ${styles.thread}`}
+									data-detail-field="discussion"
+									data-tasks-discussion=""
+								>
 									<b>{t("threadTitle")}</b>
 									<div className={styles.comments}>
-										{comments.length === 0 ? <TasksEmpty level={4} title={t("noComments")} /> : null}
+										{comments.length === 0 ? <TasksEmpty compact level={4} title={t("noComments")} /> : null}
 										{comments.map((comment) => (
 											<div
 												className={styles.comment}
@@ -490,12 +507,26 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								</section>
 							)}
 							{task === null ? null : (
-								<section className={styles.detailSection} data-tasks-history="">
+								<section className={styles.detailSection} data-detail-field="history" data-tasks-history="">
 									<b>{t("historyTitle")}</b>
 									<ul className={styles.history}>
 										{history.map((event) => (
 											<li key={event.id}>
-												<small>{eventSummary(event, tree, numbers, t)}</small>
+												<small>
+													{new Date(event.at).toLocaleDateString(undefined, {
+														year: "numeric",
+														month: "short",
+														day: "numeric",
+													})}{" "}
+													{new Date(event.at).toLocaleTimeString(undefined, {
+														hour: "2-digit",
+														minute: "2-digit",
+														hour12: false,
+													})}
+													{" · "}
+													{event.actor.name}
+												</small>{" "}
+												<span>{eventSummary(event, tree, numbers, t)}</span>
 											</li>
 										))}
 									</ul>
@@ -506,7 +537,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 									<ErrorLine text={error} />
 								</div>
 							)}
-							<div className={styles.formActions}>
+							<div className={styles.formActions} data-detail-actions="">
 								{task === null ? null : (
 									<Button
 										density="compact"

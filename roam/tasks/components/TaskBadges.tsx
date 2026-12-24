@@ -27,12 +27,12 @@ export function TaskBadges({ task }: { readonly task: Task }) {
 				</span>
 			) : null}
 			{task.priority === "high" ? (
-				<span className={`${styles.badge} ${styles.badgeNegative}`} data-badge="high">
+				<span className={`${styles.badge} ${styles.badgeWarning}`} data-badge="high">
 					{t("highBadge")}
 				</span>
 			) : null}
 			{task.priority === "low" ? (
-				<span className={styles.badge} data-badge="low">
+				<span className={`${styles.badge} ${styles.badgeLow}`} data-badge="low">
 					{t("lowBadge")}
 				</span>
 			) : null}

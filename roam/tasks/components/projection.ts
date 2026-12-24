@@ -161,6 +161,48 @@ function fieldLabel(field: string, t: Translator): string {
 	}
 }
 
+/** The task's active board time as a short clock label, or undefined when no time ran. */
+export function taskDuration(task: Task, t: Translator): string | undefined {
+	const ms = task.activeMs + (task.activeSince === null ? 0 : Math.max(0, Date.now() - task.activeSince));
+	if (ms < 1000) return undefined;
+	const seconds = Math.floor(ms / 1000);
+	return t("activeTime", Math.floor(seconds / 60), seconds % 60);
+}
+
+/** The detail line of one activity event (the title is the task's title beside it). */
+export function eventDetail(event: TaskEvent, t: Translator): string {
+	switch (event.kind) {
+		case "create":
+			return t("activityCreate", stageLabel(event.to ?? "todo", t));
+		case "update":
+			return t("activityUpdate", (event.fields ?? []).map((field) => fieldLabel(field, t)).join(", "));
+		case "stage":
+			return t("activityStage", stageLabel(event.from ?? "todo", t), stageLabel(event.to ?? "todo", t));
+		case "order":
+			return t("activityOrder");
+		case "archive":
+			return t("activityArchive");
+		case "restore":
+			return t("activityRestore");
+		case "comment":
+			return t("activityComment", event.text ?? "");
+		case "delivery":
+			return (event.fields ?? []).includes("sent") ? t("activityDeliverySent") : t("activityDeliveryFailed");
+		case "request":
+		case "acknowledge":
+		case "reject": {
+			const action = event.text === "resume" ? t("actionResume") : t("actionPause");
+			return event.kind === "request"
+				? t("activityRequest", action)
+				: event.kind === "acknowledge"
+					? t("activityAcknowledge", action)
+					: t("activityReject", action);
+		}
+		case "settings":
+			return t("eventSettings");
+	}
+}
+
 /** One event's line in Activity and in the task's history, in the reader's language. */
 export function eventSummary(
 	event: TaskEvent,

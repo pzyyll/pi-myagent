@@ -1,14 +1,16 @@
-// The Kanban view: four stage lanes with task cards. A card opens its details on the title; keyboard and touch users
-// move a card between stages or reorder it in its lane with the card's buttons; dragging is an alternative that runs
-// the same `move` command.
+// The Kanban view: four stage lanes with task cards ordered by sibling order. A card opens its details on the title;
+// keyboard and touch users move it with the card's buttons; dragging moves it between stages or to a position in a
+// lane. Empty lanes keep a drop target.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
 	ArrowDownwardIcon,
 	ArrowUpwardIcon,
+	CheckIcon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
 	ErrorLine,
+	HistoryIcon,
 	useAction,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
@@ -17,16 +19,18 @@ import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import {
 	type Command,
 	type CommandId,
+	STAGES,
 	type Task,
 	type TaskId,
-	type TaskTree,
-	STAGES,
 	type TaskStage,
+	type TaskTree,
 } from "../contract.ts";
-import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
-import { type BoardPlain, byOrder, numberText, stageLabel } from "./projection.ts";
+import { EvidenceTags } from "./EvidenceTags.tsx";
+import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
+import { StatusDot } from "./StatusDot.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
+import { TasksEmpty } from "./TasksEmpty.tsx";
 import styles from "./tasks.module.css";
 
 export type KanbanProps = {
@@ -34,79 +38,114 @@ export type KanbanProps = {
 	/** The tasks after the panel's local filters. */
 	readonly tasks: readonly Task[];
 	readonly numbers: ReadonlyMap<TaskId, number>;
-	readonly measure: TreeMeasure;
 	readonly plain: BoardPlain;
 	readonly onOpen: (task: TaskId) => void;
 };
 
 /** The board: one lane per stage, cards ordered by their sibling order. */
-export function Kanban({ tree, tasks, numbers, measure, plain, onOpen }: KanbanProps) {
+export function Kanban({ tree, tasks, numbers, plain, onOpen }: KanbanProps) {
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
 	const [over, setOver] = useState<TaskStage | null>(null);
 	const dropAction = useBoardMove(plain);
 	const dropped = useRef<TaskId | null>(null);
 
-	const drop = (stage: TaskStage, id: string | null) => {
-		const taskId = (id ?? dropped.current) as TaskId | null;
+	const drop = (stage: TaskStage, id: string | null, clientY: number, lane: HTMLElement) => {
+		const taskId = (id || dropped.current) as TaskId | null;
 		setOver(null);
 		setDragging(null);
 		dropped.current = null;
 		if (taskId === null) return;
 		const task = tasks.find((candidate) => candidate.id === taskId);
-		if (task === undefined || task.stage === stage || task.archived) return;
-		void dropAction.move(tree, { task: taskId, stage });
+		if (task === undefined || task.archived) return;
+		const cards = [...lane.querySelectorAll<HTMLElement>("[data-task-id]")].filter(
+			(element) => element.dataset.taskId !== taskId,
+		);
+		const index = cards.findIndex((element) => {
+			const rect = element.getBoundingClientRect();
+			return clientY < rect.top + rect.height / 2;
+		});
+		const at = index < 0 ? cards.length : index;
+		const orderOf = (element: HTMLElement | undefined) =>
+			tasks.find((candidate) => candidate.id === element?.dataset.taskId)?.order;
+		const before = orderOf(at > 0 ? cards[at - 1] : undefined);
+		const after = orderOf(at < cards.length ? cards[at] : undefined);
+		const order =
+			before === undefined
+				? after === undefined
+					? task.order
+					: Math.max(0, after - 10)
+				: after === undefined
+					? before + 10
+					: (before + after) / 2;
+		if (task.stage === stage && order === task.order) return;
+		void dropAction.move(tree, { task: taskId, stage, order });
 	};
 
 	return (
-		<div className={styles.board} data-tasks-view="kanban">
-			{STAGES.map((stage) => {
-				const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
-				return (
-					<section
-						className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}
-						data-lane={stage}
-						key={stage}
-						onDragLeave={() => setOver((now) => (now === stage ? null : now))}
-						onDragOver={(event) => {
-							if (dragging === null) return;
-							event.preventDefault();
-							setOver(stage);
-						}}
-						onDrop={(event) => {
-							event.preventDefault();
-							drop(stage, event.dataTransfer.getData("text/plain"));
-						}}
-					>
-						<h3 className={styles.laneHead} data-lane-count={rows.length}>
-							<span>{stageLabel(stage, t)}</span>
-							<span className={styles.laneCount}>{rows.length}</span>
-						</h3>
-						{rows.map((task) => (
-							<TaskCard
-								key={task.id}
-								measure={measure}
-								numbers={numbers}
-								onOpen={onOpen}
-								onDragStart={(id, event) => {
-									dropped.current = id;
-									setDragging(id);
-									event.dataTransfer.setData("text/plain", id);
-									event.dataTransfer.effectAllowed = "move";
-								}}
-								onDragEnd={() => {
-									setDragging(null);
-									setOver(null);
-								}}
-								plain={plain}
-								task={task}
-								tasks={tasks}
-								tree={tree}
-							/>
-						))}
-					</section>
-				);
-			})}
+		<div className={styles.boardWrap} data-tasks-board="">
+			<div className={styles.board} data-tasks-view="kanban">
+				{STAGES.map((stage) => {
+					const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
+					return (
+						<section
+							className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}
+							data-lane={stage}
+							key={stage}
+							onDragLeave={() => setOver((now) => (now === stage ? null : now))}
+							onDragOver={(event) => {
+								if (dragging === null) return;
+								event.preventDefault();
+								setOver(stage);
+							}}
+							onDrop={(event) => {
+								event.preventDefault();
+								drop(
+									stage,
+									event.dataTransfer.getData("text/plain"),
+									event.clientY,
+									event.currentTarget as HTMLElement,
+								);
+							}}
+						>
+							<h3 className={styles.laneHead} data-lane-count={rows.length}>
+								<StatusDot execution="normal" marker="lane" stage={stage} />
+								<span>{stageLabel(stage, t)}</span>
+								<span className={styles.laneCount} data-tasks-lane-count="">
+									{rows.length}
+								</span>
+							</h3>
+							{rows.length === 0 ? (
+								<div className={styles.laneEmpty} data-tasks-lane-empty="">
+									<TasksEmpty compact level={4} title={t("dropHere")} />
+								</div>
+							) : (
+								rows.map((task) => (
+									<TaskCard
+										key={task.id}
+										numbers={numbers}
+										onOpen={onOpen}
+										onDragStart={(id, event) => {
+											dropped.current = id;
+											setDragging(id);
+											event.dataTransfer.setData("text/plain", id);
+											event.dataTransfer.effectAllowed = "move";
+										}}
+										onDragEnd={() => {
+											setDragging(null);
+											setOver(null);
+										}}
+										plain={plain}
+										task={task}
+										tasks={tasks}
+										tree={tree}
+									/>
+								))
+							)}
+						</section>
+					);
+				})}
+			</div>
 			{dropAction.error === undefined ? null : <ErrorLine text={dropAction.error} />}
 		</div>
 	);
@@ -135,14 +174,13 @@ type TaskCardProps = {
 	readonly task: Task;
 	readonly tasks: readonly Task[];
 	readonly numbers: ReadonlyMap<TaskId, number>;
-	readonly measure: TreeMeasure;
 	readonly plain: BoardPlain;
 	readonly onOpen: (task: TaskId) => void;
 	readonly onDragStart: (task: TaskId, event: React.DragEvent<HTMLElement>) => void;
 	readonly onDragEnd: () => void;
 };
 
-function TaskCard({ tree, task, tasks, numbers, measure, plain, onOpen, onDragStart, onDragEnd }: TaskCardProps) {
+function TaskCard({ tree, task, tasks, numbers, plain, onOpen, onDragStart, onDragEnd }: TaskCardProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);
 	const number = numbers.get(task.id) ?? 0;
@@ -177,74 +215,89 @@ function TaskCard({ tree, task, tasks, numbers, measure, plain, onOpen, onDragSt
 		runMove({ order: after === undefined ? next.order + 10 : (next.order + after.order) / 2 });
 	};
 	const stepsDone = task.steps.filter((step) => step.done).length;
-	const childCount = tasks.filter((candidate) => candidate.parentId === task.id && !candidate.archived).length;
-	const percent = measure.nodes[task.id]?.percent ?? 0;
+	const duration = taskDuration(task, t);
 	return (
 		<article
 			className={styles.card}
 			data-task-id={task.id}
 			data-task-stage={task.stage}
+			data-tasks-kanban-card=""
 			draggable={!task.archived}
 			onDragEnd={onDragEnd}
 			onDragStart={(event) => onDragStart(task.id, event)}
 		>
-			<div className={styles.cardTop}>
+			<div className={styles.cardTop} data-tasks-card-meta="">
+				<span className={styles.meta}>{numberText(number)}</span>
+				<span className={styles.grow} />
+				{duration === undefined ? null : (
+					<span className={styles.meta}>
+						<HistoryIcon aria-hidden="true" className={styles.inlineIcon} /> {duration}
+					</span>
+				)}
+			</div>
+			<div className={styles.cardTitleRow}>
+				<TaskBadges task={task} />
 				<Button
+					aria-label={task.title}
 					className={styles.cardTitle}
 					density="compact"
 					hierarchy="tertiary"
 					onClick={() => onOpen(task.id)}
 					type="button"
 				>
-					<span className={styles.taskNumber}>{numberText(number)}</span> {task.title}
+					{task.title}
 				</Button>
-				<span className={styles.cardPercent}>{`${percent}%`}</span>
 			</div>
-			<div className={styles.cardBadges}>
-				<TaskBadges task={task} />
+			{task.note === "" ? null : <p className={styles.cardNote}>{task.note}</p>}
+			<div className={styles.chips}>
+				{task.steps.length > 0 ? (
+					<span className={styles.tag} title={t("stepsCount", stepsDone, task.steps.length)}>
+						<CheckIcon aria-hidden="true" className={styles.tagIcon} />
+						<span>{t("stepRatio", stepsDone, task.steps.length)}</span>
+					</span>
+				) : null}
+				<EvidenceTags lines={task.evidence} max={1} />
 			</div>
-			{task.owner !== "" ? <p className={styles.cardOwner}>{task.owner}</p> : null}
-			<div className={styles.cardMeta}>
-				{task.steps.length > 0 ? <span>{t("stepsCount", stepsDone, task.steps.length)}</span> : null}
-				{childCount > 0 ? <span>{t("childrenCount", childCount)}</span> : null}
-			</div>
-			<div className={styles.cardActions}>
-				<IconButton
-					aria-label={`${t("movePrev")}: ${task.title}`}
-					density="compact"
-					disabled={task.archived || previousStage === undefined || action.pending}
-					hierarchy="tertiary"
-					onClick={() => previousStage !== undefined && runMove({ stage: previousStage })}
-				>
-					<ChevronLeftIcon />
-				</IconButton>
-				<IconButton
-					aria-label={`${t("moveNext")}: ${task.title}`}
-					density="compact"
-					disabled={task.archived || nextStage === undefined || action.pending}
-					hierarchy="tertiary"
-					onClick={() => nextStage !== undefined && runMove({ stage: nextStage })}
-				>
-					<ChevronRightIcon />
-				</IconButton>
-				<IconButton
-					aria-label={`${t("moveUp")}: ${task.title}`}
-					density="compact"
-					disabled={task.archived || index <= 0 || action.pending}
-					hierarchy="tertiary"
-					onClick={moveUp}
-				>
-					<ArrowUpwardIcon />
-				</IconButton>
-				<IconButton
-					aria-label={`${t("moveDown")}: ${task.title}`}
-					density="compact"
-					disabled={task.archived || index < 0 || index >= lane.length - 1 || action.pending}
-					hierarchy="tertiary"
-					onClick={moveDown}
-				>
-					<ArrowDownwardIcon />
-				</IconButton>
+			<div className={styles.cardFoot}>
+				<small className={styles.cardOwner}>{task.owner === "" ? t("ownerPlaceholder") : task.owner}</small>
+				<div className={styles.cardActions}>
+					<IconButton
+						aria-label={`${t("movePrev")}: ${task.title}`}
+						density="compact"
+						disabled={task.archived || previousStage === undefined || action.pending}
+						hierarchy="tertiary"
+						onClick={() => previousStage !== undefined && runMove({ stage: previousStage })}
+					>
+						<ChevronLeftIcon />
+					</IconButton>
+					<IconButton
+						aria-label={`${t("moveNext")}: ${task.title}`}
+						density="compact"
+						disabled={task.archived || nextStage === undefined || action.pending}
+						hierarchy="tertiary"
+						onClick={() => nextStage !== undefined && runMove({ stage: nextStage })}
+					>
+						<ChevronRightIcon />
+					</IconButton>
+					<IconButton
+						aria-label={`${t("moveUp")}: ${task.title}`}
+						density="compact"
+						disabled={task.archived || index <= 0 || action.pending}
+						hierarchy="tertiary"
+						onClick={moveUp}
+					>
+						<ArrowUpwardIcon />
+					</IconButton>
+					<IconButton
+						aria-label={`${t("moveDown")}: ${task.title}`}
+						density="compact"
+						disabled={task.archived || index < 0 || index >= lane.length - 1 || action.pending}
+						hierarchy="tertiary"
+						onClick={moveDown}
+					>
+						<ArrowDownwardIcon />
+					</IconButton>
+				</div>
 			</div>
 			{action.error === undefined ? null : (
 				<div className={styles.cardError}>

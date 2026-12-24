@@ -12,12 +12,14 @@ export function SelectMenu<V extends string>({
 	options,
 	onChange,
 	disabled,
+	className,
 }: {
 	readonly label: string;
 	readonly value: V;
 	readonly options: readonly SelectOption<V>[];
 	readonly onChange: (value: V) => void;
 	readonly disabled?: boolean;
+	readonly className?: string;
 }) {
 	return (
 		<Dropdown.Root<string>
@@ -28,7 +30,12 @@ export function SelectMenu<V extends string>({
 			}}
 			value={value}
 		>
-			<Dropdown.Trigger aria-label={label} className={styles.select} density="compact" disabled={disabled}>
+			<Dropdown.Trigger
+				aria-label={label}
+				className={className === undefined ? styles.select : `${styles.select} ${className}`}
+				density="compact"
+				disabled={disabled}
+			>
 				<Dropdown.Value />
 				<Dropdown.Icon />
 			</Dropdown.Trigger>

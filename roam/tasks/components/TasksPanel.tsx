@@ -1,15 +1,25 @@
 // The session's Tasks pane: one active plan read through `TasksBoard`'s live snapshot, with the local view choice
-// (Timeline by default), filters, search and folded nodes, the three views, the detail drawer and the plan settings.
-// All writes go through the shared `execute` command; filters never change the stored tree or the progress measure.
+// (Timeline by default), filters behind a compact toolbar and popover, folded nodes, the three views, the detail
+// drawer and the plan settings in a secondary footer popover. All writes go through the shared `execute` command;
+// filters never change the stored tree or the progress measure.
 
-import { Button, Input, SegmentedControl } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, SegmentedControl } from "@earendil-works/elanor-react";
 import {
+	AddIcon,
+	CheckIcon,
 	ErrorLine,
+	HistoryIcon,
+	MenuIcon,
 	NotAvailable,
+	Popover,
+	SettingsIcon,
+	ViewAgendaIcon,
+	ViewColumn2Icon,
 	plugin as webPlugin,
 	useAction,
 	useHeld,
 	useMessages,
+	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
@@ -24,7 +34,6 @@ import {
 	type TasksSnapshot,
 } from "../contract.ts";
 import { measureTree } from "../domain/progress.ts";
-import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
 import { Kanban } from "./Kanban.tsx";
 import { List } from "./List.tsx";
@@ -55,10 +64,28 @@ type View = "timeline" | "kanban" | "list";
 
 /** The session view: holds the board and renders the task panel for the session. */
 export function TasksPanel({ session }: SidePartProps<undefined>) {
+	const { t } = useMessages(messages);
 	const hold = useHeld(TasksBoard, { session }, ["snapshot"]);
-	if (hold.kind === "loading") return null;
-	if (hold.kind === "unavailable") return <NotAvailable />;
-	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
+	if (hold.kind === "loading")
+		return (
+			<div className={styles.panel} data-tasks-loading="" data-tasks-panel="">
+				<div className={styles.emptyPanel}>
+					<TasksEmpty title={t("loading")} />
+				</div>
+			</div>
+		);
+	if (hold.kind === "unavailable")
+		return (
+			<div className={styles.panel} data-tasks-panel="">
+				<NotAvailable />
+			</div>
+		);
+	if (hold.kind === "failed")
+		return (
+			<div className={styles.panel} data-tasks-error="" data-tasks-panel="">
+				<ErrorLine text={hold.error} />
+			</div>
+		);
 	return <Panel key={session} plain={hold.held.plain} snapshot={hold.held.data.snapshot} />;
 }
 
@@ -76,6 +103,8 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		{ readonly kind: "new" } | { readonly kind: "task"; readonly id: TaskId } | null
 	>(null);
 	const [intervalText, setIntervalText] = useState(String(tree.settings.reminderInterval));
+	const filtersPopup = usePopup();
+	const settingsPopup = usePopup();
 	useEffect(() => {
 		setIntervalText(String(tree.settings.reminderInterval));
 	}, [tree.settings.reminderInterval]);
@@ -87,7 +116,10 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const measure = measureTree(tree);
 	const tasks = filterTasks(tree, filter);
 	const events = filterEvents(tree, filter, numbers);
-	const pendingReviews = pendingReviewCount(tree.tasks);
+	const waiting = tree.tasks.filter((task) => !task.archived && task.stage === "review").length;
+	const activeCount = tree.tasks.filter(
+		(task) => !task.archived && task.stage === "in_progress" && task.execution === "normal",
+	).length;
 	const owners = ownersOf(tree);
 	const ownerChoices = owners.includes(owner) || owner === "" ? owners : [owner, ...owners];
 	const filterOptions: { value: TaskFilter["stage"]; label: string }[] = [
@@ -109,7 +141,17 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		{ value: "auto", label: t("planningAuto") },
 		{ value: "always", label: t("planningAlways") },
 	];
+	const timelineOptions: { value: "tree" | "activity"; label: string }[] = [
+		{ value: "tree", label: t("timelineTree") },
+		{ value: "activity", label: t("timelineActivity") },
+	];
 	const openTask = (id: TaskId) => setDetail({ kind: "task", id });
+	const activeFilterCount = (stage !== "all" ? 1 : 0) + (owner !== "" ? 1 : 0) + (priority !== "" ? 1 : 0);
+	const clearFilters = () => {
+		setStage("all");
+		setOwner("");
+		setPriority("");
+	};
 
 	const applySettings = async (patch: { planning?: PlanningMode; reminderInterval?: number }) => {
 		const command = {
@@ -135,9 +177,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const pendingTreeRequest = tree.controlRequests.find(
 		(request) => request.status === "pending" && request.scope.task === undefined,
 	);
-	const hasActive = tree.tasks.some(
-		(task) => !task.archived && task.stage === "in_progress" && task.execution === "normal",
-	);
+	const hasActive = activeCount > 0;
 	const hasPaused = tree.tasks.some((task) => !task.archived && task.execution === "paused");
 	const requestTreeControl = async (action: "pause" | "resume") => {
 		const command = {
@@ -151,95 +191,191 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	};
 	const actionError = settingsAction.error ?? controlAction.error;
 	const detailTask = detail?.kind === "task" ? (tree.tasks.find((task) => task.id === detail.id) ?? null) : undefined;
+	const showSummaryBar = !(view === "timeline" && timelineMode === "tree");
+	const summary =
+		view === "timeline"
+			? timelineMode === "tree"
+				? t("treeLegend")
+				: t("eventsSummary", events.length)
+			: t("tasksSummary", tasks.length, activeCount);
 
 	return (
 		<div className={styles.panel} data-tasks-panel="">
 			<header className={styles.head}>
-				<h2 className={styles.title}>{t("title")}</h2>
+				<span aria-hidden="true" className={styles.logo} data-tasks-logo="">
+					<span className={styles.logoBar} />
+					<span className={styles.logoBar} />
+					<span className={styles.logoBar} />
+				</span>
+				<h2 className={styles.title}>{t("brand")}</h2>
+				<span className={styles.context} data-tasks-context="">
+					{t("sessionContext")}
+				</span>
 				<div className={styles.grow} />
-				<Button density="compact" hierarchy="primary" onClick={() => setDetail({ kind: "new" })} type="button">
+				<Button
+					className={styles.newTaskButton}
+					data-tasks-new-task=""
+					hierarchy="primary"
+					iconStart={<AddIcon aria-hidden="true" />}
+					onClick={() => setDetail({ kind: "new" })}
+					type="button"
+				>
 					{t("newTask")}
 				</Button>
 			</header>
-			<ProgressBar measure={measure} />
-			{pendingReviews > 0 ? (
-				<p className={styles.pendingReviews} data-tasks-pending-reviews={pendingReviews}>
-					{t("pendingReview", pendingReviews)}
-				</p>
-			) : null}
-			<div className={styles.planControls}>
-				{pendingTreeRequest === undefined ? (
-					hasPaused ? (
-						<Button
-							density="compact"
-							disabled={controlAction.pending}
-							hierarchy="tertiary"
-							onClick={() => void requestTreeControl("resume")}
-							type="button"
-						>
-							{t("resumePlan")}
-						</Button>
-					) : hasActive ? (
-						<Button
-							density="compact"
-							disabled={controlAction.pending}
-							hierarchy="tertiary"
-							onClick={() => void requestTreeControl("pause")}
-							type="button"
-						>
-							{t("pausePlan")}
-						</Button>
-					) : null
-				) : (
-					<p className={styles.pendingRequest} data-control-pending={pendingTreeRequest.action} role="status">
-						{pendingTreeRequest.action === "pause" ? t("pausePending") : t("resumePending")}
-					</p>
-				)}
-				<div className={styles.grow} />
+			<ProgressBar measure={measure} showBar={showSummaryBar} waiting={waiting} />
+			<div className={styles.tools} data-tasks-toolbar="">
 				<SegmentedControl.Root<View>
 					aria-label={t("viewsLabel")}
+					className={styles.viewTabs}
 					density="compact"
 					onValueChange={([next]) => {
 						if (next !== undefined) setView(next);
 					}}
 					value={[view]}
 				>
-					<SegmentedControl.Item value="timeline">{t("viewTimeline")}</SegmentedControl.Item>
-					<SegmentedControl.Item value="kanban">{t("viewKanban")}</SegmentedControl.Item>
-					<SegmentedControl.Item value="list">{t("viewList")}</SegmentedControl.Item>
+					<SegmentedControl.Item value="kanban">
+						<span className={styles.tabLabel}>
+							<span aria-hidden="true" className={styles.tabIcon}>
+								<ViewColumn2Icon />
+							</span>
+							{t("viewKanban")}
+						</span>
+					</SegmentedControl.Item>
+					<SegmentedControl.Item value="list">
+						<span className={styles.tabLabel}>
+							<span aria-hidden="true" className={styles.tabIcon}>
+								<ViewAgendaIcon />
+							</span>
+							{t("viewList")}
+						</span>
+					</SegmentedControl.Item>
+					<SegmentedControl.Item value="timeline">
+						<span className={styles.tabLabel}>
+							<span aria-hidden="true" className={styles.tabIcon}>
+								<HistoryIcon />
+							</span>
+							{t("viewTimeline")}
+						</span>
+					</SegmentedControl.Item>
 				</SegmentedControl.Root>
+				<div className={styles.toolbarEnd}>
+					<Input
+						aria-label={t("searchLabel")}
+						className={styles.search}
+						onChange={(event) => setSearch(event.currentTarget.value)}
+						placeholder={t("searchPlaceholder")}
+						value={search}
+					/>
+					{view === "timeline" ? (
+						<SelectMenu
+							className={styles.toolSelect}
+							label={t("timelineViewLabel")}
+							onChange={setTimelineMode}
+							options={timelineOptions}
+							value={timelineMode}
+						/>
+					) : (
+						<SelectMenu
+							className={styles.toolSelect}
+							label={t("filterLabel")}
+							onChange={setStage}
+							options={filterOptions}
+							value={stage}
+						/>
+					)}
+					<Popover.Root popup={filtersPopup}>
+						<Popover.Trigger
+							render={
+								<IconButton
+									aria-label={t("filtersButton")}
+									className={
+										activeFilterCount > 0
+											? `${styles.filterButton} ${styles.filterButtonActive}`
+											: styles.filterButton
+									}
+									data-filters-active={activeFilterCount}
+									data-tasks-filters-trigger=""
+									density="compact"
+									hierarchy="tertiary"
+									title={t("filtersButton")}
+								/>
+							}
+						>
+							<MenuIcon />
+						</Popover.Trigger>
+						<Popover.Portal>
+							<Popover.Positioner align="end" sideOffset={4}>
+								<Popover.Popup
+									aria-label={t("filtersButton")}
+									className={`${styles.popup} ${styles.filterPopup}`}
+									data-tasks-filters-popup=""
+								>
+									<b className={styles.popupTitle}>{t("filtersButton")}</b>
+									<label className={styles.popupField}>
+										<span>{t("stageFilterLabel")}</span>
+										<SelectMenu
+											className={styles.popupSelect}
+											label={t("stageFilterLabel")}
+											onChange={setStage}
+											options={filterOptions}
+											value={stage}
+										/>
+									</label>
+									<label className={styles.popupField}>
+										<span>{t("ownerFilterLabel")}</span>
+										<SelectMenu
+											className={styles.popupSelect}
+											label={t("ownerFilterLabel")}
+											onChange={setOwner}
+											options={ownerOptions}
+											value={owner}
+										/>
+									</label>
+									<label className={styles.popupField}>
+										<span>{t("priorityLabel")}</span>
+										<SelectMenu
+											className={styles.popupSelect}
+											label={t("priorityLabel")}
+											onChange={setPriority}
+											options={priorityOptions}
+											value={priority}
+										/>
+									</label>
+									{activeFilterCount > 0 ? (
+										<Button
+											className={styles.clearFilters}
+											density="compact"
+											hierarchy="tertiary"
+											onClick={() => {
+												clearFilters();
+												filtersPopup.onOpenChange(false);
+											}}
+											type="button"
+										>
+											{t("clearFilters")}
+										</Button>
+									) : null}
+								</Popover.Popup>
+							</Popover.Positioner>
+						</Popover.Portal>
+					</Popover.Root>
+				</div>
 			</div>
-			{view === "timeline" ? (
-				<SegmentedControl.Root<"tree" | "activity">
-					aria-label={t("viewTimeline")}
-					density="compact"
-					onValueChange={([next]) => {
-						if (next !== undefined) setTimelineMode(next);
-					}}
-					value={[timelineMode]}
-				>
-					<SegmentedControl.Item value="tree">{t("timelineTree")}</SegmentedControl.Item>
-					<SegmentedControl.Item value="activity">{t("timelineActivity")}</SegmentedControl.Item>
-				</SegmentedControl.Root>
-			) : null}
-			<div className={styles.tools}>
-				<Input
-					aria-label={t("searchLabel")}
-					className={styles.search}
-					onChange={(event) => setSearch(event.currentTarget.value)}
-					placeholder={t("searchPlaceholder")}
-					value={search}
-				/>
-				<SelectMenu label={t("filterLabel")} onChange={setStage} options={filterOptions} value={stage} />
-				<SelectMenu label={t("ownerFilterLabel")} onChange={setOwner} options={ownerOptions} value={owner} />
-				<SelectMenu label={t("priorityLabel")} onChange={setPriority} options={priorityOptions} value={priority} />
-			</div>
-			{actionError === undefined ? null : <ErrorLine text={actionError} />}
+			{actionError === undefined ? null : (
+				<div className={styles.actionError}>
+					<ErrorLine text={actionError} />
+				</div>
+			)}
 			<div className={styles.content}>
 				{tree.tasks.length === 0 ? (
-					<TasksEmpty hint={t("emptyHint")} marker="empty" title={t("emptyTitle")} />
-				) : tasks.length === 0 && view !== "timeline" ? (
-					<TasksEmpty marker="none" title={t("noMatches")} />
+					<div className={styles.emptyPanel}>
+						<TasksEmpty hint={t("emptyHint")} marker="empty" title={t("emptyTitle")} />
+					</div>
+				) : view !== "timeline" && tasks.length === 0 ? (
+					<div className={styles.emptyPanel}>
+						<TasksEmpty marker="none" title={t("noMatches")} />
+					</div>
 				) : view === "timeline" ? (
 					<Timeline
 						events={events}
@@ -253,38 +389,108 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						tree={tree}
 					/>
 				) : view === "kanban" ? (
-					<Kanban measure={measure} numbers={numbers} onOpen={openTask} plain={plain} tasks={tasks} tree={tree} />
+					<Kanban numbers={numbers} onOpen={openTask} plain={plain} tasks={tasks} tree={tree} />
 				) : (
-					<List measure={measure} numbers={numbers} onOpen={openTask} tasks={tasks} />
+					<List numbers={numbers} onOpen={openTask} tasks={tasks} />
 				)}
 			</div>
 			<footer className={styles.footer} data-tasks-settings="">
-				<label className={styles.settingsField}>
-					<span>{t("planningLabel")}</span>
-					<SelectMenu
-						label={t("planningLabel")}
-						onChange={(next) => void applySettings({ planning: next })}
-						options={planningOptions}
-						value={tree.settings.planning}
-					/>
-				</label>
-				<label className={styles.settingsField}>
-					<span>{t("reminderLabel")}</span>
-					<Input
-						aria-label={t("reminderLabel")}
-						className={styles.interval}
-						inputMode="numeric"
-						onBlur={commitInterval}
-						onChange={(event) => {
-							setIntervalText(event.currentTarget.value);
-						}}
-						onKeyDown={(event) => {
-							if (event.key === "Enter") commitInterval();
-						}}
-						value={intervalText}
-					/>
-				</label>
-				<small className={styles.hint}>{t("planningHint")}</small>
+				<span className={styles.footerSummary} data-tasks-summary="">
+					{summary}
+				</span>
+				<Popover.Root popup={settingsPopup}>
+					<Popover.Trigger
+						render={
+							<Button
+								className={styles.settingsTrigger}
+								data-tasks-footer-settings=""
+								density="compact"
+								hierarchy="tertiary"
+								iconStart={<SettingsIcon aria-hidden="true" className={styles.inlineIcon} />}
+							/>
+						}
+					>
+						{t("settingsTitle")}
+					</Popover.Trigger>
+					<Popover.Portal>
+						<Popover.Positioner align="start" sideOffset={4}>
+							<Popover.Popup
+								aria-label={t("settingsTitle")}
+								className={`${styles.popup} ${styles.settingsPopup}`}
+								data-tasks-settings-popup=""
+							>
+								<b className={styles.popupTitle}>{t("settingsTitle")}</b>
+								<label className={styles.popupField}>
+									<span>{t("planningLabel")}</span>
+									<SelectMenu
+										className={styles.popupSelect}
+										label={t("planningLabel")}
+										onChange={(next) => void applySettings({ planning: next })}
+										options={planningOptions}
+										value={tree.settings.planning}
+									/>
+								</label>
+								<label className={styles.popupField}>
+									<span>{t("reminderLabel")}</span>
+									<Input
+										aria-label={t("reminderLabel")}
+										className={styles.interval}
+										inputMode="numeric"
+										onBlur={commitInterval}
+										onChange={(event) => {
+											setIntervalText(event.currentTarget.value);
+										}}
+										onKeyDown={(event) => {
+											if (event.key === "Enter") commitInterval();
+										}}
+										value={intervalText}
+									/>
+								</label>
+								<p className={styles.hint}>{t("planningHint")}</p>
+								<div className={styles.popupDivider} />
+								<section className={styles.planControl} data-tasks-plan-control="">
+									{pendingTreeRequest === undefined ? (
+										hasPaused ? (
+											<Button
+												density="compact"
+												disabled={controlAction.pending}
+												hierarchy="tertiary"
+												onClick={() => void requestTreeControl("resume")}
+												type="button"
+											>
+												{t("resumePlan")}
+											</Button>
+										) : hasActive ? (
+											<Button
+												density="compact"
+												disabled={controlAction.pending}
+												hierarchy="tertiary"
+												onClick={() => void requestTreeControl("pause")}
+												type="button"
+											>
+												{t("pausePlan")}
+											</Button>
+										) : null
+									) : (
+										<p
+											className={styles.pendingRequest}
+											data-control-pending={pendingTreeRequest.action}
+											role="status"
+										>
+											{pendingTreeRequest.action === "pause" ? t("pausePending") : t("resumePending")}
+										</p>
+									)}
+									<small className={styles.hint}>{t("pauseHint")}</small>
+								</section>
+							</Popover.Popup>
+						</Popover.Positioner>
+					</Popover.Portal>
+				</Popover.Root>
+				<div className={styles.grow} />
+				<span className={styles.synced} data-tasks-synced="">
+					<CheckIcon aria-hidden="true" className={styles.inlineIcon} />
+					<span>{t("synced")}</span>
+				</span>
 			</footer>
 			{detail === null || detailTask === undefined ? null : (
 				<TaskDetails

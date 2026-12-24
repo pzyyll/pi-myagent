@@ -1,0 +1,29 @@
+// The stylesheet contract behind the v5 layout regression tests: semantic tokens only, no fixed breakpoints or
+// hard-coded theme values, an intrinsic auto-fit board, and the prototype's status and progress colours.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const css = readFileSync(new URL("../components/tasks.module.css", import.meta.url), "utf8");
+
+describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
+	it("uses semantic tokens only with no hard-coded colours, sizes or breakpoints", () => {
+		assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "no hex colours");
+		assert.doesNotMatch(css, /\brgba?\(|\bhsla?\(/, "no raw colour functions");
+		assert.doesNotMatch(css, /@media|@container|container-type/, "no fixed breakpoints or container queries");
+		assert.doesNotMatch(css, /\b[0-9.]+(?:px|rem|em)\b/, "no hard-coded length units");
+		assert.match(css, /--semantic-color-background-fill-primary/);
+		assert.match(css, /--semantic-dimension-space-gap-small/);
+	});
+
+	it("keeps the intrinsic layout and v5 colour semantics", () => {
+		assert.match(css, /\.board\s*\{[^}]*grid-template-columns:\s*repeat\(\s*auto-fit/s);
+		assert.match(css, /\.segDone\s*\{[^}]*var\(--semantic-color-text-positive\)/);
+		assert.match(css, /\.segInProgress\s*\{[^}]*var\(--semantic-color-background-fill-primary\)/);
+		assert.match(css, /\.statusDot\s*\{[^}]*var\(--semantic-color-border-primary\)/);
+		assert.match(css, /\.statusDot\[data-stage="done"\][^{]*\{[^}]*text-positive/);
+		assert.match(css, /\.statusDot\[data-stage="in_progress"\][^{]*\{[^}]*background-fill-primary/);
+		assert.match(css, /\.branchTitle\s*\{[^}]*var\(--semantic-typography-ui-primary\)/);
+	});
+});

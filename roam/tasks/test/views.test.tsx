@@ -24,7 +24,7 @@ import {
 	type StandIn,
 	standInValue,
 } from "@earendil-works/pi-roam/v1/testing/page";
-import { waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor } from "@testing-library/dom";
 import { TaskFooter } from "../components/TaskFooter.tsx";
 import { TasksPane, TasksPanel } from "../components/TasksPanel.tsx";
 import {
@@ -222,7 +222,7 @@ async function openPanel(
 		page.render(<PartsProbe />);
 	} else {
 		page.render(<TasksPanel conversation={conversation} route={route} session={session} />);
-		await waitFor(() => assert.ok(document.querySelector("[data-tasks-panel]") !== null));
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
 	}
 	return { page, server, session };
 }
@@ -257,6 +257,30 @@ async function choose(page: PageStandIns, label: string, optionLabel: string) {
 	await page.user.click(trigger);
 	const option = await page.screen.findByRole("option", { name: optionLabel });
 	await page.user.click(option);
+}
+
+async function openFilters(page: PageStandIns) {
+	await page.user.click(page.screen.getByRole("button", { name: "Filters" }));
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-filters-popup]") !== null));
+}
+
+async function closeFilters(page: PageStandIns) {
+	if (document.querySelector("[data-tasks-filters-popup]") === null) return;
+	await page.user.click(page.screen.getByRole("button", { name: "Filters" }));
+	// Base UI removes a closed popover after its exit frame.
+	await new Promise((resolve) => setTimeout(resolve, 30));
+	await waitFor(() => assert.equal(document.querySelector("[data-tasks-filters-popup]"), null));
+}
+
+async function filterBy(page: PageStandIns, label: string, optionLabel: string) {
+	await openFilters(page);
+	await choose(page, label, optionLabel);
+	await closeFilters(page);
+}
+
+async function openSettings(page: PageStandIns) {
+	await page.user.click(page.screen.getByRole("button", { name: "Plan settings" }));
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-settings-popup]") !== null));
 }
 
 function input(ariaLabel: string): HTMLInputElement {
@@ -364,7 +388,7 @@ describe("the tasks panel: views, board move, list, tree update and activity", (
 		// Tree update: edit the title in the detail drawer and see the tree show it.
 		await page.user.click(page.screen.getByRole("button", { name: "Timeline" }));
 		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="tree"]') !== null));
-		await page.user.click(page.screen.getByRole("button", { name: new RegExp(`#02 ${moving.title}`) }));
+		await page.user.click(page.screen.getByRole("button", { name: new RegExp(moving.title) }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		const title = input("Title");
 		await page.user.clear(title);
@@ -380,7 +404,7 @@ describe("the tasks panel: views, board move, list, tree update and activity", (
 		assert.ok(document.body.textContent?.includes("Renamed in drawer"));
 
 		// Activity: events newest first, the move is there.
-		await page.user.click(page.screen.getByRole("button", { name: "Activity" }));
+		await choose(page, "Timeline view", "Activity");
 		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="activity"]') !== null));
 		const rows = [...document.querySelectorAll<HTMLElement>("[data-event-seq]")];
 		assert.ok(rows.length >= 3, "events exist");
@@ -392,9 +416,10 @@ describe("the tasks panel: views, board move, list, tree update and activity", (
 		);
 		const stageEvent = rows.find((row) => row.getAttribute("data-event-kind") === "stage");
 		assert.ok(stageEvent !== undefined, "one Activity event is the board move");
-		assert.match(stageEvent.textContent ?? "", /moved #02/);
-		assert.match(stageEvent.textContent ?? "", /In progress/);
-		assert.match(stageEvent.textContent ?? "", /Review/);
+		assert.equal(stageEvent.querySelector("[data-event-title]")?.textContent, "Renamed in drawer");
+		assert.match(stageEvent.querySelector("[data-event-detail]")?.textContent ?? "", /In progress/);
+		assert.match(stageEvent.querySelector("[data-event-detail]")?.textContent ?? "", /Review/);
+		assert.equal(stageEvent.querySelector("[data-event-number]")?.textContent, "#02");
 		assert.deepEqual(page.errors, []);
 	});
 });
@@ -442,18 +467,18 @@ describe("the tasks panel: filters, folding and the denominator", () => {
 		await waitFor(() => assert.ok(page.screen.queryByText("Child two") !== null));
 
 		// Owner filter shows only Ann's task; priority filters match their own.
-		await choose(page, "Owner", "Ann");
+		await filterBy(page, "Owner", "Ann");
 		await waitFor(() => assert.equal(page.screen.queryByText("Parent task"), null));
 		assert.ok(page.screen.queryByText("Owner task") !== null);
 		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "1 / 3 done");
-		await choose(page, "Owner", "Any owner");
+		await filterBy(page, "Owner", "Any owner");
 		await waitFor(() => assert.ok(page.screen.queryByText("Parent task") !== null));
 
-		await choose(page, "Priority", "High");
+		await filterBy(page, "Priority", "High");
 		await waitFor(() => assert.equal(page.screen.queryByText("Low task"), null));
 		assert.ok(page.screen.queryByText("Owner task") !== null);
 		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "1 / 3 done");
-		await choose(page, "Priority", "Low");
+		await filterBy(page, "Priority", "Low");
 		await waitFor(() => assert.ok(page.screen.queryByText("Low task") !== null));
 		assert.equal(page.screen.queryByText("Owner task"), null);
 		assert.deepEqual(page.errors, []);
@@ -472,7 +497,7 @@ describe("the tasks panel: refusals, archive and restore", () => {
 		const { page } = await openPanel({ tree });
 
 		// Open the detail drawer and try to complete without evidence: the server refuses and the drawer stays open.
-		await page.user.click(page.screen.getByRole("button", { name: /#01 Finish me/ }));
+		await page.user.click(page.screen.getByRole("button", { name: "Finish me" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		await choose(page, "Status", "Done");
 		await page.user.click(page.screen.getByRole("button", { name: "Save" }));
@@ -496,19 +521,19 @@ describe("the tasks panel: refusals, archive and restore", () => {
 		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "1 / 1 done");
 
 		// Archive it: it leaves the default view; the archived filter shows it again; restore brings it back.
-		await page.user.click(page.screen.getByRole("button", { name: /#01 Finish me/ }));
+		await page.user.click(page.screen.getByRole("button", { name: "Finish me" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		await page.user.click(page.screen.getByRole("button", { name: "Archive" }));
 		await waitFor(() => assert.equal(document.querySelector("[data-tasks-detail]"), null));
-		await waitFor(() => assert.equal(page.screen.queryByRole("button", { name: /#01 Finish me/ }), null));
-		await choose(page, "Filter", "Archived");
-		await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: /#01 Finish me/ }) !== null));
-		await page.user.click(page.screen.getByRole("button", { name: /#01 Finish me/ }));
+		await waitFor(() => assert.equal(page.screen.queryByRole("button", { name: "Finish me" }), null));
+		await filterBy(page, "Stage filter", "Archived");
+		await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Finish me" }) !== null));
+		await page.user.click(page.screen.getByRole("button", { name: "Finish me" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		await page.user.click(page.screen.getByRole("button", { name: "Restore" }));
 		await waitFor(() => assert.equal(document.querySelector("[data-tasks-detail]"), null));
-		await choose(page, "Filter", "All tasks");
-		await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: /#01 Finish me/ }) !== null));
+		await filterBy(page, "Stage filter", "All tasks");
+		await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Finish me" }) !== null));
 		assert.equal(task.id, tree.tasks[0]!.id);
 		assert.deepEqual(page.errors, []);
 	});
@@ -562,11 +587,13 @@ describe("the tasks panel: sibling order and Kanban reorder", () => {
 		await page.user.click(page.screen.getByRole("button", { name: "Timeline" }));
 		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="tree"]') !== null));
 		assert.deepEqual(treeOrder(), [first!.id, second!.id], "the tree order did not follow the Kanban reorder");
-		await page.user.click(page.screen.getByRole("button", { name: "Activity" }));
+		await choose(page, "Timeline view", "Activity");
 		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="activity"]') !== null));
 		const orderEvent = document.querySelector('[data-event-kind="order"]');
 		assert.ok(orderEvent !== null, "the reorder is an Activity event");
-		assert.match(orderEvent.textContent ?? "", /reordered #02 Second sibling/);
+		assert.equal(orderEvent.querySelector("[data-event-title]")?.textContent, second!.title);
+		assert.match(orderEvent.querySelector("[data-event-detail]")?.textContent ?? "", /reordered/);
+		assert.equal(orderEvent.querySelector("[data-event-number]")?.textContent, "#02");
 		assert.deepEqual(page.errors, []);
 	});
 });
@@ -576,7 +603,7 @@ describe("the tasks panel: a concurrent remote change conflicts instead of being
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Conflict target", note: "initial" }] }]);
 		const task = tree.tasks[0]!;
 		const { page, server, session } = await openPanel({ tree });
-		await page.user.click(page.screen.getByRole("button", { name: /#01 Conflict target/ }));
+		await page.user.click(page.screen.getByRole("button", { name: /Conflict target/ }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 
 		// The agent (or another person) changes the task while the drawer is open; the page sees the new snapshot.
@@ -603,7 +630,7 @@ describe("the tasks panel: discussion and control requests in the drawer", () =>
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Discuss me", stage: "in_progress" }] }]);
 		const { page, server } = await openPanel({ tree });
 		const openDrawer = async () => {
-			await page.user.click(page.screen.getByRole("button", { name: /#01 Discuss me/ }));
+			await page.user.click(page.screen.getByRole("button", { name: /Discuss me/ }));
 			await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		};
 		const commentBox = () => {
@@ -647,6 +674,7 @@ describe("the tasks panel: settings and themes", () => {
 	it("updates the planning mode and reminder interval from the panel", async () => {
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Plan me" }] }]);
 		const { page, server } = await openPanel({ tree });
+		await openSettings(page);
 		await choose(page, "Planning", "Always");
 		await waitFor(() =>
 			assert.ok(server.calls.some((call) => call.kind === "settings" && call.planning === "always")),
@@ -670,13 +698,321 @@ describe("the tasks panel: settings and themes", () => {
 			[DESKTOP, "dark", "zh"],
 		] as const) {
 			const opened = await openPanel({ tree, viewport, colorScheme, language });
-			const title = language === "zh" ? "任务" : "Tasks";
+			const title = "Tasks";
 			assert.ok(document.body.textContent?.includes(title));
 			assert.ok(document.querySelector("[data-tasks-panel]") !== null);
 			assert.deepEqual(opened.page.errors, []);
 			await opened.page.close(context);
 			page = undefined;
 		}
+	});
+});
+
+describe("the tasks panel: v5 shell, controls and footer", () => {
+	it("shows the logo, session title, done/waiting summary, icon views, compact toolbar and collapsed settings", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{ key: "a", title: "Done task", stage: "done", evidence: ["ok"] },
+					{ key: "b", title: "Waiting task", stage: "review", requiresReview: true },
+					{ key: "c", title: "Doing task", stage: "in_progress" },
+					{ key: "d", title: "Todo task", steps: [{ title: "Todo step" }] },
+				],
+			},
+		]);
+		const { page } = await openPanel({ tree });
+		assert.ok(document.querySelector("[data-tasks-logo]") !== null, "the three-bar logo is present");
+		assert.equal(document.querySelector("[data-tasks-logo]")?.children.length, 3);
+		assert.equal(document.querySelector("[data-tasks-context]")?.textContent, "/ this session");
+		assert.ok(document.querySelector("[data-tasks-new-task]") !== null, "the primary new-task action");
+		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "1 / 4 done");
+		assert.match(document.querySelector("[data-tasks-waiting]")?.textContent ?? "", /1 waiting for you/);
+		const tabs = [...document.querySelectorAll("[data-tasks-toolbar] [role=group] button")];
+		assert.deepEqual(
+			tabs.map((tab) => tab.textContent?.trim()),
+			["Kanban", "List", "Timeline"],
+			"v5 tab order with Timeline by default",
+		);
+		for (const tab of tabs) assert.ok(tab.querySelector("svg") !== null, "each view tab has an icon");
+		assert.equal(document.querySelectorAll("[data-tasks-toolbar] select").length, 0, "no native selects");
+		assert.ok(page.screen.getByLabelText("Timeline view") !== null);
+		assert.ok(page.screen.getByLabelText("Search tasks") !== null);
+		assert.equal(document.querySelector("[data-tasks-filters-popup]"), null, "extra filters stay closed");
+		assert.equal(document.querySelector("[data-tasks-settings-popup]"), null, "settings stay collapsed");
+		assert.equal(
+			document.querySelector("[data-tasks-summary]")?.textContent,
+			"Done · In progress · Review · Hollow: To do",
+		);
+		assert.ok(document.querySelector("[data-tasks-footer-settings]") !== null);
+		assert.ok(document.body.textContent?.includes("Synced"));
+		assert.equal(
+			document.body.textContent?.includes("Manual: only when a person asks"),
+			false,
+			"the long planning hint is not shown until settings open",
+		);
+
+		// The tree is a rounded surface card with its own percent, bar, connector dots and no task numbers in titles.
+		const card = document.querySelector("[data-tasks-tree-card]");
+		assert.ok(card !== null, "the tree card exists");
+		assert.equal(card.querySelector("[data-tasks-percent-text]")?.textContent, "25%");
+		assert.ok(card.querySelector("[data-tasks-tree-bar][role=progressbar]") !== null);
+		assert.equal(document.querySelectorAll("[role=progressbar]").length, 1, "the tree card carries the bar");
+		const firstTitle = card.querySelector("[data-tasks-tree-title]");
+		assert.equal(firstTitle?.textContent, "Done task");
+		assert.equal(firstTitle?.textContent?.includes("#0"), false, "tree titles have no # number");
+		for (const stage of ["done", "review", "in_progress", "todo"])
+			assert.ok(card.querySelector(`[data-tasks-tree-dot][data-stage="${stage}"]`) !== null, `a ${stage} dot`);
+		assert.ok(card.querySelector("[data-tree-step]") !== null, "task steps render as tree leaves");
+		assert.ok(card.querySelector("[data-tree-task] [data-tree-ratio]") !== null, "percent is in each row");
+		// The single footer settings entry opens the planning, reminder and plan controls.
+		await openSettings(page);
+		assert.ok(document.querySelector("[data-tasks-settings-popup]") !== null);
+		assert.ok(document.body.textContent?.includes("Manual: only when a person asks"));
+		assert.ok(page.screen.getByLabelText("Planning") !== null);
+		assert.ok(page.screen.getByLabelText("Reminder interval (active steps)") !== null);
+		assert.ok(page.screen.getByRole("button", { name: "Pause plan" }) !== null);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("keeps the extra stage, owner and priority filters in the toolbar popover", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{ title: "Owner task", owner: "Ann", priority: "high" },
+					{ title: "Other task", priority: "low" },
+				],
+			},
+		]);
+		const { page } = await openPanel({ tree });
+		assert.equal(page.screen.queryByLabelText("Owner"), null, "owner filter stays out of the toolbar row");
+		assert.equal(page.screen.queryByLabelText("Priority"), null, "priority filter stays out of the toolbar row");
+		await openFilters(page);
+		assert.ok(page.screen.getByLabelText("Stage filter") !== null);
+		assert.ok(page.screen.getByLabelText("Owner") !== null);
+		assert.ok(page.screen.getByLabelText("Priority") !== null);
+		assert.equal(page.screen.queryByRole("button", { name: "Clear filters" }), null);
+		await choose(page, "Owner", "Ann");
+		await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Clear filters" }) !== null));
+		await page.user.click(page.screen.getByRole("button", { name: "Clear filters" }));
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		await waitFor(() => assert.equal(document.querySelector("[data-tasks-filters-popup]"), null));
+		assert.ok(page.screen.queryByText("Other task") !== null, "clearing filters shows all tasks");
+		assert.deepEqual(page.errors, []);
+	});
+});
+
+describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
+	it("renders four Kanban lanes with counts, card metadata, badges, evidence, empty drop targets, drag and move", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{
+						title: "Card done",
+						stage: "done",
+						owner: "Ann",
+						note: "Card note",
+						evidence: ["src/app.ts +12 -3", "tests green"],
+						steps: [
+							{ title: "Step one", done: true },
+							{ title: "Step two", done: true },
+						],
+					},
+					{
+						title: "Card doing",
+						stage: "in_progress",
+						priority: "high",
+						requiresReview: true,
+						steps: [
+							{ title: "Doing step", done: true },
+							{ title: "Later step", done: false },
+						],
+					},
+				],
+			},
+		]);
+		const { page, server } = await openPanel({ tree });
+		await page.user.click(page.screen.getByRole("button", { name: "Kanban" }));
+		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="kanban"]') !== null));
+		const lanes = [...document.querySelectorAll<HTMLElement>("[data-lane]")];
+		assert.deepEqual(
+			lanes.map((lane) => lane.getAttribute("data-lane")),
+			["todo", "in_progress", "review", "done"],
+			"four stage lanes in board order",
+		);
+		assert.equal(document.querySelector('[data-lane="done"] [data-tasks-lane-count]')?.textContent, "1");
+		assert.equal(document.querySelector('[data-lane="in_progress"] [data-tasks-lane-count]')?.textContent, "1");
+		assert.equal(document.querySelector('[data-lane="todo"] [data-tasks-lane-count]')?.textContent, "0");
+		assert.ok(
+			document.querySelector('[data-lane="todo"] [data-tasks-lane-empty]') !== null,
+			"empty lane drop target",
+		);
+		assert.match(
+			document.querySelector('[data-lane="todo"] [data-tasks-lane-empty]')?.textContent ?? "",
+			/Drop here/,
+		);
+
+		const done = document.querySelector<HTMLElement>('[data-tasks-kanban-card][data-task-stage="done"]');
+		assert.ok(done !== null);
+		assert.match(done.querySelector("[data-tasks-card-meta]")?.textContent ?? "", /#01/);
+		assert.match(done.textContent ?? "", /Card note/);
+		assert.match(done.textContent ?? "", /Ann/);
+		assert.match(done.textContent ?? "", /2\/2/);
+		const diff = done.querySelector('[data-evidence-tag="diff"]');
+		assert.match(diff?.textContent ?? "", /src\/app\.ts/);
+		assert.match(diff?.textContent ?? "", /\+12/);
+		assert.match(diff?.textContent ?? "", /−3/);
+		assert.equal(
+			done.querySelector('[data-evidence-tag="more"]')?.textContent,
+			"+1",
+			"extra evidence counts collapse",
+		);
+		const doing = document.querySelector<HTMLElement>('[data-tasks-kanban-card][data-task-stage="in_progress"]');
+		assert.ok(doing?.querySelector('[data-badge="high"]') !== null);
+		assert.ok(doing?.querySelector('[data-badge="review"]') !== null);
+		assert.match(doing?.textContent ?? "", /Unassigned/);
+		assert.match(doing?.textContent ?? "", /1\/2/);
+
+		// Drag the doing card into the empty todo lane; the same move command records it.
+		const dataTransfer = {
+			setData: () => {},
+			getData: () => "",
+			effectAllowed: "move",
+		};
+		fireEvent.dragStart(doing!, { dataTransfer });
+		const todoLane = document.querySelector<HTMLElement>('[data-lane="todo"]')!;
+		fireEvent.dragOver(todoLane, { dataTransfer });
+		fireEvent.drop(todoLane, { dataTransfer, clientY: 0 });
+		await waitFor(() =>
+			assert.ok(
+				server.calls.some((call) => call.kind === "move" && call.stage === "todo"),
+				"drag runs move",
+			),
+		);
+		await waitFor(() =>
+			assert.ok(document.querySelector('[data-lane="todo"] [data-task-id]') !== null, "the card moved to todo"),
+		);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("renders List groups, compact rows and Activity day groups in the v5 information order", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{ title: "Done row", stage: "done", owner: "Ann", evidence: ["ok"] },
+					{
+						title: "Doing row",
+						stage: "in_progress",
+						owner: "Li",
+						steps: [
+							{ title: "A", done: true },
+							{ title: "B", done: false },
+						],
+					},
+				],
+			},
+		]);
+		const { page } = await openPanel({ tree });
+		await page.user.click(page.screen.getByRole("button", { name: "List" }));
+		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="list"]') !== null));
+		assert.deepEqual(
+			[...document.querySelectorAll("[data-list-stage]")].map((node) => node.getAttribute("data-list-stage")),
+			["in_progress", "done"],
+			"empty list groups are omitted",
+		);
+		assert.ok(document.querySelector('[role="progressbar"]') !== null, "board/list show the compact summary bar");
+		const row = document.querySelector<HTMLElement>('[data-list-stage="in_progress"] [data-list-row]');
+		assert.ok(row !== null);
+		assert.ok(row.querySelector("[data-tasks-list-dot]") !== null);
+		assert.equal(row.querySelector("[data-tasks-list-number]")?.textContent, "#02");
+		assert.equal(row.querySelector("[data-tasks-list-title]")?.textContent?.trim(), "Doing row");
+		assert.match(row.textContent ?? "", /1\/2/);
+		assert.equal(row.querySelector("[data-tasks-list-owner]")?.textContent, "Li");
+		assert.ok(row.querySelector("svg") !== null);
+
+		await page.user.click(page.screen.getByRole("button", { name: "Timeline" }));
+		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="tree"]') !== null));
+		await choose(page, "Timeline view", "Activity");
+		await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="activity"]') !== null));
+		const day = document.querySelector("[data-event-day]");
+		assert.ok(day !== null, "Activity events are grouped under a day heading");
+		const event = document.querySelector<HTMLElement>('[data-event-kind="create"]');
+		assert.ok(event !== null);
+		assert.ok(event.querySelector("[data-event-time]") !== null);
+		assert.ok(event.querySelector("[data-tasks-event-dot]") !== null);
+		assert.equal(event.querySelector("[data-event-title]")?.textContent, "Doing row");
+		assert.match(event.querySelector("[data-event-detail]")?.textContent ?? "", /In progress/);
+		assert.equal(event.querySelector("[data-event-actor]")?.textContent, "Anna");
+		assert.ok(event.querySelector("[data-event-number]") !== null);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("orders the drawer fields, keeps steps, evidence preview, discussion, history and sticky actions", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{
+						title: "Drawer task",
+						stage: "in_progress",
+						owner: "Ann",
+						note: "Some note",
+						steps: [{ title: "Step one", done: true }],
+						evidence: ["src/app.ts +5 -2", "tests green"],
+					},
+				],
+			},
+		]);
+		const { page } = await openPanel({ tree });
+		await page.user.click(page.screen.getByRole("button", { name: "Drawer task" }));
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
+		const drawer = document.querySelector("[data-tasks-detail]")!;
+		const order = [...drawer.querySelectorAll("[data-detail-field]")].map((node) =>
+			node.getAttribute("data-detail-field"),
+		);
+		assert.deepEqual(order, [
+			"title",
+			"stage",
+			"owner",
+			"weight",
+			"control",
+			"priority",
+			"block",
+			"review",
+			"note",
+			"steps",
+			"evidence",
+			"result",
+			"discussion",
+			"history",
+		]);
+		assert.equal(drawer.querySelectorAll("[data-step-row]").length, 1);
+		const preview = drawer.querySelector("[data-evidence-preview]");
+		assert.ok(preview !== null);
+		assert.ok(preview.querySelector('[data-evidence-tag="diff"]') !== null);
+		assert.ok(preview.querySelector('[data-evidence-tag="check"]') !== null);
+		assert.ok(drawer.querySelector("[data-tasks-discussion]") !== null);
+		assert.ok(drawer.querySelector("[data-tasks-history]") !== null);
+		const actions = drawer.querySelector("[data-detail-actions]");
+		assert.ok(actions !== null);
+		assert.ok(actions?.textContent?.includes("Archive"));
+		assert.ok(actions?.textContent?.includes("Cancel"));
+		assert.ok(actions?.textContent?.includes("Save"));
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("shows the empty plan state with the v5 header and summary intact", async () => {
+		const { page } = await openPanel({ tree: emptyTree(TREE) });
+		assert.ok(document.querySelector("[data-tasks-empty]") !== null);
+		assert.match(document.querySelector("[data-tasks-empty]")?.textContent ?? "", /No tasks yet/);
+		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "0 / 0 done");
+		assert.match(document.querySelector("[data-tasks-waiting]")?.textContent ?? "", /0 waiting for you/);
+		assert.equal(document.querySelector("[data-tasks-tree-card]"), null);
+		assert.ok(document.querySelector("[data-tasks-logo]") !== null);
+		assert.deepEqual(page.errors, []);
 	});
 });
 

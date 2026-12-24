@@ -1,13 +1,14 @@
-// The Timeline view: the task tree (recursive tasks and ordered siblings, folding children) or the Activity log
-// (timestamped events, newest first). Trees keep each level's sibling order; filters only choose which tasks and
-// events show.
+// The Timeline view: the task tree in a rounded surface card (percent, segmented bar, dots joined by a connector and
+// folding children) or the Activity log newest first, grouped by day. Filters only choose which tasks and events show.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { Task, TaskEvent, TaskId, TaskTree } from "../contract.ts";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
-import { eventSummary, numberText } from "./projection.ts";
+import { eventDetail, numberText } from "./projection.ts";
+import { ProgressSegments, shownPercent } from "./ProgressBar.tsx";
+import { StatusDot } from "./StatusDot.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
 import { TasksEmpty } from "./TasksEmpty.tsx";
 import styles from "./tasks.module.css";
@@ -26,10 +27,10 @@ export type TimelineProps = {
 	readonly onOpen: (task: TaskId) => void;
 };
 
-/** The Timeline: task tree or Activity. */
+/** The Timeline: task tree card or Activity. */
 export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, setFolded, onOpen }: TimelineProps) {
 	const { t } = useMessages(messages);
-	if (mode === "activity") return <Activity events={events} tree={tree} numbers={numbers} />;
+	if (mode === "activity") return <Activity events={events} tree={tree} numbers={numbers} onOpen={onOpen} />;
 
 	const ids = new Set(tasks.map((task) => task.id));
 	const roots: (typeof tasks)[number][] = [];
@@ -47,21 +48,27 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 		(numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0);
 	roots.sort(byNumber);
 	for (const list of children.values()) list.sort(byNumber);
+	if (roots.length === 0) return <TasksEmpty marker="none" title={t("noMatches")} />;
+
 	const parents = [...children.keys()];
-	const allCollapsed = parents.length > 0 && parents.every((id) => folded.has(id));
+	const expandable = [
+		...parents,
+		...tasks.filter((task) => task.steps.length > 0 && !children.has(task.id)).map((task) => task.id),
+	];
+	const allCollapsed = expandable.length > 0 && expandable.every((id) => folded.has(id));
 	const toggle = (id: TaskId) => {
 		const next = new Set(folded);
 		if (next.has(id)) next.delete(id);
 		else next.add(id);
 		setFolded(next);
 	};
-	const toggleAll = () => setFolded(allCollapsed ? new Set() : new Set(parents));
+	const toggleAll = () => setFolded(allCollapsed ? new Set() : new Set(expandable));
 
 	const branch = (task: (typeof tasks)[number]) => {
 		const subtasks = children.get(task.id) ?? [];
 		const hasChildren = subtasks.length > 0;
+		const hasDetails = hasChildren || task.steps.length > 0;
 		const collapsed = folded.has(task.id);
-		const number = numbers.get(task.id) ?? 0;
 		const percent = measure.nodes[task.id]?.percent ?? 0;
 		return (
 			<div
@@ -70,7 +77,7 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 				key={task.id}
 			>
 				<div className={styles.branchRow}>
-					<span className={styles.treeDot} data-stage={task.stage} title={t("stageInProgress")} />
+					<StatusDot marker="tree" task={task} />
 					<Button
 						className={styles.branchTitle}
 						density="compact"
@@ -78,16 +85,19 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 						onClick={() => onOpen(task.id)}
 						type="button"
 					>
-						<span className={styles.taskNumber}>{numberText(number)}</span> {task.title}
+						<span className={styles.branchText} data-tasks-tree-title="">
+							{task.title}
+						</span>
+						<TaskBadges task={task} />
 					</Button>
-					<TaskBadges task={task} />
-					<span className={styles.ratio} data-tree-ratio>
+					<span className={styles.ratio} data-tree-ratio="">
 						{`${percent}%`}
 					</span>
-					{hasChildren ? (
+					{hasDetails ? (
 						<IconButton
 							aria-expanded={!collapsed}
 							aria-label={`${t("collapseChildren")}: ${task.title}`}
+							className={styles.foldButton}
 							density="compact"
 							hierarchy="tertiary"
 							onClick={() => toggle(task.id)}
@@ -96,31 +106,54 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 						</IconButton>
 					) : null}
 				</div>
-				{hasChildren && !collapsed ? (
-					<div className={styles.branchChildren}>{subtasks.map((child) => branch(child))}</div>
+				{hasDetails && !collapsed ? (
+					<div className={styles.branchChildren}>
+						{task.steps.map((step) => (
+							<Button
+								className={styles.stepLeaf}
+								data-step-done={step.done}
+								data-tree-step={step.id}
+								density="compact"
+								hierarchy="tertiary"
+								key={step.id}
+								onClick={() => onOpen(task.id)}
+								type="button"
+							>
+								<span aria-hidden="true" className={styles.stepLeafMark}>
+									{step.done ? <CheckIcon /> : null}
+								</span>
+								<span className={styles.stepLeafText}>{step.title}</span>
+							</Button>
+						))}
+						{subtasks.map((child) => branch(child))}
+					</div>
 				) : null}
 			</div>
 		);
 	};
 
 	return (
-		<div className={styles.timeline} data-tasks-view="tree">
+		<div className={styles.treeCard} data-tasks-view="tree" data-tasks-tree-card="">
 			<div className={styles.treeHead}>
-				<b>{t("timelineTree")}</b>
+				<b className={styles.treeTitle}>{t("timelineTree")}</b>
+				<output className={styles.treePercent} data-tasks-percent-text="">
+					{`${shownPercent(measure)}%`}
+				</output>
 				<div className={styles.grow} />
 				{parents.length > 0 ? (
-					<Button density="compact" hierarchy="tertiary" onClick={toggleAll} type="button">
+					<Button
+						className={styles.foldAll}
+						density="compact"
+						hierarchy="tertiary"
+						onClick={toggleAll}
+						type="button"
+					>
 						{allCollapsed ? t("expandAll") : t("collapseAll")}
 					</Button>
 				) : null}
 			</div>
-			<div className={styles.tree}>
-				{roots.length === 0 ? (
-					<TasksEmpty marker="none" title={t("noMatches")} />
-				) : (
-					roots.map((task) => branch(task))
-				)}
-			</div>
+			<ProgressSegments measure={measure} />
+			<div className={styles.tree}>{roots.map((task) => branch(task))}</div>
 		</div>
 	);
 }
@@ -129,39 +162,101 @@ function Activity({
 	events,
 	tree,
 	numbers,
+	onOpen,
 }: {
 	readonly events: readonly TaskEvent[];
 	readonly tree: TaskTree;
 	readonly numbers: ReadonlyMap<TaskId, number>;
+	readonly onOpen: (task: TaskId) => void;
 }) {
 	const { t } = useMessages(messages);
 	if (events.length === 0) return <TasksEmpty marker="none" title={t("noMatches")} />;
+
+	const groups: { readonly day: string; readonly events: TaskEvent[] }[] = [];
+	for (const event of events) {
+		const day = new Date(event.at).toLocaleDateString(undefined, {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+		});
+		const last = groups.at(-1);
+		if (last?.day === day) last.events.push(event);
+		else groups.push({ day, events: [event] });
+	}
+
 	return (
 		<div className={styles.activity} data-tasks-view="activity">
-			<div className={styles.treeHead}>
-				<b>{t("timelineActivity")}</b>
-				<span className={styles.laneCount}>{events.length}</span>
-			</div>
-			<ol aria-label={t("timelineActivity")} className={styles.events}>
-				{events.map((event) => (
-					<li className={styles.eventRow} data-event-kind={event.kind} data-event-seq={event.seq} key={event.id}>
-						<time className={styles.eventTime} dateTime={new Date(event.at).toISOString()}>
-							{new Date(event.at).toLocaleTimeString(undefined, {
-								hour: "2-digit",
-								minute: "2-digit",
-								hour12: false,
-							})}
-						</time>
-						<div className={styles.eventBody}>
-							<p>{eventSummary(event, tree, numbers, t)}</p>
-							<span className={styles.eventActor}>{event.actor.name}</span>
-							{event.kind === "comment" && event.text !== undefined ? (
-								<p className={styles.eventText}>{event.text}</p>
-							) : null}
-						</div>
-					</li>
-				))}
-			</ol>
+			{groups.map((group) => (
+				<section className={styles.activityGroup} key={group.day}>
+					<h3 className={styles.groupHead} data-event-day="">
+						{group.day}
+					</h3>
+					<ol aria-label={t("timelineActivity")} className={styles.events}>
+						{group.events.map((event) => {
+							const task =
+								event.task === undefined ? undefined : tree.tasks.find((row) => row.id === event.task);
+							const detail = eventDetail(event, t);
+							const common = {
+								"data-event-kind": event.kind,
+								"data-event-seq": event.seq,
+							} as const;
+							const body = (
+								<>
+									<time
+										className={styles.eventTime}
+										data-event-time=""
+										dateTime={new Date(event.at).toISOString()}
+									>
+										{new Date(event.at).toLocaleTimeString(undefined, {
+											hour: "2-digit",
+											minute: "2-digit",
+											hour12: false,
+										})}
+									</time>
+									<StatusDot execution={task?.execution} marker="event" stage={task?.stage} />
+									<div className={styles.eventBody}>
+										<b className={styles.eventTitle} data-event-title="">
+											{task?.title ?? t("settingsTitle")}
+										</b>
+										<small className={styles.eventDetail}>
+											<span data-event-detail="">{detail}</span>
+											<span className={styles.eventActor}>
+												{" · "}
+												<span data-event-actor="">{event.actor.name}</span>
+											</span>
+										</small>
+									</div>
+									{task === undefined ? null : (
+										<span className={styles.eventNumber} data-event-number="">
+											{numberText(numbers.get(task.id) ?? 0)}
+										</span>
+									)}
+								</>
+							);
+							return (
+								<li className={styles.eventItem} key={event.id}>
+									{task === undefined ? (
+										<div className={styles.eventRow} {...common}>
+											{body}
+										</div>
+									) : (
+										<Button
+											className={styles.eventRow}
+											density="compact"
+											hierarchy="tertiary"
+											onClick={() => onOpen(task.id)}
+											type="button"
+											{...common}
+										>
+											{body}
+										</Button>
+									)}
+								</li>
+							);
+						})}
+					</ol>
+				</section>
+			))}
 		</div>
 	);
 }
