@@ -156,7 +156,7 @@ describe("web-tools package loading", () => {
 			required: ["url", "statusCode", "body", "truncated"],
 			properties: {
 				url: { type: "string" },
-				statusCode: { type: "number", const: 200 },
+				statusCode: { const: 200 },
 				body: { type: "object" },
 				truncated: { type: "boolean" },
 			},

@@ -4,7 +4,7 @@ import {
 	type ExtensionFactory,
 	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
-import { Type, type Static } from "typebox";
+import { arr, bool, int, lit, nullable, num, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import { buildToolEndpoint, isSameOrigin, OFFICIAL_TOOL_ORIGIN } from "../../../shared/web-tools/endpoint.ts";
 import { DEFAULT_CONFIG_PATH, readConfig, resolveToolBaseUrl, type WebToolsConfig } from "./config";
 import { startCall } from "../../../shared/web-tools/call.ts";
@@ -36,73 +36,76 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const CREDENTIAL_GUIDANCE = "Set apiKey in the web-tools config or configure Pi's official deepseek provider.";
 const CUSTOM_ENDPOINT_GUIDANCE = "This tools endpoint requires an explicit apiKey in the web-tools config.";
 
-const WebSearchParameters = Type.Object(
-	{
-		queries: Type.Array(Type.String(), {
-			description: "Search queries (1-10). Each query is non-blank and at most 128 Unicode code points.",
-			minItems: 1,
-			maxItems: MAX_SEARCH_QUERIES,
+const WebSearchParameters = obj({
+	queries: arr(str(), {
+		description: "Search queries (1-10). Each query is non-blank and at most 128 Unicode code points.",
+		minItems: 1,
+		maxItems: MAX_SEARCH_QUERIES,
+	}),
+	count: opt(
+		int({
+			description: `Results per query from ${MIN_SEARCH_COUNT} to ${MAX_SEARCH_COUNT} (default 10); also caps the merged sources.`,
+			minimum: MIN_SEARCH_COUNT,
+			maximum: MAX_SEARCH_COUNT,
 		}),
-		count: Type.Optional(
-			Type.Integer({
-				description: `Results per query from ${MIN_SEARCH_COUNT} to ${MAX_SEARCH_COUNT} (default 10); also caps the merged sources.`,
-				minimum: MIN_SEARCH_COUNT,
-				maximum: MAX_SEARCH_COUNT,
+	),
+	need_content: opt(bool({ description: "Return page content in each result's content field (default false)." })),
+	ori_question: opt(
+		nullable(
+			str({
+				description: `The user's original question (1-${MAX_ORI_QUESTION_CODE_POINTS} Unicode code points); null is absent.`,
 			}),
 		),
-		need_content: Type.Optional(
-			Type.Boolean({ description: "Return page content in each result's content field (default false)." }),
-		),
-		ori_question: Type.Optional(
-			Type.Union([
-				Type.String({
-					description: `The user's original question (1-${MAX_ORI_QUESTION_CODE_POINTS} Unicode code points); null is absent.`,
-				}),
-				Type.Null(),
-			]),
-		),
-		localization: Type.Optional(Type.String({ description: "Optional IP address used to localize search results." })),
-	},
-	{ additionalProperties: false },
-);
-
-const WebFetchParameters = Type.Object(
-	{
-		url: Type.String({
-			description: `Absolute HTTP(S) URL of the page to fetch, at most ${MAX_URL_CODE_POINTS} Unicode code points.`,
-		}),
-	},
-	{ additionalProperties: false },
-);
-
-const SearchSourceSchema = Type.Object({
-	url: Type.String(),
-	title: Type.Optional(Type.String()),
-	snippet: Type.Optional(Type.String()),
-	summary: Type.Optional(Type.String()),
-	content: Type.Optional(Type.String()),
-	publishedAt: Type.Optional(Type.String()),
-	rerankScore: Type.Optional(Type.Number()),
-	siteName: Type.Optional(Type.String()),
-	siteIcon: Type.Optional(Type.String()),
-	authority: Type.Optional(Type.Integer()),
+	),
+	localization: opt(str({ description: "Optional IP address used to localize search results." })),
 });
 
-const WebSearchOutput = Type.Object({
-	sources: Type.Array(SearchSourceSchema),
-	truncated: Type.Boolean(),
-});
-
-const WebFetchOutput = Type.Object({
-	url: Type.String(),
-	statusCode: Type.Literal(200),
-	title: Type.Optional(Type.String()),
-	body: Type.Object({
-		kind: Type.Literal("text"),
-		content: Type.String(),
+const WebFetchParameters = obj({
+	url: str({
+		description: `Absolute HTTP(S) URL of the page to fetch, at most ${MAX_URL_CODE_POINTS} Unicode code points.`,
 	}),
-	truncated: Type.Boolean(),
 });
+
+const SearchSourceSchema = obj(
+	{
+		url: str(),
+		title: opt(str()),
+		snippet: opt(str()),
+		summary: opt(str()),
+		content: opt(str()),
+		publishedAt: opt(str()),
+		rerankScore: opt(num()),
+		siteName: opt(str()),
+		siteIcon: opt(str()),
+		authority: opt(int()),
+	},
+	{ open: true },
+);
+
+const WebSearchOutput = obj(
+	{
+		sources: arr(SearchSourceSchema),
+		truncated: bool(),
+	},
+	{ open: true },
+);
+
+const WebFetchOutput = obj(
+	{
+		url: str(),
+		statusCode: lit(200),
+		title: opt(str()),
+		body: obj(
+			{
+				kind: lit("text"),
+				content: str(),
+			},
+			{ open: true },
+		),
+		truncated: bool(),
+	},
+	{ open: true },
+);
 
 interface SearchInput {
 	queries: string[];
@@ -260,7 +263,7 @@ export function createWebToolsExtension(options: WebToolsExtensionOptions = {}):
 			prepareArguments(args) {
 				return prepareSearchArguments(args) as Static<typeof WebSearchParameters>;
 			},
-			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			async execute(_toolCallId, params: Static<typeof WebSearchParameters>, signal, _onUpdate, ctx) {
 				if (configError) return toolError(configError);
 				if (!baseUrl) return toolError(`Invalid web-tools config at ${configPath}.`);
 				if (signal?.aborted) return toolError("Request cancelled.");
@@ -312,7 +315,7 @@ export function createWebToolsExtension(options: WebToolsExtensionOptions = {}):
 			prepareArguments(args) {
 				return prepareFetchArguments(args) as Static<typeof WebFetchParameters>;
 			},
-			async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			async execute(_toolCallId, params: Static<typeof WebFetchParameters>, signal, _onUpdate, ctx) {
 				if (configError) return toolError(configError);
 				if (!baseUrl) return toolError(`Invalid web-tools config at ${configPath}.`);
 				if (signal?.aborted) return toolError("Request cancelled.");
