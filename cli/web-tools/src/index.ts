@@ -5,17 +5,15 @@ import {
 	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type, type Static } from "typebox";
-import {
-	buildToolEndpoint,
-	DEFAULT_CONFIG_PATH,
-	isSameOrigin,
-	OFFICIAL_TOOL_ORIGIN,
-	readConfig,
-	resolveToolBaseUrl,
-	type WebToolsConfig,
-} from "./config";
+import { buildToolEndpoint, isSameOrigin, OFFICIAL_TOOL_ORIGIN } from "../../../shared/web-tools/endpoint.ts";
+import { DEFAULT_CONFIG_PATH, readConfig, resolveToolBaseUrl, type WebToolsConfig } from "./config";
 import { startCall } from "../../../shared/web-tools/call.ts";
-import { boundFetchedPage, renderFetchText, renderSearchText } from "../../../shared/web-tools/output.ts";
+import {
+	boundFetchedPage,
+	renderFetchText,
+	renderSearchText,
+	type FetchOutput,
+} from "../../../shared/web-tools/output.ts";
 import { runSearchBatch } from "../../../shared/web-tools/search.ts";
 import {
 	fetchWebPage,
@@ -116,17 +114,6 @@ interface SearchInput {
 
 interface FetchInput {
 	url: string;
-}
-
-interface FetchOutput {
-	url: string;
-	statusCode: 200;
-	title?: string;
-	body: {
-		kind: "text";
-		content: string;
-	};
-	truncated: boolean;
 }
 
 export interface WebToolsExtensionOptions {

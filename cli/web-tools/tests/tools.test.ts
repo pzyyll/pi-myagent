@@ -717,6 +717,8 @@ describe("web-tools validation", () => {
 	});
 
 	it.each([
+		"",
+		"   ",
 		"http://insecure.example/v1/tools",
 		"https://api.deepseek.com/v1/tools?",
 		"https://api.deepseek.com/v1/tools#",

@@ -44,9 +44,9 @@ import {
 	buildToolEndpoint,
 	DEFAULT_TOOL_BASE_URL,
 	isSameOrigin,
-	normalizeToolBaseUrl,
 	OFFICIAL_TOOL_ORIGIN,
-} from "./config.ts";
+} from "../../shared/web-tools/endpoint.ts";
+import { normalizeToolBaseUrl } from "./config.ts";
 import { API_KEY_METHOD, WEB_TOOLS_FLOW, WEB_TOOLS_SWITCHES, WebToolsKind, WebToolsSettingsKind } from "./contract.ts";
 import { runSearchBatch } from "../../shared/web-tools/search.ts";
 import {

@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { SignInForm } from "@earendil-works/pi-roam/v1/web/auth";
 import { useState } from "react";
-import { DEFAULT_TOOL_BASE_URL } from "./config.ts";
+import { DEFAULT_TOOL_BASE_URL } from "../../shared/web-tools/endpoint.ts";
 import { WEB_TOOLS_FLOW, WebToolsSettingsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 

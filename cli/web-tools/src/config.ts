@@ -1,12 +1,9 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_TOOL_BASE_URL } from "../../../shared/web-tools/endpoint.ts";
 
 export const DEFAULT_CONFIG_PATH = join(homedir(), ".pi", "agent", "@myagent", "web-tools", "config.json");
-export const DEFAULT_TOOL_BASE_URL = "https://api.deepseek.com/v1/tools";
-export const OFFICIAL_TOOL_ORIGIN = "https://api.deepseek.com";
-
-export type ToolOperation = "search" | "fetch";
 
 export interface WebToolsConfig {
 	baseUrl?: string;
@@ -81,16 +78,4 @@ export function readConfig(path = DEFAULT_CONFIG_PATH): WebToolsConfig {
 
 export function resolveToolBaseUrl(config: WebToolsConfig): string {
 	return config.baseUrl ?? DEFAULT_TOOL_BASE_URL;
-}
-
-export function buildToolEndpoint(baseUrl: string, operation: ToolOperation): string {
-	return `${baseUrl.replace(/\/+$/, "")}/${operation}`;
-}
-
-export function isSameOrigin(value: string, origin: string): boolean {
-	try {
-		return new URL(value).origin === origin;
-	} catch {
-		return false;
-	}
 }

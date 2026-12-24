@@ -4,10 +4,9 @@ import {
 	buildToolEndpoint,
 	DEFAULT_TOOL_BASE_URL,
 	isSameOrigin,
-	normalizeToolBaseUrl,
 	OFFICIAL_TOOL_ORIGIN,
-	WebToolsConfigError,
-} from "../config.ts";
+} from "../../../shared/web-tools/endpoint.ts";
+import { normalizeToolBaseUrl, WebToolsConfigError } from "../config.ts";
 
 describe("web-tools settings", () => {
 	it("uses the official endpoint when the address is blank", () => {
