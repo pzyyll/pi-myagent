@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	type Ctx,
@@ -30,7 +26,6 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import { API_KEY_METHOD, WebToolsSettingsKind } from "../contract.ts";
 
-const REPOSITORY_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SEARCH_TOOL = "myroam__web_tools__tools__search";
 const FETCH_TOOL = "myroam__web_tools__tools__fetch";
 
@@ -61,30 +56,41 @@ let responder: Responder;
 
 before(async () => {
 	repository = mirroredRoamRepository(["web-tools"]);
-	t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
-	me = await owner(t, context);
-	settingsThing = await t.host.root(async (ctx) => {
-		const one = await ctx.get(OneThing, { kind: WebToolsSettingsKind.name });
-		await until(one.thing, (id) => id !== "", within("the web tools settings thing", ctx));
-		return one.thing.value as ThingId;
-	}, context);
-	requests = [];
-	responder = () => ({ body: { results: [] } });
-	server = createServer((request, response) => {
-		void handle(request, response);
-	});
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => resolve());
-	});
-	port = (server.address() as AddressInfo).port;
+	try {
+		t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
+		me = await owner(t, context);
+		settingsThing = await t.host.root(async (ctx) => {
+			const one = await ctx.get(OneThing, { kind: WebToolsSettingsKind.name });
+			await until(one.thing, (id) => id !== "", within("the web tools settings thing", ctx));
+			return one.thing.value as ThingId;
+		}, context);
+		requests = [];
+		responder = () => ({ body: { results: [] } });
+		server = createServer((request, response) => {
+			void handle(request, response);
+		});
+		await new Promise<void>((resolve, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", () => resolve());
+		});
+		port = (server.address() as AddressInfo).port;
+	} catch (error) {
+		await t?.close(context).catch(() => undefined);
+		repository.close();
+		throw error;
+	}
 });
 
 after(async () => {
-	server.closeAllConnections();
-	await new Promise<void>((resolve) => server.close(() => resolve()));
-	await t.close(context);
-	repository.close();
+	try {
+		if (server !== undefined) {
+			server.closeAllConnections();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+		if (t !== undefined) await t.close(context);
+	} finally {
+		repository?.close();
+	}
 });
 
 beforeEach(async () => {
@@ -220,12 +226,10 @@ async function scriptErrorOutput(code: string): Promise<string> {
 }
 
 it("discovers every Roam plugin from the repository root", async () => {
-	const mirror = mkdtempSync(join(tmpdir(), "pi-roam-root-"));
-	cpSync(join(REPOSITORY_ROOT, "package.json"), join(mirror, "package.json"));
-	cpSync(join(REPOSITORY_ROOT, "roam"), join(mirror, "roam"), { recursive: true });
-	cpSync(join(REPOSITORY_ROOT, "shared"), join(mirror, "shared"), { recursive: true });
-	const server = await testServer({ plugins: [mirror, TEST_MODEL_PROVIDER] }, context);
+	const repository = mirroredRoamRepository();
+	let server: TestServer | undefined;
 	try {
+		server = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
 		const { plugins } = (await server.host.registry(ServerRuntime, context)).value;
 		const names = plugins
 			.rows()
@@ -242,8 +246,11 @@ it("discovers every Roam plugin from the repository root", async () => {
 			"myroam.web-tools",
 		]);
 	} finally {
-		await server.close(context);
-		rmSync(mirror, { recursive: true, force: true });
+		try {
+			await server?.close(context);
+		} finally {
+			repository.close();
+		}
 	}
 });
 

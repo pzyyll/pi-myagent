@@ -1,4 +1,4 @@
-// Builds a temporary Roam repository root with the selected plugins and the shared packages.
+// Builds a temporary Roam repository root: the real root manifest by default, or only the selected plugins, plus shared/.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,15 +12,19 @@ export type RoamRepositoryMirror = {
 	close(): void;
 };
 
-export function mirroredRoamRepository(plugins: readonly string[]): RoamRepositoryMirror {
+export function mirroredRoamRepository(plugins?: readonly string[]): RoamRepositoryMirror {
 	const root = mkdtempSync(join(tmpdir(), "pi-roam-repository-"));
 	try {
-		const manifest = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "package.json"), "utf8")) as Record<
-			string,
-			unknown
-		>;
-		manifest.chord = { plugins: plugins.map((name) => `roam/${name}`) };
-		writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
+		if (plugins === undefined) {
+			cpSync(join(REPOSITORY_ROOT, "package.json"), join(root, "package.json"));
+		} else {
+			const manifest = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "package.json"), "utf8")) as Record<
+				string,
+				unknown
+			>;
+			manifest.chord = { plugins: plugins.map((name) => `roam/${name}`) };
+			writeFileSync(join(root, "package.json"), `${JSON.stringify(manifest, null, "\t")}\n`);
+		}
 		cpSync(join(REPOSITORY_ROOT, "roam"), join(root, "roam"), { recursive: true });
 		cpSync(join(REPOSITORY_ROOT, "shared"), join(root, "shared"), { recursive: true });
 	} catch (error) {
