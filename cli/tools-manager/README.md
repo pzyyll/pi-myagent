@@ -17,7 +17,7 @@ before that request can leave the previous selection in the saved session.
 ## Install
 
 ```bash
-pi install ./packages/tools-manager
+pi install ./cli/tools-manager
 ```
 
 ## Usage

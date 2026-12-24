@@ -8,7 +8,5 @@
 		"skipLibCheck": true,
 		"allowSyntheticDefaultImports": true,
 		"forceConsistentCasingInFileNames": true
-	},
-	"include": ["packages/*/src/**/*.ts"],
-	"exclude": ["**/*.test.ts"]
+	}
 }

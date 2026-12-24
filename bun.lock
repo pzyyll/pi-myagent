@@ -16,42 +16,42 @@
         "typescript": "^6.0.3",
       },
     },
-    "packages/auto-session-name": {
+    "cli/auto-session-name": {
       "name": "@myagent/auto-session-name",
       "version": "0.1.0",
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/claude-indicator": {
+    "cli/claude-indicator": {
       "name": "@myagent/claude-indicator",
       "version": "0.1.0",
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/mythemes": {
+    "cli/mythemes": {
       "name": "@myagent/ansi-themes",
       "version": "0.1.0",
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/responsive-footer": {
+    "cli/responsive-footer": {
       "name": "@myagent/responsive-footer",
       "version": "0.1.0",
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/system-prompts": {
+    "cli/system-prompts": {
       "name": "@myagent/system-prompts",
       "version": "0.1.0",
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/tools-manager": {
+    "cli/tools-manager": {
       "name": "@myagent/tools-manager",
       "version": "0.1.0",
       "peerDependencies": {
@@ -59,7 +59,7 @@
         "@earendil-works/pi-tui": "*",
       },
     },
-    "packages/usage-bar": {
+    "cli/usage-bar": {
       "name": "@myagent/usage-bar",
       "version": "0.1.0",
       "peerDependencies": {
@@ -67,7 +67,7 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
-    "packages/web-tools": {
+    "cli/web-tools": {
       "name": "@myagent/web-tools",
       "version": "0.1.0",
       "peerDependencies": {
@@ -75,7 +75,7 @@
         "typebox": "*",
       },
     },
-    "packages/xai-supergrok": {
+    "cli/xai-supergrok": {
       "name": "@myagent/xai-supergrok",
       "version": "0.1.0",
       "peerDependencies": {
@@ -147,23 +147,23 @@
 
     "@isaacs/nonrecursive-glob-match": ["@isaacs/nonrecursive-glob-match@1.0.3", "", {}, "sha512-SI7kyKHq4XXDRozw+r9GlRZkia1ZkFrpLW98r2IC2Bpr8YkFGE3fvjzmxCG0x78A++69HmDNrDvSMYBZmHGpKA=="],
 
-    "@myagent/ansi-themes": ["@myagent/ansi-themes@workspace:packages/mythemes"],
+    "@myagent/ansi-themes": ["@myagent/ansi-themes@workspace:cli/mythemes"],
 
-    "@myagent/auto-session-name": ["@myagent/auto-session-name@workspace:packages/auto-session-name"],
+    "@myagent/auto-session-name": ["@myagent/auto-session-name@workspace:cli/auto-session-name"],
 
-    "@myagent/claude-indicator": ["@myagent/claude-indicator@workspace:packages/claude-indicator"],
+    "@myagent/claude-indicator": ["@myagent/claude-indicator@workspace:cli/claude-indicator"],
 
-    "@myagent/responsive-footer": ["@myagent/responsive-footer@workspace:packages/responsive-footer"],
+    "@myagent/responsive-footer": ["@myagent/responsive-footer@workspace:cli/responsive-footer"],
 
-    "@myagent/system-prompts": ["@myagent/system-prompts@workspace:packages/system-prompts"],
+    "@myagent/system-prompts": ["@myagent/system-prompts@workspace:cli/system-prompts"],
 
-    "@myagent/tools-manager": ["@myagent/tools-manager@workspace:packages/tools-manager"],
+    "@myagent/tools-manager": ["@myagent/tools-manager@workspace:cli/tools-manager"],
 
-    "@myagent/usage-bar": ["@myagent/usage-bar@workspace:packages/usage-bar"],
+    "@myagent/usage-bar": ["@myagent/usage-bar@workspace:cli/usage-bar"],
 
-    "@myagent/web-tools": ["@myagent/web-tools@workspace:packages/web-tools"],
+    "@myagent/web-tools": ["@myagent/web-tools@workspace:cli/web-tools"],
 
-    "@myagent/xai-supergrok": ["@myagent/xai-supergrok@workspace:packages/xai-supergrok"],
+    "@myagent/xai-supergrok": ["@myagent/xai-supergrok@workspace:cli/xai-supergrok"],
 
     "@oxfmt/binding-android-arm-eabi": ["@oxfmt/binding-android-arm-eabi@0.84.0", "", { "os": "android", "cpu": "arm" }, "sha512-K/pL2n2yRznFsEQ0eJ8esoJZ4bmH9HMOvR5ReLRg2kOGmXal3Al3X2QlZKnUyQ0XFoI8wTqen9zLD7JOZe/NKA=="],
 

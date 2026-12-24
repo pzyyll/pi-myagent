@@ -84,6 +84,7 @@ afterEach(() => {
 describe("web-tools package loading", () => {
 	it.each([
 		["package", packageDir],
+		["cli package", resolve(repositoryRoot, "cli/web-tools")],
 		["repository root", repositoryRoot],
 	])("loads from the %s", async (_name, target) => {
 		const { session, errors } = await loadFrom(target);

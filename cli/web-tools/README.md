@@ -7,7 +7,7 @@ A [Pi](https://pi.dev) extension that provides `web_search` and `web_fetch` thro
 If you already installed the repository root as a Pi package, do not install this subpackage separately. Otherwise, run this command from the repository root:
 
 ```bash
-pi install ./packages/web-tools
+pi install ./cli/web-tools
 ```
 
 If another extension provides `web_search` or `web_fetch`, enable only one provider for each tool name.
