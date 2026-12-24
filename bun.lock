@@ -92,6 +92,10 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
+    "packages/web-tools": {
+      "name": "@myagent/core-web-tools",
+      "version": "0.1.0",
+    },
     "packages/xai-supergrok": {
       "name": "@myagent/core-xai-supergrok",
       "version": "0.1.0",
@@ -295,6 +299,8 @@
     "@myagent/auto-session-name": ["@myagent/auto-session-name@workspace:cli/auto-session-name"],
 
     "@myagent/claude-indicator": ["@myagent/claude-indicator@workspace:cli/claude-indicator"],
+
+    "@myagent/core-web-tools": ["@myagent/core-web-tools@workspace:packages/web-tools"],
 
     "@myagent/core-xai-supergrok": ["@myagent/core-xai-supergrok@workspace:packages/xai-supergrok"],
 
