@@ -1,0 +1,679 @@
+/*
+ * The tasks plugin's page styles: the panel in a session's side pane, the three views, the detail drawer, the composer
+ * footer shortcut and the sent comment's transcript body. Elanor's semantic tokens only; light and dark follow the
+ * page, and narrow panes reflow the board and the toolbar.
+ */
+
+.panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.title {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	letter-spacing: var(--semantic-typography-ui-primary-letter-spacing);
+}
+
+.grow {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.hint {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+/* Progress */
+.progress {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.bar {
+	display: flex;
+	block-size: var(--semantic-dimension-size-xxx-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.segment {
+	block-size: 100%;
+}
+
+.segDone {
+	background: var(--semantic-color-background-fill-primary);
+}
+
+.segInProgress {
+	background: var(--semantic-color-text-information);
+}
+
+.segReview {
+	background: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.segPaused {
+	background: var(--semantic-color-text-secondary);
+}
+
+.segBlocked {
+	background: var(--semantic-color-text-negative);
+}
+
+.segTodo {
+	background: var(--semantic-color-border-secondary);
+}
+
+.progressMeta {
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-small);
+	font-variant-numeric: tabular-nums;
+}
+
+.percent {
+	font: var(--semantic-typography-ui-label);
+	letter-spacing: var(--semantic-typography-ui-label-letter-spacing);
+}
+
+.count {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.pendingReviews {
+	margin: 0;
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.planControls,
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.tools {
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.search {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.select {
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+
+.field .select {
+	inline-size: 100%;
+}
+
+.content {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.taskNumber {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-code-secondary);
+	letter-spacing: var(--semantic-typography-code-secondary-letter-spacing);
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	padding-block: var(--semantic-dimension-space-control-padding-block-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	white-space: nowrap;
+}
+
+.badgeNegative {
+	color: var(--semantic-color-text-negative);
+}
+
+.badgeWarning {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.badgeInfo {
+	color: var(--semantic-color-text-information);
+}
+
+/* Kanban */
+.board {
+	display: grid;
+	grid-template-columns: repeat(
+		auto-fit,
+		minmax(min(100%, var(--semantic-dimension-size-max-width-content-small)), 1fr)
+	);
+	gap: var(--semantic-dimension-space-gap-small);
+	align-items: start;
+}
+
+.lane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-max-width-content-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.laneOver {
+	outline: var(--semantic-dimension-border-width-focus-ring) dashed var(--semantic-color-border-information);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-ring));
+}
+
+.laneHead,
+.groupHead,
+.treeHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	font: var(--semantic-typography-ui-label);
+	letter-spacing: var(--semantic-typography-ui-label-letter-spacing);
+}
+
+.laneCount {
+	margin-inline-start: auto;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	font-variant-numeric: tabular-nums;
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	overflow-wrap: anywhere;
+}
+
+.cardTop {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.cardTitle {
+	flex: 1;
+	min-inline-size: 0;
+	justify-content: flex-start;
+	text-align: start;
+	white-space: normal;
+}
+
+.cardPercent,
+.ratio,
+.rowPercent {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-code-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.cardBadges,
+.rowBadges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.cardOwner,
+.cardMeta {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.cardMeta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.cardActions {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.cardError {
+	margin: 0;
+	min-inline-size: 0;
+}
+
+/* List */
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.listGroup {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.listRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-control-padding-block-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-small);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: 0;
+	text-align: start;
+	white-space: normal;
+}
+
+.rowTitle {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.rowOwner,
+.rowSteps {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+/* Timeline: tree and activity */
+.timeline,
+.activity {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.tree {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.branch {
+	position: relative;
+	min-inline-size: 0;
+}
+
+.branchRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.branchTitle {
+	flex: 1;
+	min-inline-size: 0;
+	justify-content: flex-start;
+	text-align: start;
+	white-space: normal;
+}
+
+.branchChildren {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-inline-start: var(--semantic-dimension-space-gap-medium);
+	padding-inline-start: var(--semantic-dimension-space-padding-small);
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.treeDot {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-primary);
+}
+
+.treeDot[data-stage="done"] {
+	background: var(--semantic-color-text-positive);
+}
+
+.treeDot[data-stage="in_progress"] {
+	background: var(--semantic-color-background-fill-primary);
+}
+
+.treeDot[data-stage="review"] {
+	background: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.events {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.eventRow {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+}
+
+.eventTime {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-code-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.eventBody {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.eventBody p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.eventActor {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.eventText {
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+}
+
+/* Settings footer */
+.footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.settingsField {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.interval {
+	max-inline-size: var(--semantic-dimension-size-max-width-content-small);
+}
+
+.footer .hint {
+	flex-basis: 100%;
+}
+
+/* Detail drawer */
+.drawer {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: min(var(--semantic-dimension-size-max-width-drawer), 100%);
+	block-size: 100%;
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-medium);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	box-shadow: var(--semantic-shadow-popup);
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+}
+
+.drawerHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.drawerTitle {
+	flex: 1;
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	letter-spacing: var(--semantic-typography-ui-primary-letter-spacing);
+}
+
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.fieldRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.fieldRow > .field {
+	flex: 1 1 var(--semantic-dimension-size-max-width-content-small);
+}
+
+.checkField {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-primary);
+}
+
+.detailSection {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+}
+
+.pendingRequest {
+	margin: 0;
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.stepsEditor {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.stepRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.comments {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	max-block-size: var(--semantic-dimension-size-max-width-content-large);
+	overflow: auto;
+}
+
+.comment {
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	overflow-wrap: anywhere;
+}
+
+.comment small {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.comment p {
+	margin: var(--semantic-dimension-space-gap-xx-small) 0 0;
+	white-space: pre-wrap;
+}
+
+.inlineActions,
+.formActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.formActions {
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+}
+
+.history {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.history li {
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.error {
+	min-inline-size: 0;
+}
+
+/* Composer footer shortcut */
+.footerButton {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.footerReviews {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+/* Sent comment body in the transcript */
+.commentEntry {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.commentEntryMeta {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.commentEntryText {
+	margin: 0;
+	white-space: pre-wrap;
+}
+
+/* Expandable progress card of a task tool call in a transcript */
+.progressCard {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+}
+
+.progressCardSummary {
+	cursor: pointer;
+	font-variant-numeric: tabular-nums;
+}
+
+.progressCardList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin: var(--semantic-dimension-space-gap-x-small) 0 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}

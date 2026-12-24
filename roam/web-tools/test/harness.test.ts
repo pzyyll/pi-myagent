@@ -242,6 +242,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 			"myroam.ext-theme",
 			"myroam.newapi",
 			"myroam.supergrok",
+			"myroam.tasks",
 			"myroam.usage-bar",
 			"myroam.web-tools",
 		]);

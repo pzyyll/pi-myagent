@@ -11,7 +11,8 @@
 		"./xai-supergrok/contract": "./roam/xai-supergrok/contract.ts",
 		"./newapi-provider/contract": "./roam/newapi-provider/contract.ts",
 		"./usage-bar/contract": "./roam/usage-bar/contract.ts",
-		"./web-tools/contract": "./roam/web-tools/contract.ts"
+		"./web-tools/contract": "./roam/web-tools/contract.ts",
+		"./tasks/contract": "./roam/tasks/contract.ts"
 	},
 	"devDependencies": {
 		"@earendil-works/pi-agent-core": "1.6.0",

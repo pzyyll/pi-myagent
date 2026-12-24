@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.tasks",
+	"version": "0.1.0",
+	"title": "Tasks",
+	"description": "One task tree per active plan in a session, with Kanban, List and Timeline views, a Drawer for details, and tools for the agent."
+}
