@@ -13,10 +13,10 @@ export const WINDOWS_BASH_SECTION = "windows-bash";
 
 /** What the model is told while a Windows machine runs its commands through `bash` (English: prompts are never translated). */
 export const WINDOWS_BASH_TEXT =
-	"On Windows the bash tool runs a bash shell (Git Bash when pi-env finds it, possibly another bash), not cmd.exe " +
-	"or PowerShell. `nul` is not a null device in bash: redirecting to `nul`, `NUL` or `nul:` creates a regular file " +
-	"with that name in the working directory. To discard output, always redirect to `/dev/null` (for example " +
-	"`command > /dev/null 2>&1`), never to `nul`. If a `nul` file already exists, remove it with `rm -- ./nul`.";
+	"The bash tool runs in bash on Windows, not cmd.exe or PowerShell. `nul` is not a null device here: redirecting " +
+	"to `nul`, `NUL` or `nul:` creates a regular file with that name in the working directory. Always redirect " +
+	"discarded output to `/dev/null` (for example `command > /dev/null 2>&1`), never to `nul`. If a `nul` file " +
+	"already exists, remove it with `rm -- ./nul`.";
 
 /**
  * Whether `env`'s machine runs Windows, or `undefined` when its environment is not one whose platform is known.

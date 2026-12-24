@@ -8,10 +8,10 @@ its text while its condition holds.
 One always-installed extension in a session's worker, with the prompt sections below:
 
 - **`windows-bash`**: while `bash` is offered to the model and the conversation's machine runs Windows, tells the
-  model that the `bash` tool there runs a bash shell (Git Bash when pi-env finds it, possibly another bash), not
-  cmd.exe or PowerShell, and that `nul` is not a null device in bash: `> nul`, `> NUL` and `> nul:` create a regular
-  file named `nul` in the working directory. It asks the model to discard output with `/dev/null` (for example
-  `command > /dev/null 2>&1`) and to remove an existing `nul` file with `rm -- ./nul`.
+  model that the bash tool runs in bash on Windows, not cmd.exe or PowerShell, and that `nul` is not a null device
+  there: `> nul`, `> NUL` and `> nul:` create a regular file named `nul` in the working directory. It asks the model
+  to always redirect discarded output to `/dev/null` (for example `command > /dev/null 2>&1`), never to `nul`, and
+  to remove an existing `nul` file with `rm -- ./nul`.
 
 The plugin has no tools and no settings. Turn it on or off on the Plugins page.
 
