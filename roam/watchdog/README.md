@@ -39,11 +39,11 @@ The Bash tool enforces the timeout through the environment. A timeout at a watch
 
 The monitor reads each conversation's live state (`LiveDoc`) through one observation per active conversation. It charges a code-mode call only while the call is `running` and no nested tool call below it is unfinished. It does not charge time in `pending`, `waiting` or `sleeping`, a parked approval, or time with an unfinished nested call. A parent resumes with its remaining budget. Nested managed calls have their own limits.
 
-The monitor does not insert `timeout_ms` into a script and does not override a caller-supplied deadline. When the active budget is reached, the monitor checks the latest slot, owner and status, calls `abortTask()` once for that task only, and waits for its terminal result. `terminal` is treated as a race, not an interruption. The parent call is not cancelled automatically.
+The monitor does not insert `timeout_ms` into a script and does not override a caller-supplied deadline. When the active budget is reached, the monitor checks the latest slot, owner and status. After the asynchronous `getTask` check it rechecks the current observation: the same observation, the slot still running, an active code-mode call with no unfinished nested call, or still-valid repeated-error evidence for Bash. A new child task or resumed normal output cancels that queued interruption without harm, and detection can run again later. The monitor then calls `abortTask()` once for that task only and waits for its terminal result. `terminal` is treated as a race, not an interruption. The parent call is not cancelled automatically.
 
 ## Repeated failure detection
 
-The detector counts complete Python traceback blocks from the header line through the exception line. It normalizes only leading timestamps and traceback frame line numbers. It preserves exception messages, error codes and progress numbers. Matches must be consecutive: distinct substantive output resets the sequence.
+The detector counts complete Python traceback blocks from the header line through the exception line. Recognition is conservative: a block needs at least one well-formed `File "...", line N` frame and an exception-looking ending such as `ValueError: message`, `ZeroDivisionError: message` or a bare standard exception name. Ordinary text after a header or a frame, and incomplete blocks without a valid ending, are never counted. It normalizes only leading timestamps and traceback frame line numbers. It preserves exception messages, error codes and progress numbers. Matches must be consecutive: distinct substantive output resets the sequence.
 
 It compares successive retained windows, uses host drop counters to avoid recounting the same bytes, discards partial blocks and restarts evidence on an ambiguous overlap or gap. It does not estimate byte rates from snapshots. A split block counts once when its exception line completes. An oversized block that does not fit the retention bound is discarded.
 
@@ -79,8 +79,8 @@ Counts are local to the worker and are transient. A new run resets the count for
 
 ## Failure behavior
 
-- If observation fails or loses continuity, the detector discards uncertain evidence and keeps the injected Bash limits. It does not cancel on stale data.
-- If a cancellation fails or is not confirmed within 5 s, the monitor reports `WATCHDOG_CANCEL_UNCONFIRMED` through the worker error reporter. It does not send repeated kills and does not assume the command stopped.
+- If observation cannot attach or its stream breaks abnormally, the worker reports `WATCHDOG_OBSERVATION_LOST` once for that outage, discards stale live state and evidence, and keeps the injected Bash limits. A failed observation never throws from `beforeTool` and never blocks a Bash call. The observer stays available so later updates start detection again. Normal shutdown and detach report nothing.
+- If `abortTask()` or `waitForTask()` fails or does not finish within the one 5 s cancellation deadline, the monitor reports `WATCHDOG_CANCEL_UNCONFIRMED` once through the worker error reporter. The same deadline covers both calls. It does not send repeated kills and does not assume the command stopped.
 - An approval or user stop that wins a race keeps the host's decision. The watchdog never bypasses a gate, retries an operation or extends a caller deadline.
 - Observers and timers are released on completion, detach and close.
 

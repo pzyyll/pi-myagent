@@ -14,9 +14,12 @@ import {
 	fauxToolCall,
 	LiveDoc,
 	ROOT_CONVERSATION_ID,
+	ToolTask,
 } from "@earendil-works/pi-roam/v1/worker";
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { accountScriptTime, CallMonitor } from "../monitor.ts";
+import { createRecoveryTracker } from "../recovery.ts";
+import { createWatchdogExtension } from "../worker.ts";
 import {
 	boundBashArguments,
 	DEFAULT_WATCHDOG_POLICY,
@@ -938,4 +941,391 @@ it("active budget: terminal is a race and an unconfirmed cancellation is reporte
 	assert.ok(stuck.monitor.markFor(7 as never, 5 as never) !== undefined);
 	stuck.controller.abort();
 	await stuck.running;
+});
+
+function fakeLiveView(live: Record<string, unknown>) {
+	return { conversation: { id: 7 }, entries: [], docs: { [LiveDoc.definition.kind]: live } };
+}
+
+function fakeOpened(harness: unknown): RegistryValue<OpenHarness | undefined> {
+	return {
+		value: harness,
+		watch: async () => ({
+			value: harness,
+			start() {},
+			stop: async () => ({ kind: "stopped" }),
+		}),
+	} as unknown as RegistryValue<OpenHarness | undefined>;
+}
+
+function beforeToolOf(extension: ReturnType<typeof createWatchdogExtension>) {
+	const registration = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
+	const handlers = registration?.handlers as
+		| {
+				readonly beforeTool?: (
+					call: unknown,
+					api: unknown,
+					context: unknown,
+				) => Promise<{ readonly arguments?: { readonly timeout?: number } } | undefined>;
+		  }
+		| undefined;
+	assert.ok(handlers?.beforeTool !== undefined, "the extension has a beforeTool hook");
+	return handlers.beforeTool;
+}
+
+it("active budget: an observation attach failure is reported once and Bash keeps its limit", async () => {
+	let attempts = 0;
+	const reports: string[] = [];
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async () => {
+				attempts++;
+				throw new Error("view unavailable");
+			},
+			getTask: async () => undefined,
+			abortTask: async () => "terminal",
+			waitForTask: async () => ({}),
+		},
+	} as unknown as OpenHarness;
+	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1, bashMaxSeconds: 2, tickMs: 100_000 };
+	const monitor = new CallMonitor({ policy, report: (what) => reports.push(what) });
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await delay(0);
+	const extension = createWatchdogExtension(policy, monitor, createRecoveryTracker());
+	const beforeTool = beforeToolOf(extension);
+	const api = { taskId: 11, conversationId: 7, snapshot: async () => undefined };
+	const call = { id: "call-1", name: "bash", arguments: { command: "echo ok" } };
+	const first = await beforeTool(call, api, context);
+	assert.equal(first?.arguments?.timeout, 1, "bash keeps the watchdog timeout when observation fails");
+	const second = await beforeTool({ ...call, id: "call-2" }, { ...api, taskId: 12 }, context);
+	assert.equal(second?.arguments?.timeout, 1);
+	assert.ok(attempts >= 1);
+	assert.equal(
+		reports.filter((line) => line.includes("WATCHDOG_OBSERVATION_LOST")).length,
+		1,
+		JSON.stringify(reports),
+	);
+	controller.abort();
+	await running;
+});
+
+it("active budget: a failing monitor in beforeTool does not block Bash and keeps its limit", async () => {
+	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1, bashMaxSeconds: 2 };
+	const failingMonitor = {
+		ensureObserved: async () => {
+			throw new Error("attach exploded");
+		},
+		markFor: () => undefined,
+	} as unknown as CallMonitor;
+	const extension = createWatchdogExtension(policy, failingMonitor, createRecoveryTracker());
+	const beforeTool = beforeToolOf(extension);
+	const decision = await beforeTool(
+		{ id: "c1", name: "bash", arguments: { command: "echo ok" } },
+		{ taskId: 21, conversationId: 7, snapshot: async () => undefined },
+		context,
+	);
+	assert.equal(decision?.arguments?.timeout, 1);
+});
+
+it("active budget: an abnormal stream break reports once, discards stale evidence, and recovers", async () => {
+	let now = 0;
+	const reports: string[] = [];
+	let aborts = 0;
+	let advance: ((call: unknown) => void) | undefined;
+	const view = () => fakeLiveView({ tools: [{ callId: "c", name: "codemode", taskId: 5, status: "running" }] });
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async (_id: unknown, observer: { advance: (call: unknown) => void }) => {
+				advance = observer.advance;
+				return { value: view(), detach() {} };
+			},
+			getTask: async (id: unknown) => ({ id, conversationId: 7, state: { status: "running" } }),
+			abortTask: async () => {
+				aborts++;
+				return "terminal";
+			},
+			waitForTask: async () => ({}),
+		},
+	} as unknown as OpenHarness;
+	const monitor = new CallMonitor({
+		policy: { ...DEFAULT_WATCHDOG_POLICY, scriptActiveMs: 100, tickMs: 100_000 },
+		now: () => now,
+		report: (what) => reports.push(what),
+	});
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await monitor.ensureObserved(7 as never, context);
+	await delay(10);
+	now = 80;
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(10);
+	assert.equal(aborts, 0);
+	advance?.({ kind: "failed", error: new Error("stream broke") });
+	assert.equal(
+		reports.filter((line) => line.includes("WATCHDOG_OBSERVATION_LOST")).length,
+		1,
+		JSON.stringify(reports),
+	);
+	advance?.({ kind: "failed", error: new Error("still broken") });
+	assert.equal(
+		reports.filter((line) => line.includes("WATCHDOG_OBSERVATION_LOST")).length,
+		1,
+		"an outage is reported once",
+	);
+	now = 90;
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(10);
+	now = 170;
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(10);
+	assert.equal(aborts, 0, "the stale pre-break charge was discarded");
+	now = 200;
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(20);
+	assert.equal(aborts, 1, "detection resumes after the stream recovers");
+	controller.abort();
+	await running;
+});
+
+it("active budget: a new child during the getTask check cancels that abort and detection resumes later", async () => {
+	let now = 0;
+	let aborts = 0;
+	let getTaskCalls = 0;
+	let release: ((value: unknown) => void) | undefined;
+	let advance: ((call: unknown) => void) | undefined;
+	const view = (nestedTools: readonly unknown[]) =>
+		fakeLiveView({ tools: [{ callId: "c", name: "codemode", taskId: 5, status: "running" }], nestedTools });
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async (_id: unknown, observer: { advance: (call: unknown) => void }) => {
+				advance = observer.advance;
+				return { value: view([]), detach() {} };
+			},
+			getTask: async (id: unknown) => {
+				getTaskCalls++;
+				if (getTaskCalls === 1) {
+					return await new Promise((resolve) => {
+						release = resolve;
+					});
+				}
+				return { id, conversationId: 7, state: { status: "running" } };
+			},
+			abortTask: async () => {
+				aborts++;
+				return "terminal";
+			},
+			waitForTask: async () => ({}),
+		},
+	} as unknown as OpenHarness;
+	const monitor = new CallMonitor({
+		policy: { ...DEFAULT_WATCHDOG_POLICY, scriptActiveMs: 100, tickMs: 100_000 },
+		now: () => now,
+		report: () => {},
+	});
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await monitor.ensureObserved(7 as never, context);
+	await delay(10);
+	now = 150;
+	advance?.({ kind: "value", value: view([]), ops: [], retired: false });
+	await delay(10);
+	assert.equal(getTaskCalls, 1);
+	const child = {
+		callId: "c/c1",
+		name: "bash",
+		taskId: 6,
+		parentTaskId: 5,
+		parentCallId: "c",
+		status: "running",
+		arguments: { command: "sleep 5" },
+	};
+	now = 160;
+	advance?.({ kind: "value", value: view([child]), ops: [], retired: false });
+	await delay(10);
+	release?.({ id: 5, conversationId: 7, state: { status: "running" } });
+	await delay(20);
+	assert.equal(aborts, 0, "the new unfinished child made that codemode cancellation stale");
+	now = 200;
+	advance?.({ kind: "value", value: view([]), ops: [], retired: false });
+	await delay(20);
+	assert.equal(aborts, 1, "after the child ends the call is detected again");
+	controller.abort();
+	await running;
+});
+
+it("interrupt one: normal output before the getTask check cancels that abort and later evidence detects again", async () => {
+	let aborts = 0;
+	let getTaskCalls = 0;
+	let release: ((value: unknown) => void) | undefined;
+	let advance: ((call: unknown) => void) | undefined;
+	const block = (index: number) => {
+		const stamp = `2026-12-25 12:00:00,${String(index).padStart(3, "0")}`;
+		return [
+			`${stamp} Traceback (most recent call last):`,
+			`${stamp}   File "job.py", line ${10 + (index % 3)}, in <module>`,
+			`${stamp}     main()`,
+			`${stamp}   File "job.py", line ${40 + (index % 5)}, in main`,
+			`${stamp}     raise ValueError("loop failure")`,
+			`${stamp} ValueError: loop failure`,
+		]
+			.join("\n")
+			.concat("\n");
+	};
+	let output = block(1) + block(2);
+	const view = () => fakeLiveView({ tools: [{ callId: "c", name: "bash", taskId: 9, status: "running", output }] });
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async (_id: unknown, observer: { advance: (call: unknown) => void }) => {
+				advance = observer.advance;
+				return { value: view(), detach() {} };
+			},
+			getTask: async (id: unknown) => {
+				getTaskCalls++;
+				if (getTaskCalls === 1) {
+					return await new Promise((resolve) => {
+						release = resolve;
+					});
+				}
+				return { id, conversationId: 7, state: { status: "running" } };
+			},
+			abortTask: async () => {
+				aborts++;
+				return "terminal";
+			},
+			waitForTask: async () => ({}),
+		},
+	} as unknown as OpenHarness;
+	const policy = {
+		...DEFAULT_WATCHDOG_POLICY,
+		scriptActiveMs: 60_000,
+		tickMs: 100_000,
+		progress: { ...DEFAULT_WATCHDOG_POLICY.progress, matches: 2, graceMs: 0 },
+	};
+	const monitor = new CallMonitor({ policy, now: () => 0, report: () => {} });
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await monitor.ensureObserved(7 as never, context);
+	await delay(10);
+	assert.equal(getTaskCalls, 1);
+	output += "normal progress: step 2\n";
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(10);
+	release?.({ id: 9, conversationId: 7, state: { status: "running" } });
+	await delay(20);
+	assert.equal(aborts, 0, "normal output invalidated the repeated-error evidence");
+	output += block(3) + block(4);
+	advance?.({ kind: "value", value: view(), ops: [], retired: false });
+	await delay(20);
+	assert.equal(aborts, 1, "later repeated evidence is detected again");
+	controller.abort();
+	await running;
+});
+
+it("active budget: a hanging abortTask is bounded by the cancellation deadline and reported once", async () => {
+	let aborts = 0;
+	let advance: ((call: unknown) => void) | undefined;
+	const reports: string[] = [];
+	const view = fakeLiveView({ tools: [{ callId: "c", name: "codemode", taskId: 5, status: "running" }] });
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async (_id: unknown, observer: { advance: (call: unknown) => void }) => {
+				advance = observer.advance;
+				return { value: view, detach() {} };
+			},
+			getTask: async (id: unknown) => ({ id, conversationId: 7, state: { status: "running" } }),
+			abortTask: () => {
+				aborts++;
+				return new Promise(() => {});
+			},
+			waitForTask: async () => {
+				throw new Error("waitForTask must not be called while abortTask hangs");
+			},
+		},
+	} as unknown as OpenHarness;
+	const monitor = new CallMonitor({
+		policy: { ...DEFAULT_WATCHDOG_POLICY, scriptActiveMs: 0, tickMs: 100_000, cancelConfirmMs: 80 },
+		now: () => 0,
+		report: (what) => reports.push(what),
+	});
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await monitor.ensureObserved(7 as never, context);
+	await delay(150);
+	assert.equal(aborts, 1);
+	assert.equal(
+		reports.filter((line) => line.includes(WATCHDOG_CANCEL_UNCONFIRMED)).length,
+		1,
+		JSON.stringify(reports),
+	);
+	advance?.({ kind: "value", value: view, ops: [], retired: false });
+	await delay(20);
+	assert.equal(aborts, 1, "no repeated cancellation after the deadline");
+	assert.equal(reports.filter((line) => line.includes(WATCHDOG_CANCEL_UNCONFIRMED)).length, 1);
+	controller.abort();
+	await running;
+});
+
+it("active budget: abortTask and waitForTask share one cancellation deadline", async () => {
+	let aborts = 0;
+	let advance: ((call: unknown) => void) | undefined;
+	let abortSignal: AbortSignal | undefined;
+	let waitSignal: AbortSignal | undefined;
+	const reports: string[] = [];
+	const view = fakeLiveView({ tools: [{ callId: "c", name: "codemode", taskId: 5, status: "running" }] });
+	const fakeHarness = {
+		closing: false,
+		durable: {
+			observeConversation: async (_id: unknown, observer: { advance: (call: unknown) => void }) => {
+				advance = observer.advance;
+				return { value: view, detach() {} };
+			},
+			getTask: async (id: unknown) => ({ id, conversationId: 7, state: { status: "running" } }),
+			abortTask: async (_id: unknown, apiContext: { readonly abortSignal?: AbortSignal }) => {
+				aborts++;
+				abortSignal = apiContext.abortSignal;
+				await delay(30);
+				return "marked";
+			},
+			waitForTask: async (_id: unknown, waitContext: { readonly abortSignal?: AbortSignal }) => {
+				waitSignal = waitContext.abortSignal;
+				await new Promise((_resolve, reject) => {
+					if (waitContext.abortSignal?.aborted === true) reject(new Error("deadline"));
+					else
+						waitContext.abortSignal?.addEventListener("abort", () => reject(new Error("deadline")), {
+							once: true,
+						});
+				});
+			},
+		},
+	} as unknown as OpenHarness;
+	const monitor = new CallMonitor({
+		policy: { ...DEFAULT_WATCHDOG_POLICY, scriptActiveMs: 0, tickMs: 100_000, cancelConfirmMs: 100 },
+		now: () => 0,
+		report: (what) => reports.push(what),
+	});
+	const controller = new AbortController();
+	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await monitor.ensureObserved(7 as never, context);
+	await delay(200);
+	assert.equal(aborts, 1);
+	assert.ok(abortSignal !== undefined && waitSignal !== undefined, "both calls received a deadline context");
+	assert.equal(abortSignal, waitSignal, "abortTask and waitForTask share the one deadline signal");
+	assert.equal(abortSignal?.aborted, true);
+	assert.equal(
+		reports.filter((line) => line.includes(WATCHDOG_CANCEL_UNCONFIRMED)).length,
+		1,
+		JSON.stringify(reports),
+	);
+	advance?.({ kind: "value", value: view, ops: [], retired: false });
+	await delay(20);
+	assert.equal(aborts, 1);
+	assert.equal(reports.filter((line) => line.includes(WATCHDOG_CANCEL_UNCONFIRMED)).length, 1);
+	controller.abort();
+	await running;
 });

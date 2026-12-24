@@ -114,14 +114,21 @@ export function createWatchdogExtension(
 
 	const beforeTool: ToolHooks["beforeTool"] = async (call, api, context) => {
 		if (call.name !== "bash" && call.name !== "codemode") return undefined;
-		await monitor.ensureObserved(api.conversationId, context);
-		const runKey = await runKeyOf(api, context);
-		if (runKey !== undefined && recovery.stopped(String(api.conversationId), runKey)) {
-			return { block: recoveryLimitMessage() };
+		const bounded = call.name === "bash" ? boundBashArguments(call.arguments, policy) : undefined;
+		try {
+			await monitor.ensureObserved(api.conversationId, context);
+		} catch {
+			// Observation loss must not block a tool: the monitor reports it and per-call limits stay in effect.
 		}
-		if (call.name !== "bash") return undefined;
-		const bounded = boundBashArguments(call.arguments, policy);
-		if (bounded === undefined) return undefined;
+		try {
+			const runKey = await runKeyOf(api, context);
+			if (runKey !== undefined && recovery.stopped(String(api.conversationId), runKey)) {
+				return { block: recoveryLimitMessage() };
+			}
+		} catch {
+			// A missing run key keeps per-call limits and leaves run-level protection unavailable.
+		}
+		if (call.name !== "bash" || bounded === undefined) return undefined;
 		bashTimeouts.set(String(api.taskId), bounded);
 		type BeforeToolResult = NonNullable<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
 		return { arguments: bounded.arguments as NonNullable<BeforeToolResult["arguments"]> };

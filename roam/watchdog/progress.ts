@@ -30,6 +30,8 @@ export type ProgressState = {
 	readonly inBlock: boolean;
 	/** Offset in `tail` of the open block's header line. */
 	readonly blockStart: number;
+	/** Whether the open block has seen at least one well-formed Python frame line. */
+	readonly blockHasFrame: boolean;
 	/** Hash of the normalized block whose consecutive repeats are being counted. */
 	readonly signature: string | undefined;
 	readonly occurrences: readonly number[];
@@ -38,6 +40,15 @@ export type ProgressState = {
 
 const HEADER = "Traceback (most recent call last):";
 const FRAME_LINE = /^(\s*File ".*", line )(\d+)(.*)$/;
+const COMPLETE_FRAME_LINE = /^\s+File ".*", line \d+(?:, in .*)?$/;
+const EXCEPTION_WITH_MESSAGE = /^(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*(?:: .+)$/;
+const EXCEPTION_BARE =
+	/^(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Z][A-Za-z0-9_]*(?:Error|Exception|Interrupt|Exit|Warning|Iteration|Group)|Error|Exception|Interrupt|Exit|Warning|Iteration|Group)$/;
+
+/** Whether a non-indented traceback line conservatively looks like a Python exception ending. */
+function isExceptionLine(stripped: string): boolean {
+	return EXCEPTION_WITH_MESSAGE.test(stripped) || EXCEPTION_BARE.test(stripped);
+}
 const TIMESTAMP_PREFIX =
 	/^(?:\[?\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?|\[?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\]?)[ \t]?/;
 const encoder = new TextEncoder();
@@ -136,6 +147,7 @@ type MutableProgress = {
 	pending: number;
 	inBlock: boolean;
 	blockStart: number;
+	blockHasFrame: boolean;
 	signature: string | undefined;
 	occurrences: number[];
 	suspectAtMs: number | undefined;
@@ -182,6 +194,7 @@ function parseLines(state: MutableProgress, elapsedMs: number, limits: ProgressL
 			if (stripped.trimEnd() === HEADER) {
 				state.inBlock = true;
 				state.blockStart = index;
+				state.blockHasFrame = false;
 				index = lineEnd;
 				continue;
 			}
@@ -195,15 +208,45 @@ function parseLines(state: MutableProgress, elapsedMs: number, limits: ProgressL
 			continue;
 		}
 		if (/^\s/.test(stripped)) {
+			if (COMPLETE_FRAME_LINE.test(stripped)) {
+				state.blockHasFrame = true;
+				index = lineEnd;
+				continue;
+			}
+			if (state.blockHasFrame) {
+				// Indented source or caret lines belong to the frame above them.
+				index = lineEnd;
+				continue;
+			}
+			// Indented text before any frame is not a Python traceback frame.
+			state.inBlock = false;
+			state.blockStart = 0;
+			state.blockHasFrame = false;
+			clearEvidence(state);
 			index = lineEnd;
 			continue;
 		}
-		const rawBlock = state.tail.slice(state.blockStart, lineEnd);
-		const signature = signatureOf(normalizeBlock(rawBlock));
+		if (state.blockHasFrame && isExceptionLine(stripped)) {
+			const rawBlock = state.tail.slice(state.blockStart, lineEnd);
+			const signature = signatureOf(normalizeBlock(rawBlock));
+			state.inBlock = false;
+			state.blockStart = 0;
+			state.blockHasFrame = false;
+			index = lineEnd;
+			recordBlock(state, signature, elapsedMs, limits);
+			continue;
+		}
+		// An incomplete or ordinary block is never counted. Discard it, restart evidence, and reprocess this line.
 		state.inBlock = false;
 		state.blockStart = 0;
+		state.blockHasFrame = false;
+		clearEvidence(state);
+		if (stripped.trimEnd() === HEADER) {
+			state.inBlock = true;
+			state.blockStart = index;
+			state.blockHasFrame = false;
+		}
 		index = lineEnd;
-		recordBlock(state, signature, elapsedMs, limits);
 	}
 	state.pending = index;
 }
@@ -213,6 +256,7 @@ function rebaseline(state: MutableProgress, output: string, limits: ProgressLimi
 	clearEvidence(state);
 	state.inBlock = false;
 	state.blockStart = 0;
+	state.blockHasFrame = false;
 	state.tail = trimTail(output, limits.retainedBytes);
 	state.pending = state.tail.length;
 }
@@ -237,6 +281,7 @@ export function evaluateProgress(
 		pending: 0,
 		inBlock: false,
 		blockStart: 0,
+		blockHasFrame: false,
 		signature: undefined,
 		occurrences: [],
 		suspectAtMs: undefined,
@@ -275,6 +320,7 @@ export function evaluateProgress(
 				state.inBlock = previous.inBlock;
 				state.pending = previous.pending - shift;
 				state.blockStart = previous.blockStart - shift;
+				state.blockHasFrame = previous.blockHasFrame;
 				state.signature = previous.signature;
 				state.occurrences = [...previous.occurrences];
 				state.suspectAtMs = previous.suspectAtMs;
@@ -304,6 +350,7 @@ export function evaluateProgress(
 				state.inBlock = previous.inBlock;
 				state.pending = previous.pending - removed;
 				state.blockStart = previous.blockStart - removed;
+				state.blockHasFrame = previous.blockHasFrame;
 				state.signature = previous.signature;
 				state.occurrences = [...previous.occurrences];
 				state.suspectAtMs = previous.suspectAtMs;
@@ -346,6 +393,7 @@ export function evaluateProgress(
 			pending: state.pending,
 			inBlock: state.inBlock,
 			blockStart: state.blockStart,
+			blockHasFrame: state.blockHasFrame,
 			signature: state.signature,
 			occurrences: Object.freeze([...state.occurrences]),
 			suspectAtMs: state.suspectAtMs,

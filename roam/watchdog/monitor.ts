@@ -21,10 +21,11 @@ import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	WATCHDOG_ACTIVE_TIME,
 	WATCHDOG_CANCEL_UNCONFIRMED,
+	WATCHDOG_OBSERVATION_LOST,
 	WATCHDOG_REPEATED_ERROR,
 	type WatchdogPolicy,
 } from "./policy.ts";
-import { evaluateProgress, type ProgressState } from "./progress.ts";
+import { evaluateProgress, type ProgressDecision, type ProgressState } from "./progress.ts";
 
 /** One code-mode call's charged active time. */
 export type ScriptCharge = {
@@ -98,6 +99,8 @@ export type CancelMark = {
 type BashWatch = {
 	readonly startedAt: number;
 	state: ProgressState | undefined;
+	/** The detector's latest decision for this running call, rechecked before a queued cancellation. */
+	decision: ProgressDecision;
 };
 
 type WatchedConversation = {
@@ -137,6 +140,10 @@ export class CallMonitor {
 	readonly #attaching = new Map<string, Promise<void>>();
 	readonly #scheduled = new Set<string>();
 	readonly #marks = new Map<string, CancelMark>();
+	/** Cancellations that timed out or failed; they are never issued again until detach or close. */
+	readonly #uncertain = new Set<string>();
+	/** Conversations whose observation loss was already reported during the current outage. */
+	readonly #lostReported = new Set<string>();
 	#closed = false;
 
 	constructor(options: MonitorOptions) {
@@ -196,6 +203,7 @@ export class CallMonitor {
 		const attaching = this.#observe(harness, conversationId, context).finally(() => {
 			if (this.#attaching.get(key) === attaching) this.#attaching.delete(key);
 		});
+		attaching.catch(() => {});
 		this.#attaching.set(key, attaching);
 		return attaching;
 	}
@@ -219,6 +227,8 @@ export class CallMonitor {
 		this.#attaching.clear();
 		this.#scheduled.clear();
 		this.#marks.clear();
+		this.#uncertain.clear();
+		this.#lostReported.clear();
 		this.#harness = undefined;
 		this.#opened = undefined;
 		this.#context = undefined;
@@ -238,6 +248,8 @@ export class CallMonitor {
 		this.#attaching.clear();
 		this.#scheduled.clear();
 		this.#marks.clear();
+		this.#uncertain.clear();
+		this.#lostReported.clear();
 		this.#harness = next;
 		this.#onReset?.();
 	}
@@ -248,25 +260,43 @@ export class CallMonitor {
 		let advanced = false;
 		const held: { watched?: WatchedConversation } = {};
 		const advance = (call: WatchCall<ConversationView>) => {
-			if (call.kind !== "value" || detached || held.watched === undefined) return;
+			if (detached) return;
+			if (call.kind === "failed") {
+				if (held.watched !== undefined) this.#markLost(held.watched);
+				return;
+			}
+			if (call.kind !== "value" || held.watched === undefined) return;
 			advanced = true;
+			this.#lostReported.delete(key);
 			this.#record(held.watched, call.value);
 		};
-		const observation = await harness.durable.observeConversation(
-			conversationId,
-			{
-				advance,
-				end: () => {
-					detached = true;
-					if (held.watched !== undefined && this.#watched.get(key) === held.watched) this.#forget(key);
+		let observation: Observation<ConversationView>;
+		try {
+			observation = await harness.durable.observeConversation(
+				conversationId,
+				{
+					advance,
+					end: (end) => {
+						detached = true;
+						if (held.watched === undefined) return;
+						if (end.kind === "failed" || end.kind === "listener_error") this.#markLost(held.watched);
+						if (this.#watched.get(key) === held.watched) this.#forget(key);
+					},
 				},
-			},
-			attachContext,
-		);
+				attachContext,
+			);
+		} catch {
+			if (!this.#isTearingDown() && (this.#harness === undefined || this.#harness === harness)) {
+				this.#discardEvidence(key);
+				this.#reportLost(key);
+			}
+			return;
+		}
 		if (detached || this.#closed || this.#harness !== harness) {
 			observation.detach();
 			return;
 		}
+		this.#lostReported.delete(key);
 		const watched: WatchedConversation = {
 			key,
 			conversationId,
@@ -284,6 +314,41 @@ export class CallMonitor {
 		}
 	}
 
+	/** Whether this monitor is closing with its host or harness; normal shutdown never reports lost coverage. */
+	#isTearingDown(): boolean {
+		return this.#closed || this.#context?.abortSignal?.aborted === true || this.#harness?.closing === true;
+	}
+
+	/** Reports an abnormal observation loss once for the conversation until its stream recovers. */
+	#reportLost(key: string): void {
+		if (this.#lostReported.has(key)) return;
+		this.#lostReported.add(key);
+		this.#report(
+			`watchdog: ${WATCHDOG_OBSERVATION_LOST}`,
+			new Error("The watchdog lost its conversation observation."),
+		);
+	}
+
+	/** Forgets cached live state and not-yet-aborted cancellations for a conversation whose stream is uncertain. */
+	#discardEvidence(key: string): void {
+		const watched = this.#watched.get(key);
+		if (watched !== undefined) {
+			watched.live = undefined;
+			watched.scripts = {};
+			watched.bash.clear();
+		}
+		for (const scheduled of this.#scheduled) {
+			if (scheduled.startsWith(`${key}:`)) this.#scheduled.delete(scheduled);
+		}
+	}
+
+	/** Handles an abnormal stream break: discard stale evidence, report once, and keep the observer for recovery. */
+	#markLost(watched: WatchedConversation): void {
+		if (this.#watched.get(watched.key) !== watched) return;
+		this.#discardEvidence(watched.key);
+		if (!this.#isTearingDown()) this.#reportLost(watched.key);
+	}
+
 	#forget(key: string): void {
 		const watched = this.#watched.get(key);
 		if (watched === undefined) return;
@@ -299,6 +364,10 @@ export class CallMonitor {
 		for (const marked of this.#marks.keys()) {
 			if (marked.startsWith(`${key}:`)) this.#marks.delete(marked);
 		}
+		for (const uncertain of this.#uncertain) {
+			if (uncertain.startsWith(`${key}:`)) this.#uncertain.delete(uncertain);
+		}
+		this.#lostReported.delete(key);
 		this.#onDetach?.(key);
 	}
 
@@ -369,7 +438,7 @@ export class CallMonitor {
 		for (const [id, { slot, taskId }] of running) {
 			let entry = watched.bash.get(id);
 			if (entry === undefined) {
-				entry = { startedAt: now, state: undefined };
+				entry = { startedAt: now, state: undefined, decision: "observe" };
 				watched.bash.set(id, entry);
 			}
 			const sample = {
@@ -380,6 +449,7 @@ export class CallMonitor {
 			};
 			const result = evaluateProgress(entry.state, sample, this.#policy.progress);
 			entry.state = result.state;
+			entry.decision = result.decision;
 			if (result.decision === "interrupt") {
 				this.#schedule(watched, taskId, WATCHDOG_REPEATED_ERROR, sample.elapsedMs, "bash");
 			}
@@ -388,14 +458,57 @@ export class CallMonitor {
 
 	#schedule(watched: WatchedConversation, taskId: TaskId, code: string, elapsedMs: number, name: string): void {
 		const key = `${watched.key}:${String(taskId)}`;
-		if (this.#closed || this.#scheduled.has(key) || this.#marks.has(key)) return;
+		if (this.#closed || this.#scheduled.has(key) || this.#marks.has(key) || this.#uncertain.has(key)) return;
 		this.#scheduled.add(key);
 		queueMicrotask(() => {
 			void this.#cancel(key, watched.key, watched.conversationId, taskId, code, elapsedMs, name);
 		});
 	}
 
-	/** Runs outside the observation callback: rechecks the latest slot, owner and status, then aborts once. */
+	/** Finds a live slot by its host-issued task ID across model-issued and nested calls. */
+	#slotOf(live: LiveState | undefined, taskId: TaskId): ToolSlot | NestedToolSlot | undefined {
+		return (
+			live?.tools?.find((candidate) => candidate.taskId === taskId) ??
+			live?.nestedTools?.find((candidate) => candidate.taskId === taskId)
+		);
+	}
+
+	/** Rechecks the latest observation: the slot, a codemode call's active state without unfinished children, or Bash evidence. */
+	#stillCancelable(watched: WatchedConversation, taskId: TaskId, name: string): boolean {
+		const live = watched.live;
+		const slot = this.#slotOf(live, taskId);
+		if (slot === undefined || slot.name !== name || slot.status !== "running") return false;
+		if (name === "codemode") {
+			for (const child of live?.nestedTools ?? []) {
+				if (child.status !== "done" && child.parentTaskId === taskId) return false;
+			}
+			const charge = watched.scripts[String(taskId)];
+			return (
+				charge !== undefined &&
+				charge.activeSinceMs !== undefined &&
+				charge.chargedMs >= this.#policy.scriptActiveMs
+			);
+		}
+		if (name === "bash") {
+			const evidence = watched.bash.get(String(taskId));
+			return evidence !== undefined && evidence.decision === "interrupt";
+		}
+		return false;
+	}
+
+	/** Reports one unconfirmed cancellation with fixed text; never includes command output or paths. */
+	#reportUnconfirmed(): void {
+		this.#report(
+			`watchdog: ${WATCHDOG_CANCEL_UNCONFIRMED}`,
+			new Error("A watchdog cancellation failed or was not confirmed within its bound."),
+		);
+	}
+
+	/**
+	 * Runs outside the observation callback: rechecks the latest slot, owner and status, awaits `getTask`, then rechecks
+	 * the current observation and evidence again before calling `abortTask()` once. One deadline covers both
+	 * `abortTask()` and `waitForTask()`; a timeout is reported once and never retried.
+	 */
 	async #cancel(
 		key: string,
 		watchedKey: string,
@@ -407,79 +520,86 @@ export class CallMonitor {
 	): Promise<void> {
 		const harness = this.#harness;
 		const context = this.#context;
-		if (this.#closed || harness === undefined || context === undefined) {
-			this.#scheduled.delete(key);
-			return;
-		}
 		const watched = this.#watched.get(watchedKey);
-		const live = watched?.live;
-		const slot =
-			live?.tools?.find((candidate) => candidate.taskId === taskId) ??
-			live?.nestedTools?.find((candidate) => candidate.taskId === taskId);
-		if (watched === undefined || slot === undefined || slot.name !== name || slot.status !== "running") {
+		if (
+			this.#closed ||
+			harness === undefined ||
+			context === undefined ||
+			watched === undefined ||
+			!this.#stillCancelable(watched, taskId, name)
+		) {
 			this.#scheduled.delete(key);
 			return;
 		}
 		try {
 			const record = await harness.durable.getTask(taskId, context);
-			if (
-				record === undefined ||
-				record.conversationId !== conversationId ||
-				record.state.status !== "running" ||
-				this.#closed ||
-				this.#harness !== harness
-			) {
+			if (record === undefined || record.conversationId !== conversationId || record.state.status !== "running") {
 				this.#scheduled.delete(key);
 				return;
 			}
-			const mark: CancelMark = { conversationId, taskId, code, elapsedMs };
-			this.#marks.set(key, mark);
-			const outcome = await harness.durable.abortTask(taskId, context);
+		} catch {
+			if (this.#isTearingDown() || this.#watched.get(watchedKey) !== watched) {
+				this.#scheduled.delete(key);
+			} else {
+				this.#uncertain.add(key);
+				this.#reportUnconfirmed();
+			}
+			return;
+		}
+		if (
+			this.#closed ||
+			this.#harness !== harness ||
+			context.abortSignal?.aborted === true ||
+			harness.closing ||
+			this.#watched.get(watchedKey) !== watched ||
+			!this.#stillCancelable(watched, taskId, name)
+		) {
+			this.#scheduled.delete(key);
+			return;
+		}
+
+		const timeoutSignal = AbortSignal.timeout(this.#policy.cancelConfirmMs);
+		const signal =
+			context.abortSignal === undefined ? timeoutSignal : AbortSignal.any([context.abortSignal, timeoutSignal]);
+		const bounded = withAbortSignal(signal, context);
+		const deadline = new Error("watchdog cancellation deadline");
+		let expire: (error: Error) => void = () => {};
+		const expired = new Promise<never>((_resolve, reject) => {
+			expire = reject;
+		});
+		expired.catch(() => {});
+		const onAbort = () => expire(deadline);
+		if (signal.aborted) onAbort();
+		else signal.addEventListener("abort", onAbort, { once: true });
+
+		const mark: CancelMark = { conversationId, taskId, code, elapsedMs };
+		this.#marks.set(key, mark);
+		let phase: "abort" | "wait" = "abort";
+		try {
+			const outcome = await Promise.race([harness.durable.abortTask(taskId, bounded), expired]);
 			if (outcome === "terminal") {
 				this.#marks.delete(key);
 				this.#scheduled.delete(key);
+				this.#uncertain.delete(key);
 				return;
 			}
-			const settled = await this.#confirm(harness, watchedKey, taskId, context);
-			if (settled !== "unconfirmed" && !this.#closed) {
+			phase = "wait";
+			await Promise.race([harness.durable.waitForTask(taskId, bounded), expired]);
+			this.#marks.delete(key);
+			this.#scheduled.delete(key);
+			this.#uncertain.delete(key);
+		} catch (error) {
+			if (this.#isTearingDown() || this.#watched.get(watchedKey) !== watched || this.#harness !== harness) {
 				this.#marks.delete(key);
 				this.#scheduled.delete(key);
+				return;
 			}
-		} catch {
-			const tearingDown =
-				this.#closed ||
-				this.#context?.abortSignal?.aborted === true ||
-				this.#harness?.closing === true ||
-				!this.#watched.has(watchedKey);
-			if (!tearingDown) {
-				this.#report(
-					`watchdog: ${WATCHDOG_CANCEL_UNCONFIRMED}`,
-					new Error("A watchdog cancellation failed or was not confirmed."),
-				);
-			}
-		}
-	}
-
-	async #confirm(
-		harness: OpenHarness,
-		watchedKey: string,
-		taskId: TaskId,
-		context: Context,
-	): Promise<"confirmed" | "unconfirmed" | "abandoned"> {
-		const timeout = AbortSignal.timeout(this.#policy.cancelConfirmMs);
-		const signal = context.abortSignal === undefined ? timeout : AbortSignal.any([context.abortSignal, timeout]);
-		try {
-			await harness.durable.waitForTask(taskId, withAbortSignal(signal, context));
-			return "confirmed";
-		} catch {
-			if (this.#closed || context.abortSignal?.aborted === true || !this.#watched.has(watchedKey)) {
-				return "abandoned";
-			}
-			this.#report(
-				`watchdog: ${WATCHDOG_CANCEL_UNCONFIRMED}`,
-				new Error("A watchdog cancellation was not confirmed within its bound."),
-			);
-			return "unconfirmed";
+			if (phase === "abort" && error !== deadline) this.#marks.delete(key);
+			this.#uncertain.add(key);
+			this.#reportUnconfirmed();
+			// Keep the scheduled key so the cancellation is not issued again; keep a possibly committed mark for late confirmation.
+		} finally {
+			signal.removeEventListener("abort", onAbort);
 		}
 	}
 }

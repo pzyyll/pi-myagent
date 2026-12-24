@@ -290,3 +290,69 @@ it("repeated failures: retained text and occurrence times stay bounded", () => {
 	assert.ok(retainedBytes(oversized.state) <= LIMITS.retainedBytes);
 	assert.equal(occurrenceTimes(oversized.state).length, 0);
 });
+
+it("repeated failures: a header followed by ordinary text is never counted", () => {
+	const f = feeder();
+	for (let step = 1; step <= 100; step++) {
+		const result = f.append("Traceback (most recent call last):\ndownload complete\n", step * 100);
+		assert.equal(result.decision, "observe", `at ${step * 100} ms`);
+		assert.equal(occurrenceTimes(result.state).length, 0);
+	}
+	assert.ok(!f.decisions.includes("suspect"));
+	assert.ok(!f.decisions.includes("interrupt"));
+});
+
+it("repeated failures: a traceback with frames but an ordinary ending is not a complete traceback", () => {
+	const f = feeder();
+	const endings = ["download complete", "Download complete", "Done", "Finished"];
+	for (let step = 1; step <= 100; step++) {
+		const ending = endings[step % endings.length]!;
+		const chunk =
+			`Traceback (most recent call last):\n  File "job.py", line ${10 + (step % 5)}, in <module>\n    main()\n` +
+			`${ending}\n`;
+		const result = f.append(chunk, step * 100);
+		assert.equal(result.decision, "observe", `at ${step * 100} ms`);
+		assert.equal(occurrenceTimes(result.state).length, 0);
+	}
+	assert.ok(!f.decisions.includes("suspect"));
+	assert.ok(!f.decisions.includes("interrupt"));
+});
+
+it("repeated failures: incomplete tracebacks without an exception line never count", () => {
+	const f = feeder();
+	for (let step = 1; step <= 100; step++) {
+		const chunk =
+			`2026-12-25 12:00:00,${String(step).padStart(3, "0")} Traceback (most recent call last):\n` +
+			`2026-12-25 12:00:00,${String(step).padStart(3, "0")}   File "job.py", line ${10 + (step % 7)}, in <module>\n` +
+			`2026-12-25 12:00:00,${String(step).padStart(3, "0")}     main()\n`;
+		const result = f.append(chunk, step * 100);
+		assert.equal(result.decision, "observe", `at ${step * 100} ms`);
+		assert.equal(occurrenceTimes(result.state).length, 0);
+	}
+	assert.ok(!f.decisions.includes("interrupt"));
+});
+
+it("repeated failures: complete tracebacks with source and caret lines still count", () => {
+	const f = feeder();
+	const real = (index: number) => {
+		const stamp = `2026-12-25 12:00:00,${String(index).padStart(3, "0")}`;
+		return [
+			`${stamp} Traceback (most recent call last):`,
+			`${stamp}   File "calc.py", line ${10 + (index % 4)}, in <module>`,
+			`${stamp}     1 / 0`,
+			`${stamp}   File "calc.py", line ${20 + (index % 3)}, in divide`,
+			`${stamp}     return a / b`,
+			`${stamp}     ~~~~~~^~~`,
+			`${stamp} ZeroDivisionError: division by zero`,
+		]
+			.join("\n")
+			.concat("\n");
+	};
+	for (let index = 1; index <= 19; index++) {
+		const result = f.append(real(index), index * 50);
+		assert.equal(result.decision, "observe", `block ${index}`);
+	}
+	const twentieth = f.append(real(20), 1000);
+	assert.equal(twentieth.decision, "suspect");
+	assert.equal(occurrenceTimes(twentieth.state).length, 20);
+});
