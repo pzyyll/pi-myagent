@@ -1,6 +1,11 @@
 // ABOUTME: Pure Codex usage parser and renderer for the rate-limit status payload.
 // ABOUTME: Handles primary/secondary windows independently and formats compact bars.
 import {
+	decodeCodexCredits,
+	parseCodexRateLimitWindows,
+	type CodexWindow,
+} from "../../../packages/usage-bar/src/channels/codex.ts";
+import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,
 	clampPercent,
@@ -172,27 +177,16 @@ export function renderCodexPlanUsageDetails(usage: CodexPlanUsage, fg: ThemeFg):
 }
 
 function parseRateLimitWindows(rateLimit: Record<string, unknown> | undefined, now: number): CodexUsageWindow[] {
-	const primary = parseWindow(pickObject(rateLimit, "primary_window"), now, "5h");
-	const secondary = parseWindow(pickObject(rateLimit, "secondary_window"), now, "W");
-	const windows: CodexUsageWindow[] = [];
-	if (primary) windows.push(primary);
-	if (secondary) windows.push(secondary);
-	return windows;
+	return parseCodexRateLimitWindows(rateLimit, now).map((window) => toCliWindow(window, now));
 }
 
-function parseWindow(
-	value: Record<string, unknown> | undefined,
-	now: number,
-	fallbackLabel: string,
-): CodexUsageWindow | undefined {
-	if (!value) return undefined;
-	const usedRaw = value["used_percent"];
-	if (!isFiniteNumber(usedRaw)) return undefined;
-	const usedPercent = clampPercent(usedRaw);
-	const seconds = isFiniteNumber(value["limit_window_seconds"]) ? value["limit_window_seconds"] : undefined;
-	const label = windowLabel(seconds, fallbackLabel);
-	const resetsIn = parseResetsIn(value, now);
-	return { usedPercent, label, resetsIn };
+function toCliWindow(window: CodexWindow, now: number): CodexUsageWindow {
+	const fallback = window.id === "week" ? "W" : "5h";
+	return {
+		usedPercent: window.usedPercent,
+		label: windowLabel(window.durationSeconds, fallback),
+		resetsIn: window.resetsAt === undefined ? undefined : formatRemaining(window.resetsAt - now),
+	};
 }
 
 function parsePlanType(value: unknown): string | undefined {
@@ -202,23 +196,11 @@ function parsePlanType(value: unknown): string | undefined {
 }
 
 function parseCredits(value: Record<string, unknown> | undefined): CodexCredits | undefined {
-	if (!value) return undefined;
-	if (typeof value["has_credits"] !== "boolean" || typeof value["unlimited"] !== "boolean") return undefined;
-	const balanceRaw = value["balance"];
-	const balance =
-		typeof balanceRaw === "string"
-			? balanceRaw
-			: balanceRaw === null || balanceRaw === undefined
-				? undefined
-				: typeof balanceRaw === "number" && Number.isFinite(balanceRaw)
-					? String(balanceRaw)
-					: undefined;
-	if (!value["has_credits"] && !value["unlimited"] && balance === undefined) return undefined;
-	return {
-		hasCredits: value["has_credits"],
-		unlimited: value["unlimited"],
-		balance,
-	};
+	const fields = decodeCodexCredits(value);
+	if (!fields || typeof fields.hasCredits !== "boolean" || typeof fields.unlimited !== "boolean") return undefined;
+	const balance = fields.balance;
+	if (!fields.hasCredits && !fields.unlimited && balance === undefined) return undefined;
+	return { hasCredits: fields.hasCredits, unlimited: fields.unlimited, balance };
 }
 
 function parseMonthlyLimit(

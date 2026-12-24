@@ -2,8 +2,9 @@
 // Client headers match the SuperGrok provider. There is no second login flow here.
 // A weekly used percent of 0 is a real value.
 
-import { clampPercent, finite, bearer, isRecord, jwtPayload } from "../parse.ts";
-import { usageWindow, type ParsedUsage, type WindowId } from "../snapshot.ts";
+import { parseGrokQuota } from "../../../packages/usage-bar/src/channels/grok.ts";
+import { bearer, jwtPayload } from "../parse.ts";
+import type { ParsedUsage } from "../snapshot.ts";
 import type { ChannelAuth } from "../request.ts";
 
 export const GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
@@ -39,71 +40,9 @@ export function grokHeaders(
  * A non-zero prepaid balance is kept even when it is the only number.
  */
 export function parseGrok(body: unknown, _now: number): ParsedUsage | undefined {
-	if (!isRecord(body)) return undefined;
-	const config = isRecord(body["config"]) ? body["config"] : body;
-	const balance = prepaid(config["prepaidBalance"] ?? config["prepaid_balance"]);
-	const window = creditWindow(config) ?? legacyWindow(config);
-	if (window === undefined && balance === undefined) return undefined;
-	const windows = window === undefined ? [] : [window];
-	return balance === undefined ? { windows } : { windows, balance };
-}
-
-function creditWindow(config: Record<string, unknown>) {
-	const period = isRecord(config["currentPeriod"])
-		? config["currentPeriod"]
-		: isRecord(config["current_period"])
-			? config["current_period"]
-			: undefined;
-	const raw = finite(config["creditUsagePercent"] ?? config["credit_usage_percent"]);
-	if (raw === undefined && period === undefined) return undefined;
-	const used = raw ?? 0;
-	const type = text(period?.["type"] ?? period?.["period_type"] ?? period?.["periodType"]);
-	const end = text(period?.["end"] ?? config["billingPeriodEnd"] ?? config["billing_period_end"]);
-	return usageWindow(periodId(type, "week"), clampPercent(used), {
-		resetsAt: end === undefined ? undefined : parsed(end),
-	});
-}
-
-function legacyWindow(config: Record<string, unknown>) {
-	const used = cents(config["used"]);
-	const limit = cents(config["monthlyLimit"] ?? config["monthly_limit"]);
-	if (used === undefined || limit === undefined || limit <= 0) return undefined;
-	return usageWindow("month", clampPercent((used / limit) * 100));
-}
-
-function periodId(type: string | undefined, fallback: WindowId): WindowId {
-	const normalized = type?.toUpperCase() ?? "";
-	if (normalized.includes("WEEK")) return "week";
-	if (normalized.includes("MONTH")) return "month";
-	if (normalized.includes("HOUR")) return "five-hour";
-	return fallback;
-}
-
-function prepaid(value: unknown): ParsedUsage["balance"] {
-	const raw = cents(value);
-	if (raw === undefined) return undefined;
-	const amount = Math.abs(raw);
-	if (amount === 0) return undefined;
-	return { kind: "prepaid", amount };
-}
-
-function cents(value: unknown): number | undefined {
-	const direct = finite(value);
-	if (direct !== undefined) return Math.trunc(direct);
-	if (!isRecord(value)) return undefined;
-	const nested = finite(value["val"] ?? value["value"]);
-	return nested === undefined ? undefined : Math.trunc(nested);
-}
-
-function parsed(iso: string): number | undefined {
-	const at = Date.parse(iso);
-	return Number.isFinite(at) ? at : undefined;
-}
-
-function text(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
+	const quota = parseGrokQuota(body);
+	if (quota.windows.length === 0 && quota.balance === undefined) return undefined;
+	return quota.balance === undefined ? { windows: quota.windows } : { windows: quota.windows, balance: quota.balance };
 }
 
 /** The provider's user id wins over a claim inside the access token. */

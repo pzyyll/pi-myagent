@@ -1,5 +1,6 @@
 // ABOUTME: Pure SuperGrok billing parser/renderer for cli-chat-proxy credits payloads.
 // ABOUTME: Maps GetGrokCreditsConfig JSON (incl. productUsage) into footer and /usages details.
+import { parseGrokQuota } from "../../../packages/usage-bar/src/channels/grok.ts";
 import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,
@@ -7,10 +8,7 @@ import {
 	formatCentsUsd,
 	formatRemaining,
 	formatSnakeCase,
-	isFiniteNumber,
-	isPlainObject,
 	percentThemeColor,
-	pickObject,
 	renderBrandUsage,
 	renderWindow,
 	type ThemeFg,
@@ -44,36 +42,27 @@ export interface GrokPlanUsage {
 }
 
 export function parseGrokPlanUsage(raw: unknown, now: number): GrokPlanUsage {
-	const root = isPlainObject(raw) ? raw : undefined;
-	const config = pickObject(root, "config") ?? root;
-	const subscriptionTier = firstString(
-		root?.["subscriptionTier"] ?? root?.["subscription_tier"] ?? config?.["subscriptionTier"],
-	);
-	const onDemandEnabled = typeof root?.["onDemandEnabled"] === "boolean" ? root["onDemandEnabled"] : undefined;
-
-	const creditPctRaw = config?.["creditUsagePercent"] ?? config?.["credit_usage_percent"];
-	const monthlyLimit = centVal(config?.["monthlyLimit"] ?? config?.["monthly_limit"]);
-	const used = centVal(config?.["used"]);
-	const hasCreditPct = isFiniteNumber(creditPctRaw);
+	const quota = parseGrokQuota(raw);
+	const subscriptionTier = quota.subscriptionTier;
+	const onDemandEnabled = quota.onDemandEnabled;
+	const creditPctRaw = quota.creditUsagePercent;
+	const monthlyLimit = quota.legacyMonthlyLimitCents;
+	const used = quota.legacyUsedCents;
+	const hasCreditPct = creditPctRaw !== undefined;
 	const usagePct = hasCreditPct
 		? clampPercent(creditPctRaw)
 		: monthlyLimit !== undefined && monthlyLimit > 0 && used !== undefined
 			? clampPercent((used / monthlyLimit) * 100)
 			: 0;
 
-	const currentPeriod = pickObject(config, "currentPeriod") ?? pickObject(config, "current_period");
-	const periodTypeRaw =
-		firstString(currentPeriod?.["type"] ?? currentPeriod?.["period_type"] ?? currentPeriod?.["periodType"]) ??
-		undefined;
-	const periodEndIso =
-		firstString(currentPeriod?.["end"]) ??
-		firstString(config?.["billingPeriodEnd"] ?? config?.["billing_period_end"]);
+	const periodTypeRaw = quota.periodType;
+	const periodEndIso = quota.periodEndIso;
 	const resetsIn = periodEndIso ? remainingFromIso(periodEndIso, now) : undefined;
 	const periodEndDisplay = periodEndIso ? formatPeriodEnd(periodEndIso) : undefined;
 
-	const onDemandCap = centVal(config?.["onDemandCap"] ?? config?.["on_demand_cap"]);
-	const onDemandUsed = centVal(config?.["onDemandUsed"] ?? config?.["on_demand_used"]);
-	const prepaidBalance = centVal(config?.["prepaidBalance"] ?? config?.["prepaid_balance"]);
+	const onDemandCap = quota.onDemandCapCents;
+	const onDemandUsed = quota.onDemandUsedCents;
+	const prepaidBalance = quota.prepaidBalanceCents;
 	const payAsYouGo = (onDemandCap ?? 0) > 0;
 	const onDemandUsedCents =
 		onDemandUsed ?? (used !== undefined && monthlyLimit !== undefined ? Math.max(0, used - monthlyLimit) : undefined);
@@ -88,14 +77,8 @@ export function parseGrokPlanUsage(raw: unknown, now: number): GrokPlanUsage {
 		}
 	}
 
-	const isUnifiedBillingUser =
-		typeof config?.["isUnifiedBillingUser"] === "boolean"
-			? config["isUnifiedBillingUser"]
-			: typeof config?.["is_unified_billing_user"] === "boolean"
-				? config["is_unified_billing_user"]
-				: undefined;
-
-	const productUsage = parseProductUsage(config?.["productUsage"] ?? config?.["product_usage"]);
+	const isUnifiedBillingUser = quota.isUnifiedBillingUser;
+	const productUsage = quota.productUsage;
 
 	const windows: UsageWindow[] = [];
 	if (hasCreditPct || (monthlyLimit !== undefined && used !== undefined) || prepaidBalance !== undefined) {
@@ -205,19 +188,6 @@ export function renderGrokPlanUsageDetails(usage: GrokPlanUsage, fg: ThemeFg): s
 	return lines;
 }
 
-function centVal(value: unknown): number | undefined {
-	if (isFiniteNumber(value)) return Math.trunc(value);
-	if (!isPlainObject(value)) return undefined;
-	const raw = value["val"] ?? value["value"];
-	return isFiniteNumber(raw) ? Math.trunc(raw) : undefined;
-}
-
-function firstString(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
-}
-
 function remainingFromIso(iso: string, now: number): string | undefined {
 	const end = Date.parse(iso);
 	if (!Number.isFinite(end)) return undefined;
@@ -262,58 +232,4 @@ function formatTier(tier: string): string {
 		.replace(/_/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-}
-
-function parseProductUsage(raw: unknown): GrokProductUsage[] {
-	if (!Array.isArray(raw)) return [];
-	const items: GrokProductUsage[] = [];
-	for (const entry of raw) {
-		if (!isPlainObject(entry)) continue;
-		const pctRaw = entry["usagePercent"] ?? entry["usage_percent"];
-		if (!isFiniteNumber(pctRaw)) continue;
-		const product = firstString(entry["product"] ?? entry["product_type"] ?? entry["name"]);
-		const label =
-			firstString(entry["label"] ?? entry["displayName"] ?? entry["display_name"]) ?? formatProductLabel(product);
-		if (!label) continue;
-		items.push({
-			label,
-			product,
-			usagePct: clampPercent(pctRaw),
-		});
-	}
-	items.sort((a, b) => b.usagePct - a.usagePct || a.label.localeCompare(b.label));
-	return items;
-}
-
-function formatProductLabel(product: string | undefined): string | undefined {
-	if (!product) return undefined;
-	const known: Record<string, string> = {
-		PRODUCT_API: "API",
-		PRODUCT_XAI_API: "API",
-		PRODUCT_GROK_API: "API",
-		PRODUCT_GROK_BUILD: "Build",
-		PRODUCT_BUILD: "Build",
-		PRODUCT_CHAT: "Chat",
-		PRODUCT_GROK_CHAT: "Chat",
-		PRODUCT_IMAGINE: "Imagine",
-		PRODUCT_GROK_IMAGINE: "Imagine",
-		PRODUCT_VOICE: "Voice",
-		PRODUCT_GROK_VOICE: "Voice",
-	};
-	const upper = product.trim().toUpperCase();
-	if (known[upper]) return known[upper];
-	// PRODUCT_GROK_BUILD → Build; product_api → API
-	const stripped = upper
-		.replace(/^PRODUCT_/, "")
-		.replace(/^GROK_/, "")
-		.replace(/_/g, " ")
-		.trim();
-	if (!stripped) return undefined;
-	return stripped
-		.split(/\s+/)
-		.map((part) => {
-			if (part === "API") return "API";
-			return part.charAt(0) + part.slice(1).toLowerCase();
-		})
-		.join(" ");
 }

@@ -1,20 +1,22 @@
 // ABOUTME: Pure OpenCode Go usage parser and renderer for /zen/go/v1/usage.
 // ABOUTME: Maps rolling/weekly/monthly windows into footer bars and /usages details.
 import {
+	decodeGoWindows,
+	isGoRateLimited,
+	type GoWindow,
+	type GoWindowKey,
+} from "../../../packages/usage-bar/src/channels/opencode-go.ts";
+import {
 	BAR_WIDTH,
 	DETAIL_BAR_WIDTH,
-	clampPercent,
 	formatRemaining,
-	isFiniteNumber,
-	isPlainObject,
 	percentThemeColor,
-	pickObject,
 	renderBrandUsage,
 	type ThemeFg,
 	type UsageWindow,
 } from "./shared";
 
-export type OpenCodeGoWindowKey = "rolling" | "weekly" | "monthly";
+export type OpenCodeGoWindowKey = GoWindowKey;
 
 export interface OpenCodeGoWindowDetail {
 	readonly key: OpenCodeGoWindowKey;
@@ -43,25 +45,32 @@ const WINDOW_SPECS: readonly {
 ];
 
 export function parseOpenCodeGoPlanUsage(raw: unknown, now: number): OpenCodeGoPlanUsage {
-	const root = isPlainObject(raw) ? raw : undefined;
-	const usage = pickObject(root, "usage") ?? root;
-
-	const details: OpenCodeGoWindowDetail[] = [];
-	for (const spec of WINDOW_SPECS) {
-		const detail = parseWindowDetail(pickObject(usage, spec.key), spec.key, spec.label, now);
-		if (detail) details.push(detail);
-	}
-
+	const decoded = decodeGoWindows(raw, now);
+	const details = decoded.map((window) => toDetail(window, now));
 	const windows: UsageWindow[] = details.map((detail) => ({
 		usedPercent: detail.usedPercent,
 		label: detail.label,
 		resetsIn: detail.resetsIn,
 	}));
+	return { windows, details, rateLimited: decoded.some((window) => window.rateLimited), usable: details.length > 0 };
+}
 
-	const rateLimited = details.some((detail) => isRateLimited(detail.status));
-	const usable = details.length > 0;
-
-	return { windows, details, rateLimited, usable };
+function toDetail(window: GoWindow, now: number): OpenCodeGoWindowDetail {
+	const spec = WINDOW_SPECS.find((entry) => entry.key === window.key);
+	const resetsIn =
+		window.resetsAtIso !== undefined
+			? remainingFromIso(window.resetsAtIso, now)
+			: window.resetsInSec !== undefined
+				? formatRemaining(window.resetsInSec * 1_000)
+				: undefined;
+	return {
+		key: window.key,
+		label: spec?.label ?? window.key,
+		status: window.status,
+		usedPercent: window.usedPercent,
+		resetsIn,
+		resetsAt: window.resetsAtIso,
+	};
 }
 
 export function renderOpenCodeGoUsage(usage: OpenCodeGoPlanUsage, fg: ThemeFg): string {
@@ -96,7 +105,7 @@ function renderDetailWindow(detail: OpenCodeGoWindowDetail, fg: ThemeFg, labelWi
 	const percentText = `${Math.round(detail.usedPercent)}%`.padStart(4);
 	const resetText = detail.resetsIn ? ` ⟳ ${detail.resetsIn}` : "";
 	const dateText = detail.resetsAt ? `  resets ${formatResetDate(detail.resetsAt)}` : "";
-	const rateText = isRateLimited(detail.status) ? `  ${fg("error", "rate-limited")}` : "";
+	const rateText = isGoRateLimited(detail.status) ? `  ${fg("error", "rate-limited")}` : "";
 	return `${fg("dim", label)} ${fg(percentColor, bar)} ${fg(percentColor, percentText)}${fg("dim", resetText)}${fg("dim", dateText)}${rateText}`;
 }
 
@@ -118,53 +127,6 @@ function formatResetDate(iso: string): string {
 	} catch {
 		return iso;
 	}
-}
-
-function parseWindowDetail(
-	value: Record<string, unknown> | undefined,
-	key: OpenCodeGoWindowKey,
-	label: string,
-	now: number,
-): OpenCodeGoWindowDetail | undefined {
-	if (!value) return undefined;
-
-	const percentRaw = value["percent"] ?? value["usagePercent"] ?? value["usage_percent"];
-	if (!isFiniteNumber(percentRaw)) return undefined;
-
-	const status = firstString(value["status"]);
-	const resetsAt = firstString(value["resetsAt"] ?? value["resets_at"]);
-	const resetInSec = isFiniteNumber(value["resetInSec"])
-		? value["resetInSec"]
-		: isFiniteNumber(value["reset_in_sec"])
-			? value["reset_in_sec"]
-			: undefined;
-
-	const resetsIn =
-		resetsAt !== undefined
-			? remainingFromIso(resetsAt, now)
-			: resetInSec !== undefined
-				? formatRemaining(resetInSec * 1_000)
-				: undefined;
-
-	return {
-		key,
-		label,
-		status,
-		usedPercent: clampPercent(percentRaw),
-		resetsIn,
-		resetsAt,
-	};
-}
-
-function isRateLimited(status: string | undefined): boolean {
-	if (!status) return false;
-	return status.trim().toLowerCase() === "rate-limited";
-}
-
-function firstString(value: unknown): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function remainingFromIso(iso: string, now: number): string | undefined {

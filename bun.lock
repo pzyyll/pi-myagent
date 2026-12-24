@@ -92,6 +92,10 @@
         "@earendil-works/pi-coding-agent": "*",
       },
     },
+    "packages/usage-bar": {
+      "name": "@myagent/core-usage-bar",
+      "version": "0.1.0",
+    },
     "packages/web-tools": {
       "name": "@myagent/core-web-tools",
       "version": "0.1.0",
@@ -299,6 +303,8 @@
     "@myagent/auto-session-name": ["@myagent/auto-session-name@workspace:cli/auto-session-name"],
 
     "@myagent/claude-indicator": ["@myagent/claude-indicator@workspace:cli/claude-indicator"],
+
+    "@myagent/core-usage-bar": ["@myagent/core-usage-bar@workspace:packages/usage-bar"],
 
     "@myagent/core-web-tools": ["@myagent/core-web-tools@workspace:packages/web-tools"],
 
