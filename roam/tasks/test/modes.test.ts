@@ -5,13 +5,17 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	PI_WORKSPACE,
+	type ThingId,
 	type WorkspaceId,
 	ThingsList,
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import {
+	owner,
 	TEST_MODEL_PROVIDER,
 	testHarness,
 	type TestHarness,
@@ -21,19 +25,25 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall, type Extension } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
-import { type Command, type CommandId, type TaskToolMode, TasksBoard, type TasksSnapshot } from "../contract.ts";
+import { type TaskToolMode, TasksSettingsKind } from "../contract.ts";
 import { createTaskWorker, effectiveToolMode, reminderText } from "../worker.ts";
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
 let t: TestServer;
 let h: TestHarness;
-let commands = 0;
+let me: Awaited<ReturnType<typeof owner>>;
+let settingsThing: ThingId;
 
 const TASK_TOOLS = ["task_create", "task_update", "task_list", "task_get"] as const;
 
 before(async () => {
 	repository = mirroredRoamRepository(["tasks"]);
 	t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER] }, context);
+	me = await owner(t, context);
+	settingsThing = await t.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: TasksSettingsKind.name });
+		return (await until(one.thing, (id) => id !== "", ctx)) as ThingId;
+	}, context);
 	h = await testHarness(t, { plugins: [repository.plugin("tasks")] }, context);
 });
 
@@ -53,35 +63,20 @@ function timeoutContext(): AbortSignal {
 	return AbortSignal.timeout(15_000);
 }
 
-async function snapshot(): Promise<TasksSnapshot> {
-	return t.host.root(async (ctx) => {
-		const board = await ctx.get(TasksBoard, { session: h.session });
-		try {
-			return board.snapshot.value;
-		} finally {
-			board.release();
-		}
-	}, context);
-}
-
+/** Changes the global tasks settings thing's run mode as its owner, as its Settings face does. */
 async function setToolMode(toolMode: TaskToolMode): Promise<void> {
-	const snap = await snapshot();
-	if (snap.tree.settings.toolMode === toolMode) return;
-	const command = {
-		kind: "settings",
-		commandId: `modes-test-${++commands}` as CommandId,
-		tree: snap.tree.id,
-		expectedRevision: snap.tree.revision,
-		toolMode,
-	} as Command;
-	await t.host.root(async (ctx) => {
-		const board = await ctx.get(TasksBoard, { session: h.session });
-		try {
-			await board.execute({ command }, ctx);
-		} finally {
-			board.release();
-		}
-	}, context);
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(TasksSettingsKind.contract, { workspace: PI_WORKSPACE, thing: settingsThing });
+			try {
+				await ref.configure!({ toolMode }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: me },
+	);
 }
 
 type ModeTool = { readonly name: string; readonly direct?: boolean };
@@ -106,14 +101,22 @@ async function waitForTools(direct: boolean): Promise<void> {
 }
 
 async function switchCodemode(on: boolean): Promise<void> {
-	await t.host.root(async (ctx) => {
-		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: CodemodeKind.name, from: "" });
-		const value = await until(list.list, (now) => now.rows.length > 0, ctx);
-		const row = value.rows[0]! as unknown as { readonly thing: string; readonly from: string | null };
-		const workspace = (row.from ?? h.workspace) as WorkspaceId;
-		const ref = await ctx.get(CodemodeKind.contract, { workspace, thing: row.thing } as never);
-		await ref.switchCodemode!({ on }, ctx);
-	}, context);
+	await t.host.root(
+		async (ctx) => {
+			const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: CodemodeKind.name, from: "" });
+			const value = await until(list.list, (now) => now.rows.length > 0, ctx);
+			const row = value.rows[0]! as unknown as { readonly thing: string; readonly from: string | null };
+			const workspace = (row.from ?? h.workspace) as WorkspaceId;
+			const ref = await ctx.get(CodemodeKind.contract, { workspace, thing: row.thing } as never);
+			try {
+				await ref.switchCodemode!({ on }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: me },
+	);
 }
 
 type Result = { readonly tool: string; readonly isError: boolean; readonly text: string };
@@ -202,10 +205,10 @@ describe("task tool mode helpers", () => {
 			comments: [],
 			controlRequests: [],
 			receipts: [],
-			settings: { planning: "auto" as const, reminderInterval: 24, toolMode: "direct" as const },
 		};
 		const worker = createTaskWorker({
 			session: "session" as never,
+			readSettings: () => ({ planning: "auto", reminderInterval: 24, toolMode: "direct" }),
 			readSnapshot: async () => ({
 				session: "session" as never,
 				active: "main" as never,

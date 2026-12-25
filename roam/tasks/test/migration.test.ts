@@ -1,5 +1,5 @@
-// The boards document's version bump: a version 1 store (trees without a tool mode) opens under version 2 with
-// every tree's tool mode set to direct, as the old store wrote it.
+// The boards document's version bump: a version 1 or 2 store (settings on each tree) opens under version 3, which
+// drops the old per-tree settings; the values now live in the global Tasks settings thing.
 
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -29,7 +29,7 @@ import {
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { type SessionBoard, SessionBoard as SessionBoardSchema } from "../contract.ts";
 import { tasksPlugin } from "../plugin.ts";
-import { Boards } from "../server.ts";
+import { Boards, migrateBoards } from "../server.ts";
 
 const SESSION = "session-1" as SessionId;
 
@@ -121,7 +121,7 @@ async function on(path: string, facet: Facet<PiRoamPrincipal>, work: (host: Host
 	}
 }
 
-it("opens a version 1 boards document under version 2 and gives each tree the direct tool mode", async () => {
+it("opens a version 1 boards document under version 3 and drops the old per-tree settings", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "tasks-migration-"));
 	const path = join(dir, "store.db");
 	try {
@@ -155,13 +155,32 @@ it("opens a version 1 boards document under version 2 and gives each tree the di
 			const board = (await reader.get({ key: SESSION }, context)) as SessionBoard;
 			assert.equal(board.active, "main");
 			assert.equal(board.trees.main?.revision, 3);
-			assert.deepEqual(board.trees.main?.settings, {
-				planning: "manual",
-				reminderInterval: 12,
-				toolMode: "direct",
-			});
+			assert.equal(Object.hasOwn(board.trees.main!, "settings"), false);
 		});
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+it("drops the old settings from a version 2 boards document too", () => {
+	const v2 = {
+		active: "main",
+		trees: {
+			main: {
+				id: "main",
+				title: "Plan",
+				revision: 2,
+				tasks: [],
+				events: [],
+				comments: [],
+				controlRequests: [],
+				receipts: [],
+				settings: { planning: "always", reminderInterval: 6, toolMode: "codemode" },
+			},
+		},
+	};
+	const migrated = migrateBoards(v2, 2);
+	assert.equal(migrated.active, "main");
+	assert.equal(Object.hasOwn(migrated.trees.main!, "settings"), false);
+	assert.equal(migrated.trees.main?.revision, 2);
 });

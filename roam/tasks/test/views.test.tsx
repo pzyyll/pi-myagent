@@ -1,7 +1,7 @@
 // The tasks page on page stand-ins: the side pane registration, Timeline by default with the weighted progress, a
 // board move and the same item in List, a tree update through the drawer, Activity events newest first, folded
 // children, search, owner and priority filters, a rejected completion, archive/restore, the composer footer shortcut,
-// the settings controls and phone/desktop light/dark rendering.
+// the footer plan control and phone/desktop light/dark rendering.
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
@@ -282,11 +282,6 @@ async function filterBy(page: PageStandIns, label: string, optionLabel: string) 
 	await openFilters(page);
 	await choose(page, label, optionLabel);
 	await closeFilters(page);
-}
-
-async function openSettings(page: PageStandIns) {
-	await page.user.click(page.screen.getByRole("button", { name: "Plan settings" }));
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-settings-popup]") !== null));
 }
 
 function input(ariaLabel: string): HTMLInputElement {
@@ -676,29 +671,7 @@ describe("the tasks panel: discussion and control requests in the drawer", () =>
 	});
 });
 
-describe("the tasks panel: settings and themes", () => {
-	it("updates the planning mode, reminder interval and run mode from the panel", async () => {
-		const tree = buildTree([{ kind: "create", tasks: [{ title: "Plan me" }] }]);
-		const { page, server } = await openPanel({ tree });
-		await openSettings(page);
-		await choose(page, "Planning", "Always");
-		await waitFor(() =>
-			assert.ok(server.calls.some((call) => call.kind === "settings" && call.planning === "always")),
-		);
-		const interval = input("Reminder interval (active steps)");
-		await page.user.clear(interval);
-		await page.user.type(interval, "12");
-		await page.user.tab();
-		await waitFor(() =>
-			assert.ok(server.calls.some((call) => call.kind === "settings" && call.reminderInterval === 12)),
-		);
-		await choose(page, "Run mode", "Code mode");
-		await waitFor(() =>
-			assert.ok(server.calls.some((call) => call.kind === "settings" && call.toolMode === "codemode")),
-		);
-		assert.deepEqual(page.errors, []);
-	});
-
+describe("the tasks panel: layout and themes", () => {
 	it("renders at phone and desktop widths in light and dark schemes, and in Chinese", async () => {
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Theme check", stage: "in_progress" }] }]);
 		for (const [viewport, colorScheme, language] of [
@@ -719,7 +692,7 @@ describe("the tasks panel: settings and themes", () => {
 });
 
 describe("the tasks panel: v5 shell, controls and footer", () => {
-	it("shows the logo, session title, done/waiting summary, icon views, compact toolbar and collapsed settings", async () => {
+	it("shows the logo, session title, done/waiting summary, icon views, compact toolbar and footer plan control", async () => {
 		const tree = buildTree([
 			{
 				kind: "create",
@@ -749,12 +722,18 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 		assert.ok(page.screen.getByLabelText("Timeline view") !== null);
 		assert.ok(page.screen.getByLabelText("Search tasks") !== null);
 		assert.equal(document.querySelector("[data-tasks-filters-popup]"), null, "extra filters stay closed");
-		assert.equal(document.querySelector("[data-tasks-settings-popup]"), null, "settings stay collapsed");
+		assert.equal(
+			document.querySelector("[data-tasks-settings-popup]"),
+			null,
+			"plan settings live in Global Settings",
+		);
+		assert.equal(document.querySelector("[data-tasks-footer-settings]"), null, "no per-plan settings button");
 		assert.equal(
 			document.querySelector("[data-tasks-summary]")?.getAttribute("aria-label"),
 			"Done · In progress · Review · Hollow: To do",
 		);
-		assert.ok(document.querySelector("[data-tasks-footer-settings]") !== null);
+		assert.ok(document.querySelector("[data-tasks-plan-control]") !== null);
+		assert.ok(page.screen.getByRole("button", { name: "Pause plan" }) !== null);
 		assert.ok(document.querySelector("[data-tasks-stale-select]") !== null);
 		assert.match(
 			page.screen.getByLabelText("In-progress task update reminder").textContent ?? "",
@@ -764,7 +743,7 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 		assert.equal(
 			document.body.textContent?.includes("Manual: only when a person asks"),
 			false,
-			"the long planning hint is not shown until settings open",
+			"the long planning hint is not in the session pane",
 		);
 
 		// The tree is a rounded surface card with its own percent, bar, connector dots and no task numbers in titles.
@@ -784,12 +763,6 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 		assert.equal(card.querySelector("[data-tree-step]"), null);
 		await page.user.click(page.screen.getByRole("button", { name: "Expand all" }));
 		assert.ok(card.querySelector("[data-tree-step]"));
-		// The single footer settings entry opens the planning, reminder and plan controls.
-		await openSettings(page);
-		assert.ok(document.querySelector("[data-tasks-settings-popup]") !== null);
-		assert.ok(document.body.textContent?.includes("Manual: only when a person asks"));
-		assert.ok(page.screen.getByLabelText("Planning") !== null);
-		assert.ok(page.screen.getByLabelText("Reminder interval (active steps)") !== null);
 		assert.ok(page.screen.getByRole("button", { name: "Pause plan" }) !== null);
 		assert.deepEqual(page.errors, []);
 	});

@@ -1,8 +1,9 @@
 // The tasks plugin's page facet: the Tasks side pane (`SessionParts` and `sidePart`), the composer bar below the frame
-// (`composerPart`), the transcript renderer for a comment sent to the agent (`entryRenderer`) and the plugin's texts.
+// (`composerPart`), the transcript renderer for a comment sent to the agent (`entryRenderer`), the global Tasks
+// settings thing's Settings face (`thingPage`) and the plugin's texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { TaskAltIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { TaskAltIcon, thingPage, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
 	composerPart,
 	type EntryRendererProps,
@@ -15,9 +16,10 @@ import {
 import { TasksMini } from "./components/TasksMini.tsx";
 import { TasksPane, TasksPanel } from "./components/TasksPanel.tsx";
 import styles from "./components/tasks.module.css";
-import { type TaskCommentEntryData, TaskCommentEntry } from "./contract.ts";
+import { type TaskCommentEntryData, TaskCommentEntry, TasksSettingsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
+import { SETTINGS_READ, TasksSettings } from "./settings.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(SessionParts, [
@@ -43,6 +45,13 @@ export default defineFacet((_host, self) => {
 			standalone: true,
 		});
 	}
+	thingPage(self, TasksSettingsKind, {
+		title: messages.message("settingsTitle"),
+		icon: TaskAltIcon,
+		views: [],
+		configuration: true,
+		settings: { component: TasksSettings, read: SETTINGS_READ },
+	});
 	self.contribute(Translations, messages.translations);
 });
 

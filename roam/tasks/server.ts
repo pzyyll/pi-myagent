@@ -29,7 +29,7 @@ import {
 	uuidv7,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, ServerRuntime, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Actor,
@@ -40,14 +40,19 @@ import {
 	type CommandOutcome,
 	CommandOutcome as CommandOutcomeSchema,
 	type DeliveryOutcome,
+	DEFAULT_PLANNING,
 	DEFAULT_TOOL_MODE,
+	defaultSettings,
 	emptyBoard,
 	emptyTree,
+	REMINDER_INTERVAL_DEFAULT,
 	type SessionBoard,
 	SessionBoard as SessionBoardSchema,
 	type TaskCommentEntryData,
 	TaskCommentEntry,
+	TaskSettings,
 	TasksBoard,
+	TasksSettingsKind,
 	TreeId as TreeIdSchema,
 	snapshotOf,
 } from "./contract.ts";
@@ -59,7 +64,7 @@ import { tasksPlugin } from "./plugin.ts";
 /** One persisted document per session: its active tree and every plan by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 2,
+	version: 3,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -67,22 +72,36 @@ export const Boards = tasksPlugin.document("boards", {
 	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
 });
 
-/** Version 1 trees stored no tool mode: add the default (`direct`) to each tree's settings. */
+/**
+ * Versions 1 and 2 stored each plan's settings on its tree (`settings`): version 1 had no tool mode. The settings
+ * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here.
+ */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
-	if (from !== 1) throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
-	const board = old as unknown as SessionBoard;
+	if (from !== 1 && from !== 2) throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
+	const board = old as unknown as {
+		readonly active: string;
+		readonly trees: Record<string, Record<string, unknown>>;
+	};
 	const trees = Object.fromEntries(
-		Object.entries(board.trees).map(([id, tree]) => [
-			id,
-			{ ...tree, settings: { ...tree.settings, toolMode: DEFAULT_TOOL_MODE } },
-		]),
+		Object.entries(board.trees).map(([id, tree]) => {
+			const copy = { ...tree };
+			delete copy.settings;
+			return [id, copy];
+		}),
 	);
-	return { ...board, trees };
+	return { active: board.active, trees } as unknown as SessionBoard;
 }
+
+/** Each tasks settings thing's values: written by `making` or `configure`, retired with its thing. */
+const TasksSettingsValue = tasksPlugin.thingValue(TasksSettingsKind, "values", {
+	version: 1,
+	schema: TaskSettings,
+	empty: defaultSettings(),
+});
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		board: keyed(SessionBoardSchema),
@@ -100,6 +119,44 @@ const TasksStore = tasksPlugin.local("store", {
 });
 
 export default defineFacet((host) => {
+	thingServer(host, TasksSettingsKind, {
+		values: [TasksSettingsValue],
+		implement: ({ thing, self }) => {
+			const settings = TasksSettingsValue.at(self, thing);
+			return {
+				planning: () => self.derive([settings.value], ([value]) => value.planning),
+				reminderInterval: () => self.derive([settings.value], ([value]) => value.reminderInterval),
+				toolMode: () => self.derive([settings.value], ([value]) => value.toolMode),
+				configure: async (change, ctx) => {
+					let written = defaultSettings();
+					await settings.update((now) => {
+						written = {
+							planning: change.planning ?? now.planning,
+							reminderInterval: change.reminderInterval ?? now.reminderInterval,
+							toolMode: change.toolMode ?? now.toolMode,
+						};
+						now.planning = written.planning;
+						now.reminderInterval = written.reminderInterval;
+						now.toolMode = written.toolMode;
+						return now;
+					}, ctx);
+					return written;
+				},
+			};
+		},
+		making: async ({ thing, input }, ctx) => {
+			await TasksSettingsValue.start(
+				thing,
+				{
+					planning: input.planning ?? DEFAULT_PLANNING,
+					reminderInterval: input.reminderInterval ?? REMINDER_INTERVAL_DEFAULT,
+					toolMode: input.toolMode ?? DEFAULT_TOOL_MODE,
+				},
+				ctx,
+			);
+		},
+	});
+
 	host.serve(TasksStore, (_params, self) => {
 		const boards = self.document(Boards);
 		return {

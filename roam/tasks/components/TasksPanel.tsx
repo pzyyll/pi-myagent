@@ -12,7 +12,6 @@ import {
 	NotAvailable,
 	Popover,
 	SearchIcon,
-	SettingsIcon,
 	ViewColumn2Icon,
 	plugin as webPlugin,
 	useAction,
@@ -23,16 +22,7 @@ import {
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
-import {
-	type Command,
-	type CommandId,
-	type PlanningMode,
-	STAGES,
-	type TaskId,
-	TasksBoard,
-	type TaskToolMode,
-	type TasksSnapshot,
-} from "../contract.ts";
+import { type Command, type CommandId, STAGES, type TaskId, TasksBoard, type TasksSnapshot } from "../contract.ts";
 import { measureTree } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
 import { Kanban } from "./Kanban.tsx";
@@ -104,15 +94,10 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const [detail, setDetail] = useState<
 		{ readonly kind: "new" } | { readonly kind: "task"; readonly id: TaskId } | null
 	>(null);
-	const [intervalText, setIntervalText] = useState(String(tree.settings.reminderInterval));
 	const [staleMinutes, setStaleMinutes] = useState(30);
 	const [now, setNow] = useState(() => Date.now());
 	const [selectedTask, setSelectedTask] = useState<TaskId | null>(null);
 	const filtersPopup = usePopup();
-	const settingsPopup = usePopup();
-	useEffect(() => {
-		setIntervalText(String(tree.settings.reminderInterval));
-	}, [tree.settings.reminderInterval]);
 	useEffect(() => {
 		setNow(Date.now());
 	}, [tree.revision]);
@@ -121,7 +106,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		return () => clearInterval(timer);
 	}, []);
 
-	const settingsAction = useAction(plain);
 	const controlAction = useAction(plain);
 	const filter: TaskFilter = { ...NO_FILTER, search, stage, owner, priority };
 	const numbers = taskNumbers(tree);
@@ -147,15 +131,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const priorityOptions: { value: TaskFilter["priority"]; label: string }[] = [
 		{ value: "", label: t("priorityAny") },
 		...(["low", "normal", "high"] as const).map((value) => ({ value, label: priorityLabel(value, t) })),
-	];
-	const planningOptions: { value: PlanningMode; label: string }[] = [
-		{ value: "manual", label: t("planningManual") },
-		{ value: "auto", label: t("planningAuto") },
-		{ value: "always", label: t("planningAlways") },
-	];
-	const runModeOptions: { value: TaskToolMode; label: string }[] = [
-		{ value: "direct", label: t("runModeDirect") },
-		{ value: "codemode", label: t("runModeCodemode") },
 	];
 	const timelineOptions: { value: "tree" | "activity"; label: string }[] = [
 		{ value: "tree", label: t("timelineTree") },
@@ -191,31 +166,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		setPriority("");
 	};
 
-	const applySettings = async (patch: {
-		planning?: PlanningMode;
-		reminderInterval?: number;
-		toolMode?: TaskToolMode;
-	}) => {
-		const command = {
-			kind: "settings",
-			commandId: uuidv7() as CommandId,
-			tree: tree.id,
-			expectedRevision: tree.revision,
-			...patch,
-		} as Command;
-		await settingsAction.run((ctx) => plain.execute({ command }, ctx));
-	};
-
-	const commitInterval = () => {
-		const value = Number(intervalText.trim());
-		if (!Number.isInteger(value) || value < 1 || value > 1000) {
-			setIntervalText(String(tree.settings.reminderInterval));
-			return;
-		}
-		if (value === tree.settings.reminderInterval) return;
-		void applySettings({ reminderInterval: value });
-	};
-
 	const pendingTreeRequest = tree.controlRequests.find(
 		(request) => request.status === "pending" && request.scope.task === undefined,
 	);
@@ -231,7 +181,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		} as Command;
 		await controlAction.run((ctx) => plain.execute({ command }, ctx));
 	};
-	const actionError = settingsAction.error ?? controlAction.error;
+	const actionError = controlAction.error;
 	const detailTask = detail?.kind === "task" ? tree.tasks.find((task) => task.id === detail.id) : null;
 	const showSummaryBar = !(view === "timeline" && timelineMode === "tree");
 	const summary =
@@ -515,106 +465,43 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						value={String(staleMinutes)}
 					/>
 				</span>
-				<Popover.Root popup={settingsPopup}>
-					<Popover.Trigger
-						render={
-							<IconButton
-								aria-label={t("settingsTitle")}
-								className={styles.settingsButton}
-								data-tasks-footer-settings=""
-								density="compact"
-								hierarchy="tertiary"
-								title={t("settingsTitle")}
-							/>
-						}
-					>
-						<SettingsIcon aria-hidden="true" className={styles.inlineIcon} />
-					</Popover.Trigger>
-					<Popover.Portal>
-						<Popover.Positioner align="start" sideOffset={6}>
-							<Popover.Popup
-								aria-label={t("settingsTitle")}
-								className={`${styles.popup} ${styles.settingsPopup}`}
-								data-tasks-settings-popup=""
+				{pendingTreeRequest === undefined && !hasActive && !hasPaused ? null : (
+					<span className={styles.footerPlan} data-tasks-plan-control="">
+						{pendingTreeRequest === undefined ? (
+							hasPaused ? (
+								<Button
+									density="compact"
+									disabled={controlAction.pending}
+									hierarchy="tertiary"
+									onClick={() => void requestTreeControl("resume")}
+									title={t("pauseHint")}
+									type="button"
+								>
+									{t("resumePlan")}
+								</Button>
+							) : (
+								<Button
+									density="compact"
+									disabled={controlAction.pending}
+									hierarchy="tertiary"
+									onClick={() => void requestTreeControl("pause")}
+									title={t("pauseHint")}
+									type="button"
+								>
+									{t("pausePlan")}
+								</Button>
+							)
+						) : (
+							<span
+								className={styles.pendingRequest}
+								data-control-pending={pendingTreeRequest.action}
+								role="status"
 							>
-								<b className={styles.popupTitle}>{t("settingsTitle")}</b>
-								<label className={styles.popupField}>
-									<span>{t("planningLabel")}</span>
-									<SelectMenu
-										className={styles.popupSelect}
-										label={t("planningLabel")}
-										onChange={(next) => void applySettings({ planning: next })}
-										options={planningOptions}
-										value={tree.settings.planning}
-									/>
-								</label>
-								<label className={styles.popupField}>
-									<span>{t("reminderLabel")}</span>
-									<Input
-										aria-label={t("reminderLabel")}
-										className={styles.interval}
-										inputMode="numeric"
-										onBlur={commitInterval}
-										onChange={(event) => {
-											setIntervalText(event.currentTarget.value);
-										}}
-										onKeyDown={(event) => {
-											if (event.key === "Enter") commitInterval();
-										}}
-										value={intervalText}
-									/>
-								</label>
-								<label className={styles.popupField} data-tasks-run-mode="">
-									<span>{t("runModeLabel")}</span>
-									<SelectMenu
-										className={styles.popupSelect}
-										label={t("runModeLabel")}
-										onChange={(next) => void applySettings({ toolMode: next })}
-										options={runModeOptions}
-										value={tree.settings.toolMode}
-									/>
-								</label>
-								<p className={styles.hint}>{t("runModeHint")}</p>
-								<p className={styles.hint}>{t("planningHint")}</p>
-								<div className={styles.popupDivider} />
-								<section className={styles.planControl} data-tasks-plan-control="">
-									{pendingTreeRequest === undefined ? (
-										hasPaused ? (
-											<Button
-												density="compact"
-												disabled={controlAction.pending}
-												hierarchy="tertiary"
-												onClick={() => void requestTreeControl("resume")}
-												type="button"
-											>
-												{t("resumePlan")}
-											</Button>
-										) : hasActive ? (
-											<Button
-												density="compact"
-												disabled={controlAction.pending}
-												hierarchy="tertiary"
-												onClick={() => void requestTreeControl("pause")}
-												type="button"
-											>
-												{t("pausePlan")}
-											</Button>
-										) : null
-									) : (
-										<p
-											className={styles.pendingRequest}
-											data-control-pending={pendingTreeRequest.action}
-											role="status"
-										>
-											{pendingTreeRequest.action === "pause" ? t("pausePending") : t("resumePending")}
-										</p>
-									)}
-									<small className={styles.hint}>{t("pauseHint")}</small>
-								</section>
-							</Popover.Popup>
-						</Popover.Positioner>
-					</Popover.Portal>
-				</Popover.Root>
+								{pendingTreeRequest.action === "pause" ? t("pausePending") : t("resumePending")}
+							</span>
+						)}
+					</span>
+				)}
 				<div className={styles.grow} />
 				<span className={styles.synced} data-tasks-synced="">
 					<span aria-hidden="true" className={styles.syncedDot} />

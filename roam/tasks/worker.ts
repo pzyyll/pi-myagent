@@ -41,6 +41,8 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
+	againAll,
+	againWhen,
 	answered,
 	type CodeModeTool,
 	defineTool,
@@ -50,14 +52,14 @@ import {
 	HeldThings,
 	type Holding,
 	SessionSettings,
+	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	type Command,
 	type CommandId,
 	type CommandOutcome,
 	ControlRequest,
-	DEFAULT_PLANNING,
-	DEFAULT_TOOL_MODE,
+	defaultSettings,
 	ExecutionState,
 	type PlanningMode,
 	type Task,
@@ -65,8 +67,10 @@ import {
 	TaskComment as TaskCommentSchema,
 	TaskEvent as TaskEventSchema,
 	TaskId,
+	type TaskSettings,
 	TaskStage as TaskStageSchema,
 	type TaskToolMode,
+	TasksSettingsKind,
 	TaskDraft,
 	type TasksSnapshot,
 	TasksBoard,
@@ -236,6 +240,8 @@ export type TaskWorkerDeps = {
 	readonly session: SessionId;
 	readonly readSnapshot: (context: Context) => Promise<TasksSnapshot>;
 	readonly execute: (command: Command, context: Context) => Promise<CommandOutcome>;
+	/** The global tasks settings thing's values now (defaults when none applies). */
+	readonly readSettings: () => TaskSettings;
 	/** Whether `conversationId` is the session's actual main conversation (`SessionSettings.main`), never a guessed owner. */
 	readonly isMainConversation: (conversationId: ReminderKey) => boolean;
 };
@@ -578,7 +584,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			snapshot = await deps.readSnapshot(context);
 		} catch {
 			if (context.abortSignal?.aborted === true) return undefined;
-			return `The task board is unavailable.\n${planningGuidance(DEFAULT_PLANNING)}`;
+			return `The task board is unavailable.\n${planningGuidance(deps.readSettings().planning)}`;
 		}
 		const tree = snapshot.tree;
 		const measure = measureTree(tree);
@@ -589,7 +595,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		const lines: string[] = [
 			toolLine,
 			"Only the main conversation can change this plan or acknowledge its control requests.",
-			planningGuidance(tree.settings.planning),
+			planningGuidance(deps.readSettings().planning),
 			`Plan ${JSON.stringify(snapshot.tree.title)}: ${measure.percent}% (${measure.completed}/${measure.total} top-level done), ${pendingReviewCount(tree.tasks)} pending review(s).`,
 		];
 		const active = tree.tasks.filter((task) => !task.archived);
@@ -741,7 +747,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			controlNotice = controlNoticeText(outcomes, snapshot);
 		}
 		const active = hasActiveWork(snapshot.tree.tasks);
-		const decision = reminders.step(api.conversationId, active, snapshot.tree.settings.reminderInterval);
+		const decision = reminders.step(api.conversationId, active, deps.readSettings().reminderInterval);
 		const additions: {
 			readonly role: "user";
 			readonly content: { readonly type: "text"; readonly text: string }[];
@@ -880,7 +886,10 @@ async function followCodemode(
 }
 
 /** The runtime worker deps: commands go to the server's `TasksBoard`; snapshots read its live state. */
-function runtimeDeps(session: SessionId, isMainConversation: (conversationId: ReminderKey) => boolean): TaskWorkerDeps {
+function runtimeDeps(
+	session: SessionId,
+	isMainConversation: (conversationId: ReminderKey) => boolean,
+): Omit<TaskWorkerDeps, "readSettings"> {
 	return {
 		session,
 		isMainConversation,
@@ -905,42 +914,70 @@ function runtimeDeps(session: SessionId, isMainConversation: (conversationId: Re
 	};
 }
 
-export default defineFacet((host) => {
-	contribute(host, tasksPlugin.id("agent"), (self) => {
-		const session = self.registry(WorkerRuntime).value.session;
-		const settings = self.registry(SessionSettings);
+export default defineFacet((host, self) => {
+	/** The nearest tasks settings thing the session's agents hold, from the `thingHarness` part below. */
+	let settingsThing: HeldThing<typeof TasksSettingsKind> | undefined;
+	/** Runs when the settings thing or its read values changed: the extension refresh below. */
+	let settingsChanged: (() => void) | undefined;
+	/** The tasks settings now: the nearest held settings thing's read values, defaults without one. */
+	const readSettings = (): TaskSettings => {
+		const ref = settingsThing?.ref;
+		const read = ref?.state.value.kind === "live" ? withTicks(ref, "read") : undefined;
+		if (read === undefined) return defaultSettings();
+		return {
+			planning: read.planning.value,
+			reminderInterval: read.reminderInterval.value,
+			toolMode: read.toolMode.value,
+		};
+	};
+	thingHarness(self, TasksSettingsKind, (things) => {
+		settingsThing = things.at(-1);
+		settingsChanged?.();
+		const read = withTicks(settingsThing?.ref, "read");
+		if (read === undefined) return {};
+		return {
+			again: againAll(
+				againWhen([read.planning], (value) => value),
+				againWhen([read.reminderInterval], (value) => value),
+				againWhen([read.toolMode], (value) => value),
+			),
+		};
+	});
+	contribute(host, tasksPlugin.id("agent"), (part) => {
+		const session = part.registry(WorkerRuntime).value.session;
+		const settings = part.registry(SessionSettings);
 		const isMainConversation = (conversationId: ReminderKey): boolean => {
 			const now = settings.value;
 			if (now?.known !== true || typeof conversationId !== "number") return false;
 			return now.main === conversationKey(conversationId as ConversationId);
 		};
-		const worker = createTaskWorker(runtimeDeps(session, isMainConversation));
-		const board = self.get(TasksBoard, { session });
-		const held = self.registry(HeldThings);
-		let toolMode: TaskToolMode = DEFAULT_TOOL_MODE;
+		const worker = createTaskWorker({ ...runtimeDeps(session, isMainConversation), readSettings });
+		const held = part.registry(HeldThings);
 		let codemodeOn = false;
-		let current: TaskToolMode = effectiveToolMode(toolMode, codemodeOn);
-		const extensions = self.writable<readonly Extension[]>([worker.extensionFor(current)]);
-		self.contribute(HarnessPlugins, extensions);
+		let current: TaskToolMode = effectiveToolMode(readSettings().toolMode, codemodeOn);
+		const extensions = part.writable<readonly Extension[]>([worker.extensionFor(current)]);
+		part.contribute(HarnessPlugins, extensions);
 		const refresh = (): void => {
-			const next = effectiveToolMode(toolMode, codemodeOn);
+			const next = effectiveToolMode(readSettings().toolMode, codemodeOn);
 			if (next === current) return;
 			current = next;
 			extensions.set([worker.extensionFor(next)]);
 		};
-		self.on(board.snapshot, ({ value }) => {
-			toolMode = value.tree.settings.toolMode;
+		part.onLive(async (ctx) => {
+			settingsChanged = refresh;
 			refresh();
-		});
-		self.onLive(async (ctx) => {
-			await followCodemode(
-				held,
-				(on) => {
-					codemodeOn = on;
-					refresh();
-				},
-				ctx,
-			);
+			try {
+				await followCodemode(
+					held,
+					(on) => {
+						codemodeOn = on;
+						refresh();
+					},
+					ctx,
+				);
+			} finally {
+				settingsChanged = undefined;
+			}
 		});
 	});
 });

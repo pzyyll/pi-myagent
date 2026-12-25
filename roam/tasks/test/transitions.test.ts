@@ -1,7 +1,7 @@
 // The domain transitions: creation (a bad child rejects the whole batch), field edits, stage and execution rules,
 // active time on hold, completion evidence and review, reopening ancestors, archive/restore, comments and delivery,
-// pause/resume control requests, settings, stale revisions and idempotent retries. No storage and no clock: time and
-// ids come from the test.
+// pause/resume control requests, stale revisions and idempotent retries. No storage and no clock: time and ids come
+// from the test.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -698,27 +698,7 @@ describe("applyCommand: review and done invariants", () => {
 	});
 });
 
-describe("applyCommand: settings and retries", () => {
-	it("updates planning modes, the reminder interval and the task tool mode with validation", () => {
-		const h = new Harness();
-		assert.deepEqual(h.tree.settings, { planning: "auto", reminderInterval: 24, toolMode: "direct" });
-		h.commit({ kind: "settings", planning: "manual" });
-		assert.equal(h.tree.settings.planning, "manual");
-		h.commit({ kind: "settings", reminderInterval: 12 });
-		assert.equal(h.tree.settings.reminderInterval, 12);
-		assert.equal(h.tree.events.at(-1)!.kind, "settings");
-		h.commit({ kind: "settings", planning: "always" });
-		assert.equal(h.tree.settings.planning, "always");
-		h.commit({ kind: "settings", toolMode: "codemode" });
-		assert.equal(h.tree.settings.toolMode, "codemode");
-		assert.equal(h.refuse({ kind: "settings", reminderInterval: 0 }).key, "invalidReminderInterval");
-		assert.equal(h.refuse({ kind: "settings", reminderInterval: 1001 }).key, "invalidReminderInterval");
-		assert.equal(h.refuse({ kind: "settings", reminderInterval: 1.5 }).key, "invalidReminderInterval");
-		assert.equal(h.refuse({ kind: "settings", toolMode: "both" } as never).key, "invalidCommand");
-		assert.equal(h.refuse({ kind: "settings", toolMode: "codemode" }).key, "nothingToChange");
-		assert.equal(h.refuse({ kind: "settings", planning: "always" }).key, "nothingToChange");
-	});
-
+describe("applyCommand: retries", () => {
 	it("retries a command id without duplicating events even after later commands moved the revision", () => {
 		const h = new Harness();
 		const first = h.commit({ kind: "create", tasks: [{ title: "First" }] });

@@ -267,21 +267,17 @@ describe("TasksBoard reads and writes", () => {
 });
 
 describe("TasksBoard persistence, isolation and comments", () => {
-	it("persists tasks, comments, settings and control requests across a restart and isolates a second session", async () => {
+	it("persists tasks, comments and control requests across a restart and isolates a second session", async () => {
 		const second = await makeSession("Second");
 		const { task } = await createTask(second, { title: "Stored task", evidence: ["proof line"] });
 		await execute(second, { kind: "update", task, stage: "in_progress" });
 		const board = await execute(second, { kind: "comment", task, text: "Board only note" });
 		assert.equal(board.result.kind, "commented");
-		await execute(second, { kind: "settings", planning: "manual", reminderInterval: 15, toolMode: "codemode" });
 		await execute(second, { kind: "request-control", action: "pause", task });
 		const beforeRestart = await snapshot(second);
 		assert.equal(beforeRestart.tree.comments.length, 1);
 		assert.equal(beforeRestart.tree.controlRequests.length, 1);
 		assert.equal(beforeRestart.tree.controlRequests[0]!.status, "pending");
-		assert.equal(beforeRestart.tree.settings.planning, "manual");
-		assert.equal(beforeRestart.tree.settings.reminderInterval, 15);
-		assert.equal(beforeRestart.tree.settings.toolMode, "codemode");
 
 		t = await t.restart(context);
 
@@ -295,9 +291,6 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(reopened.tree.comments[0]!.text, "Board only note");
 		assert.equal(reopened.tree.comments[0]!.delivery, "board");
 		assert.equal(reopened.tree.controlRequests[0]!.id, beforeRestart.tree.controlRequests[0]!.id);
-		assert.equal(reopened.tree.settings.planning, "manual");
-		assert.equal(reopened.tree.settings.reminderInterval, 15);
-		assert.equal(reopened.tree.settings.toolMode, "codemode");
 		assert.deepEqual(
 			reopened.tree.events.map((event) => event.kind),
 			beforeRestart.tree.events.map((event) => event.kind),
@@ -363,7 +356,7 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		);
 	});
 
-	it("refuses a viewer's task, review, control and settings changes while keeping read access and comment delivery failure", async () => {
+	it("refuses a viewer's task, review and control changes while keeping read access and comment delivery failure", async () => {
 		const { task } = await createTask(session, { title: "Read only check", stage: "in_progress" });
 		const before = await snapshot(session);
 		const changes: Array<Record<string, unknown> & { readonly kind: Command["kind"] }> = [
@@ -372,7 +365,6 @@ describe("TasksBoard persistence, isolation and comments", () => {
 			{ kind: "update", task, requiresReview: false, stage: "done", evidence: ["ok"] },
 			{ kind: "move", task, stage: "review" },
 			{ kind: "archive", task, archived: true },
-			{ kind: "settings", planning: "manual" },
 			{ kind: "request-control", action: "pause", task },
 		];
 		for (const change of changes) {
@@ -382,7 +374,6 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(after.tree.revision, before.tree.revision);
 		assert.equal(after.tree.events.length, before.tree.events.length);
 		assert.equal(after.tree.tasks.find((row) => row.id === task)!.title, "Read only check");
-		assert.equal(after.tree.settings.planning, before.tree.settings.planning);
 		assert.equal((await snapshot(session, viewer)).tree.id, TREE);
 	});
 

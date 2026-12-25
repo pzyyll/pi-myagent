@@ -1585,6 +1585,13 @@
 	min-inline-size: 0;
 }
 
+.footerPlan {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
 .select.footerSelect {
 	inline-size: auto;
 	min-inline-size: 0;

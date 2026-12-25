@@ -13,7 +13,6 @@ import type {
 	DeliveryCommand,
 	MoveCommand,
 	RequestControlCommand,
-	SettingsCommand,
 	StepInput,
 	Task,
 	TaskComment,
@@ -27,15 +26,11 @@ import { appendEvent, makeEvent } from "./events.ts";
 import {
 	type Actor,
 	type CommentId,
-	DEFAULT_PLANNING,
 	EVIDENCE_COUNT_MAX,
 	fail,
 	indexTasks,
-	type PlanningMode,
 	RECEIPTS_MAX,
 	type RequestId,
-	REMINDER_INTERVAL_MAX,
-	REMINDER_INTERVAL_MIN,
 	type StepId,
 	STEPS_MAX,
 	TASK_LIMITS,
@@ -100,8 +95,6 @@ function dispatch(working: TaskTree, command: Command, run: Run): CommandResult 
 			return requestControl(working, command, run);
 		case "decide-control":
 			return decideControl(working, command, run);
-		case "settings":
-			return settings(working, command, run);
 	}
 	fail("invalid", "invalidCommand", "myroam.tasks: unknown command");
 }
@@ -623,42 +616,4 @@ function affectedTasks(working: TaskTree, request: ControlRequestRow): Task[] {
 	const tasks = working.tasks.filter((task) => !task.archived && task.execution === "paused");
 	if (tasks.length === 0) fail("invalid", "notPaused", "myroam.tasks: no paused task to resume");
 	return tasks;
-}
-
-function settings(working: TaskTree, command: SettingsCommand, run: Run): CommandResult {
-	const fields: string[] = [];
-	if (command.planning !== undefined) {
-		const planning = command.planning as PlanningMode;
-		if (planning !== "manual" && planning !== "auto" && planning !== "always")
-			fail("invalid", "invalidCommand", "myroam.tasks: unknown planning mode");
-		if (planning !== working.settings.planning) {
-			working.settings.planning = planning === DEFAULT_PLANNING ? planning : planning;
-			fields.push("planning");
-		}
-	}
-	if (command.reminderInterval !== undefined) {
-		const value = command.reminderInterval;
-		if (!Number.isInteger(value) || value < REMINDER_INTERVAL_MIN || value > REMINDER_INTERVAL_MAX)
-			fail(
-				"invalid",
-				"invalidReminderInterval",
-				`myroam.tasks: reminder interval ${value} is not an integer from ${REMINDER_INTERVAL_MIN} to ${REMINDER_INTERVAL_MAX}`,
-			);
-		if (value !== working.settings.reminderInterval) {
-			working.settings.reminderInterval = value;
-			fields.push("reminderInterval");
-		}
-	}
-	if (command.toolMode !== undefined) {
-		const toolMode = command.toolMode;
-		if (toolMode !== "direct" && toolMode !== "codemode")
-			fail("invalid", "invalidCommand", "myroam.tasks: unknown task tool mode");
-		if (toolMode !== working.settings.toolMode) {
-			working.settings.toolMode = toolMode;
-			fields.push("toolMode");
-		}
-	}
-	if (fields.length === 0) fail("invalid", "nothingToChange", "myroam.tasks: no setting changed");
-	addEvent(working, { kind: "settings", fields }, run);
-	return { kind: "settings" };
 }

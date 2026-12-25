@@ -11,12 +11,14 @@ import {
 	BACKGROUND_CONTEXT as context,
 	forbidden,
 	invalid,
+	PI_WORKSPACE,
 	type SessionId,
+	type ThingId,
 	until,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ids,
@@ -34,10 +36,14 @@ import {
 	type Command,
 	type CommandId,
 	type CommandOutcome,
+	defaultSettings,
 	type PlanningMode,
 	type TaskId,
 	TaskCommentEntry,
+	type TaskSettings,
 	TasksBoard,
+	TasksSettingsKind,
+	type TasksSettingsChange,
 	type TasksSnapshot,
 	type TaskTree,
 	type TreeId,
@@ -99,6 +105,7 @@ function snapshotFrom(tree: TaskTree): TasksSnapshot {
 function fakeDeps(
 	initial: TaskTree,
 	mainConversation: ReminderKey = 7,
+	settings: TaskSettings = defaultSettings(),
 ): {
 	readonly deps: TaskWorkerDeps;
 	readonly tree: () => TaskTree;
@@ -110,6 +117,7 @@ function fakeDeps(
 	let now = 1000;
 	const deps: TaskWorkerDeps = {
 		session: SESSION,
+		readSettings: () => settings,
 		isMainConversation: (conversationId) => conversationId === mainConversation,
 		readSnapshot: async () => snapshotFrom(tree),
 		execute: async (cmd: Command): Promise<CommandOutcome> => {
@@ -262,9 +270,7 @@ describe("planning modes and the prompt section", () => {
 			{ kind: "create", tasks: [{ title: "Second", stage: "in_progress" }] },
 		]);
 		for (const mode of ["manual", "auto", "always"] as const satisfies readonly PlanningMode[]) {
-			const withMode = structuredClone(tree);
-			withMode.settings.planning = mode;
-			const fake = fakeDeps(withMode, 7);
+			const fake = fakeDeps(tree, 7, { ...defaultSettings(), planning: mode });
 			const worker = createTaskWorker(fake.deps);
 			const render = worker.extension.sections?.[0]?.render;
 			assert.ok(render !== undefined, "the extension has a section");
@@ -375,11 +381,8 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 	});
 
 	it("delivers one reminder on the next eligible request after the interval, never before", async () => {
-		const tree = buildTree([
-			{ kind: "create", tasks: [{ title: "Working", stage: "in_progress" }] },
-			{ kind: "settings", reminderInterval: 2 },
-		]);
-		const fake = fakeDeps(tree, 3);
+		const tree = buildTree([{ kind: "create", tasks: [{ title: "Working", stage: "in_progress" }] }]);
+		const fake = fakeDeps(tree, 3, { ...defaultSettings(), reminderInterval: 2 });
 		const worker = createTaskWorker(fake.deps);
 		const api = { conversationId: 3, now: () => 99 };
 		const first = await worker.beforeRequest({ messages: [{ role: "user", content: "start" }] }, api, {} as never);
@@ -401,11 +404,8 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.equal(fourth, undefined, "reset after delivery");
 	});
 	it("resets the reminder counter after a successful task update and on a new turn", async () => {
-		const tree = buildTree([
-			{ kind: "create", tasks: [{ title: "Active task", stage: "in_progress" }] },
-			{ kind: "settings", reminderInterval: 2 },
-		]);
-		const fake = fakeDeps(tree, 42);
+		const tree = buildTree([{ kind: "create", tasks: [{ title: "Active task", stage: "in_progress" }] }]);
+		const fake = fakeDeps(tree, 42, { ...defaultSettings(), reminderInterval: 2 });
 		const worker = createTaskWorker(fake.deps);
 		const api = { conversationId: 42, now: () => 1 };
 		await worker.beforeRequest({ messages: [] }, api, {} as never);
@@ -440,6 +440,7 @@ let startedHold: () => void;
 let startedHoldPromise: Promise<void>;
 let releaseHold: () => void;
 let realSession: SessionId;
+let settingsThing: ThingId;
 
 before(async () => {
 	repository = mirroredRoamRepository(["tasks"]);
@@ -489,6 +490,10 @@ before(async () => {
 	t = await testServer({ plugins: [repository.root, slowDir, TEST_MODEL_PROVIDER] }, context);
 	h = await testHarness(t, { plugins: [repository.plugin("tasks"), slowDir] }, context);
 	owner = await machineOwner(t, context);
+	settingsThing = await t.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: TasksSettingsKind.name });
+		return (await until(one.thing, (id) => id !== "", ctx)) as ThingId;
+	}, context);
 	// A real session with its own worker process, for a successful explicit send through SessionControl.
 	const store = await thingsStore(t.host, context);
 	const provider = await testModelProvider(t, { workspace: store.pi, by: owner, script: ["Got it."] }, context);
@@ -562,6 +567,19 @@ async function executeOn(session: SessionId, command: Record<string, unknown>): 
 
 function ownerExecute(command: Record<string, unknown>): Promise<CommandOutcome> {
 	return executeOn(h.session, command);
+}
+
+/** Changes the global tasks settings thing as its owner, as the Settings face does. */
+async function configureSettings(change: TasksSettingsChange): Promise<void> {
+	const client = await t.client(owner, context);
+	await client.root(async (ctx) => {
+		const ref = await ctx.get(TasksSettingsKind.contract, { workspace: PI_WORKSPACE, thing: settingsThing });
+		try {
+			await ref.configure!(change, ctx);
+		} finally {
+			ref.release();
+		}
+	}, context);
 }
 
 async function modelRun(name: string, args: Record<string, unknown>) {
@@ -906,23 +924,22 @@ describe("execution control: pause/resume requests at a safe boundary (real harn
 });
 
 describe("reminders and planning modes (real harness)", () => {
-	it("shows the planning mode guidance in the prompt section and updates it with settings", async () => {
+	it("shows the planning mode guidance in the prompt section and updates it with the global settings", async () => {
 		h.respond([fauxAssistantMessage([fauxText("First.")])]);
 		assert.equal((await h.ask("Start.", context)).status, "done");
 		assert.match(h.sections().get("tasks") ?? "", /Planning mode auto:/);
-		await ownerExecute({ kind: "settings", planning: "manual" });
+		await configureSettings({ planning: "manual" });
 		h.respond([fauxAssistantMessage([fauxText("Second.")])]);
 		assert.equal((await h.ask("Again.", context)).status, "done");
 		assert.match(h.sections().get("tasks") ?? "", /Planning mode manual:/);
-		await ownerExecute({ kind: "settings", planning: "always", reminderInterval: 1 });
+		await configureSettings({ planning: "always", reminderInterval: 1 });
 		h.respond([fauxAssistantMessage([fauxText("Third.")])]);
 		assert.equal((await h.ask("Third.", context)).status, "done");
 		assert.match(h.sections().get("tasks") ?? "", /Planning mode always:/);
 	});
 
 	it("never starts a separate model run for a queued reminder", async () => {
-		if ((await snapshot()).tree.settings.reminderInterval !== 1)
-			await ownerExecute({ kind: "settings", reminderInterval: 1 });
+		await configureSettings({ reminderInterval: 1 });
 		const created = JSON.parse(
 			(await modelRun("task_create", { tasks: [{ title: "Remind me", stage: "in_progress" }] })).text,
 		) as { tasks: { task: TaskId }[] };

@@ -277,8 +277,10 @@ export const messages = tasksPlugin.messages({
 		fieldRequiresReviewName: "review requirement",
 		fieldSettingsName: "settings",
 
-		// Settings and composer bar.
-		settingsTitle: "Plan settings",
+		// The global settings thing and composer bar.
+		settingsTitle: "Tasks settings",
+		settingsTickRead: "View the tasks settings",
+		settingsTickEdit: "Change the tasks settings",
 		planningLabel: "Planning",
 		planningManual: "Manual",
 		planningAuto: "Auto",
@@ -522,7 +524,9 @@ export const messages = tasksPlugin.messages({
 		fieldRequiresReviewName: "复核要求",
 		fieldSettingsName: "设置",
 
-		settingsTitle: "计划设置",
+		settingsTitle: "任务设置",
+		settingsTickRead: "查看任务设置",
+		settingsTickEdit: "修改任务设置",
 		planningLabel: "规划方式",
 		planningManual: "手动",
 		planningAuto: "自动",

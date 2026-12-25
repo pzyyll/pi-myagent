@@ -6,6 +6,8 @@ import {
 	arr,
 	bool,
 	int,
+	editor,
+	type IdOf,
 	lit,
 	map,
 	method,
@@ -20,6 +22,7 @@ import {
 	type SessionId,
 	type Static,
 	union,
+	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/v1";
 import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
@@ -27,10 +30,11 @@ import {
 	type CommentId,
 	CommentId as CommentIdSchema,
 	ControlRequest,
-	defaultSettings,
 	DEFAULT_TREE,
 	DEFAULT_TREE_TITLE,
 	PlanningMode as PlanningModeSchema,
+	REMINDER_INTERVAL_MAX,
+	REMINDER_INTERVAL_MIN,
 	RequestId as RequestIdSchema,
 	StepId as StepIdSchema,
 	type TaskId,
@@ -46,6 +50,7 @@ import {
 	TreeId as TreeIdSchema,
 	CommandId as CommandIdSchema,
 } from "./domain/task.ts";
+import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 export * from "./domain/task.ts";
@@ -80,7 +85,7 @@ export const CommandReceipt = obj({
 });
 export type CommandReceipt = Static<typeof CommandReceipt>;
 
-/** One plan's task tree with its events, discussions, control requests and settings. */
+/** One plan's task tree with its events, discussions and control requests. */
 export const TaskTree = obj({
 	id: TreeIdSchema,
 	title: str({ min: 1, max: 200 }),
@@ -89,7 +94,6 @@ export const TaskTree = obj({
 	events: arr(TaskEventSchema, { max: TASK_LIMITS.events }),
 	comments: arr(TaskCommentSchema, { max: TASK_LIMITS.comments }),
 	controlRequests: arr(ControlRequest, { max: TASK_LIMITS.requests }),
-	settings: TaskSettings,
 	receipts: arr(CommandReceipt, { max: TASK_LIMITS.receipts }),
 });
 export type TaskTree = Static<typeof TaskTree>;
@@ -237,17 +241,6 @@ export const DecideControlCommand = obj({
 });
 export type DecideControlCommand = Static<typeof DecideControlCommand>;
 
-export const SettingsCommand = obj({
-	kind: lit("settings"),
-	commandId: CommandIdSchema,
-	tree: TreeIdSchema,
-	expectedRevision: int({ min: 0 }),
-	planning: opt(PlanningModeSchema),
-	reminderInterval: opt(int({ min: 1, max: 1000 })),
-	toolMode: opt(TaskToolMode),
-});
-export type SettingsCommand = Static<typeof SettingsCommand>;
-
 /** Every command the page and the worker write through `TasksBoard.execute`. */
 export const Command = union([
 	CreateCommand,
@@ -258,7 +251,6 @@ export const Command = union([
 	DeliveryCommand,
 	RequestControlCommand,
 	DecideControlCommand,
-	SettingsCommand,
 ]);
 export type Command = Static<typeof Command>;
 
@@ -290,12 +282,55 @@ export type TaskCommentEntryData = {
 /** A comment explicitly sent to the session's agent (placed as its own transcript entry kind). */
 export const TaskCommentEntry = tasksPlugin.entry<TaskCommentEntryData>("comment");
 
+/** A change of the tasks settings: each field given replaces its own, each left out is kept. */
+export const TasksSettingsChange = obj({
+	planning: opt(PlanningModeSchema),
+	reminderInterval: opt(int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX })),
+	toolMode: opt(TaskToolMode),
+});
+export type TasksSettingsChange = Static<typeof TasksSettingsChange>;
+
+/**
+ * The tasks plugin's global settings thing (kind `myroam.tasks.settings`, seeded once in Pi): the plan's planning
+ * guidance, its active-step reminder interval and how its four tools are offered (`planning`, `reminderInterval`,
+ * `toolMode`). People at Editor change the values through `configure`; a session's worker reads them.
+ */
+export const TasksSettingsKind = tasksPlugin.thing("settings", {
+	version: 1,
+	state: {
+		planning: PlanningModeSchema,
+		reminderInterval: int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX }),
+		toolMode: TaskToolMode,
+	},
+	methods: {
+		/** Changes the fields given in the value's transaction, the others kept. Answers all values then. */
+		configure: method(TasksSettingsChange, TaskSettings),
+	},
+	ticks: {
+		read: {
+			label: messages.message("settingsTickRead"),
+			gives: ["planning", "reminderInterval", "toolMode"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("settingsTickEdit"),
+			for: "people",
+			gives: ["read", "configure"],
+			atLeast: editor,
+		},
+	},
+	input: TasksSettingsChange,
+	seed: { name: "Tasks settings", input: {} },
+});
+export type TasksSettingsId = IdOf<typeof TasksSettingsKind>;
+export const TasksSettingsId = str<TasksSettingsId>();
+
 /**
  * A session's task boards: the live snapshot of its active tree and the one command interface both the page and the
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 1,
+	version: 2,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -306,7 +341,7 @@ export const TasksBoard = tasksPlugin.remote("board", {
 	},
 });
 
-/** An empty tree of tree `id`: its default settings, no tasks, no events. */
+/** An empty tree of tree `id`: no tasks, no events. */
 export function emptyTree(id: TreeId): TaskTree {
 	return {
 		id,
@@ -316,7 +351,6 @@ export function emptyTree(id: TreeId): TaskTree {
 		events: [],
 		comments: [],
 		controlRequests: [],
-		settings: defaultSettings(),
 		receipts: [],
 	};
 }
