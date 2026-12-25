@@ -14,8 +14,11 @@ import {
 	type SessionId,
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { Sidebar } from "@earendil-works/elanor-react";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { SessionSideProvider, SessionParts, ToolCards } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type SidePartToken, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { type SidePartToken, navigate, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { type RailFootModel, RailFootView } from "@earendil-works/pi-roam/v1/web/coding";
 import { DESKTOP, ids, PHONE } from "@earendil-works/pi-roam/v1/testing";
 import {
 	insertText,
@@ -1165,6 +1168,136 @@ describe("the composer footer shortcut", () => {
 		assert.equal(footer.getAttribute("data-tasks-footer-reviews"), null, "reviews tag is on the inner span");
 		await page.user.click(footer);
 		assert.deepEqual(opened, ["a:myroam.tasks.pane"]);
+		assert.deepEqual(page.errors, []);
+	});
+});
+
+function railFootModel(
+	options: {
+		readonly collapsed?: boolean;
+		readonly drawer?: boolean;
+		readonly waiting?: boolean;
+		readonly shown?: "none" | "content" | "all";
+		readonly onShow?: (next: "none" | "content" | "all") => void;
+		readonly onInbox?: () => void;
+		readonly onSettings?: () => void;
+	} = {},
+): RailFootModel {
+	return {
+		frame:
+			options.drawer === true
+				? { kind: "drawer", close: () => {} }
+				: { kind: "sidebar", collapsed: options.collapsed ?? false },
+		settings: { pressed: false, toggle: options.onSettings ?? (() => {}) },
+		inbox: {
+			pressed: false,
+			toggle: options.onInbox ?? (() => {}),
+			label: options.waiting ? "Inbox, 1 request waiting" : "Inbox",
+			tip: "Inbox",
+			waiting: options.waiting ?? false,
+		},
+		things: { shown: options.shown ?? "none", show: options.onShow ?? (() => {}) },
+	};
+}
+
+async function openMini(options: {
+	readonly project?: WorkspaceId;
+	readonly initialPath?: string;
+	readonly boards: Readonly<Record<string, TaskTree>>;
+	readonly sessions: readonly {
+		readonly id: SessionId;
+		readonly name: string;
+		readonly ticks?: "none" | "inert";
+	}[];
+	readonly model?: RailFootModel;
+	readonly viewport?: typeof DESKTOP | typeof PHONE;
+	readonly colorScheme?: "light" | "dark";
+	readonly language?: string;
+}) {
+	const project = options.project ?? ids.workspace("proj");
+	const server = boards(options.boards);
+	page = await pageStandIns(
+		{
+			tree: {
+				workspace: pi,
+				kind: ids.kind("pi.things.pi"),
+				name: "Pi",
+				children: [
+					{
+						workspace: project,
+						kind: ids.kind("pi.coding.project"),
+						name: "Project",
+						children: options.sessions.map((s) => ({
+							workspace: s.id as unknown as WorkspaceId,
+							kind: SessionWorkspace.name,
+							name: s.name,
+							...(s.ticks === undefined ? {} : { ticks: s.ticks }),
+						})),
+					},
+				],
+			},
+			serve: [server.standIn],
+			facets: [{ name: "tasks", facet: tasksWeb }],
+			builtIns: ["coding", "transcript", "preferences", "things"],
+			language: options.language ?? "en",
+			...(options.viewport === undefined ? {} : { viewport: options.viewport }),
+			...(options.colorScheme === undefined ? {} : { colorScheme: options.colorScheme }),
+		},
+		context,
+	);
+	if (options.initialPath !== undefined) navigate(options.initialPath);
+	const model = options.model ?? railFootModel();
+	page.render(
+		<Sidebar.Root collapsed={model.frame.kind === "sidebar" ? model.frame.collapsed : false}>
+			<Sidebar.Footer>
+				<RailFootView model={model} />
+			</Sidebar.Footer>
+		</Sidebar.Root>,
+	);
+	return { page, server, project };
+}
+
+describe("Tasks Mini in the rail foot", () => {
+	it("binds to the active session and clears old titles and counts when switching to an empty session", async () => {
+		const sessionA = ids.session("sA");
+		const sessionB = ids.session("sB");
+		const sessionDenied = ids.session("sDenied");
+		const treeA = buildTree([
+			{
+				kind: "create",
+				tasks: [{ title: "Session A task", stage: "in_progress" }],
+			},
+		]);
+		const project = ids.workspace("proj");
+		const { page } = await openMini({
+			project,
+			initialPath: `/w/${pi}/${project}/${sessionA}?app=pi.coding.app`,
+			boards: { [sessionA]: treeA, [sessionB]: emptyTree(TREE) },
+			sessions: [
+				{ id: sessionA, name: "Alpha" },
+				{ id: sessionB, name: "Beta" },
+				{ id: sessionDenied, name: "Denied", ticks: "none" },
+			],
+		});
+		const mini = await waitFor(() => {
+			const found = document.querySelector("[data-tasks-mini]");
+			assert.ok(found !== null, "Tasks Mini renders for the active session with tasks");
+			return found;
+		});
+		assert.ok(mini.textContent?.includes("Session A task"));
+		assert.ok(document.querySelector("[data-coding-rail-foot]") !== null, "host foot controls stay intact");
+
+		navigate(`/w/${pi}/${project}/${sessionB}?app=pi.coding.app`);
+		await waitFor(() => assert.equal(document.querySelector("[data-tasks-mini]"), null));
+		assert.equal(document.body.textContent?.includes("Session A task"), false);
+
+		navigate(`/w/${pi}/${project}/${sessionDenied}?app=pi.coding.app`);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		assert.equal(document.querySelector("[data-tasks-mini]"), null);
+
+		navigate(`/w/${pi}/${project}?app=pi.coding.app`);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		assert.equal(document.querySelector("[data-tasks-mini]"), null);
 		assert.deepEqual(page.errors, []);
 	});
 });
