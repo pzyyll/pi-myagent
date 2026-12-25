@@ -1,9 +1,9 @@
-// The task detail drawer: fields, steps with real ids, evidence and result, pause/resume control requests, the
-// discussion thread (board-only comments or explicit sends), the task's history, archive/restore and the inline error.
-// Every write goes through the same `execute` command path the worker uses; local errors and server refusals show
-// without closing the drawer.
+// The task detail dialog: a centered modal for fields, steps with real ids, evidence and result, pause/resume
+// control requests, the discussion thread (board-only comments or explicit sends), the task's history, archive/restore
+// and the inline error. Every write goes through the same `execute` command path the worker uses; local errors and
+// server refusals show without closing the dialog.
 
-import { Button, Drawer, IconButton, Input, TextArea } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Modal, TextArea } from "@earendil-works/elanor-react";
 import { CloseIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
@@ -248,21 +248,20 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 			(task.stage === "in_progress" && task.execution === "normal"));
 
 	return (
-		<Drawer.Root
+		<Modal.Root
 			onOpenChange={(open) => {
 				if (!open) onClose();
 			}}
 			open
-			swipeDirection="left"
 		>
-			<Drawer.Portal>
-				<Drawer.Backdrop />
-				<Drawer.Viewport>
-					<Drawer.Popup className={styles.drawer} data-tasks-detail="">
+			<Modal.Portal>
+				<Modal.Backdrop />
+				<Modal.Viewport>
+					<Modal.Popup className={styles.drawer} data-tasks-detail="">
 						<div className={styles.drawerHead}>
-							<Drawer.Title className={styles.drawerTitle}>
+							<Modal.Title className={styles.drawerTitle}>
 								{task === null ? t("newTaskTitle") : `${numberText(number)} / ${t("detailTitle")}`}
-							</Drawer.Title>
+							</Modal.Title>
 							<IconButton aria-label={t("close")} density="compact" hierarchy="tertiary" onClick={onClose}>
 								<CloseIcon />
 							</IconButton>
@@ -565,9 +564,9 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 								</Button>
 							</div>
 						</div>
-					</Drawer.Popup>
-				</Drawer.Viewport>
-			</Drawer.Portal>
-		</Drawer.Root>
+					</Modal.Popup>
+				</Modal.Viewport>
+			</Modal.Portal>
+		</Modal.Root>
 	);
 }

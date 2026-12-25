@@ -996,7 +996,8 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		await page.user.click(page.screen.getByRole("button", { name: "Drawer task" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		const drawer = document.querySelector("[data-tasks-detail]")!;
-		assert.equal(drawer.getAttribute("data-swipe-direction"), "left");
+		assert.equal(drawer.getAttribute("role"), "dialog");
+		assert.equal(drawer.getAttribute("data-swipe-direction"), null);
 		const order = [...drawer.querySelectorAll("[data-detail-field]")].map((node) =>
 			node.getAttribute("data-detail-field"),
 		);

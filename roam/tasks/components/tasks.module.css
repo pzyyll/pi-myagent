@@ -1184,38 +1184,16 @@
 	white-space: nowrap;
 }
 
-/* Detail drawer */
-.drawer[data-swipe-direction="left"] {
-	box-sizing: border-box;
+/* Centered detail dialog. Size, placement and backdrop come from Elanor's Modal. */
+.drawer {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
-
-	block-size: 100%;
-	overflow: auto;
-	background: var(--semantic-color-background-canvas);
-	color: var(--semantic-color-text-primary);
-	box-shadow: var(--semantic-shadow-popup);
 	font: var(--semantic-typography-ui-secondary);
 	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
-
-	inline-size: min(
-		100%,
-		calc(var(--semantic-dimension-size-max-width-drawer) - var(--semantic-dimension-space-padding-xx-large))
-	);
 	--drawer-padding: calc(
-		var(--semantic-dimension-space-padding-x-large) + var(--semantic-dimension-space-padding-x-small)
+		var(--semantic-dimension-space-padding-xxx-large) - var(--semantic-dimension-border-width-default)
 	);
-	padding: var(--drawer-padding);
-	animation: slideIn var(--semantic-transition-movement-drawer);
-}
-@keyframes slideIn {
-	from {
-		translate: -100% 0;
-	}
-	to {
-		translate: 0 0;
-	}
 }
 .drawerHead {
 	display: flex;
