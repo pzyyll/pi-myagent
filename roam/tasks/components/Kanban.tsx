@@ -43,6 +43,9 @@ export type KanbanProps = {
 	readonly onOpen: (task: TaskId) => void;
 };
 
+// Keep adjacent lanes together when the board wraps from four columns to two.
+const LANE_PAIRS = [STAGES.slice(0, 2), STAGES.slice(2)];
+
 /** The board: one lane per stage, cards ordered by their sibling order. */
 export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen }: KanbanProps) {
 	const { t } = useMessages(messages);
@@ -86,63 +89,67 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 	return (
 		<div className={styles.boardWrap} data-tasks-board="">
 			<div className={styles.board} data-tasks-view="kanban">
-				{STAGES.map((stage) => {
-					const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
-					return (
-						<section
-							className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}
-							data-drop-over={over === stage ? "" : undefined}
-							data-lane={stage}
-							key={stage}
-							onDragLeave={() => setOver((now) => (now === stage ? null : now))}
-							onDragOver={(event) => {
-								if (dragging === null && dropped.current === null) return;
-								event.preventDefault();
-								setOver(stage);
-							}}
-							onDrop={(event) => {
-								event.preventDefault();
-								drop(
-									stage,
-									event.dataTransfer.getData("text/plain"),
-									event.clientY,
-									event.currentTarget as HTMLElement,
-								);
-							}}
-						>
-							<h3 className={styles.laneHead} data-lane-count={rows.length}>
-								<StageGlyph stage={stage} />
-								<span>{stageLabel(stage, t)}</span>
-								<span className={styles.laneCount} data-tasks-lane-count="">
-									{rows.length}
-								</span>
-							</h3>
-							{rows.map((task) => (
-								<TaskCard
-									key={task.id}
-									numbers={numbers}
-									onOpen={onOpen}
-									onSelect={onSelect}
-									onDragStart={(id, event) => {
-										dropped.current = id;
-										setDragging(id);
-										event.dataTransfer.setData("text/plain", id);
-										event.dataTransfer.effectAllowed = "move";
+				{LANE_PAIRS.map((pair) => (
+					<div className={styles.lanePair} key={pair[0]}>
+						{pair.map((stage) => {
+							const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
+							return (
+								<section
+									className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}
+									data-drop-over={over === stage ? "" : undefined}
+									data-lane={stage}
+									key={stage}
+									onDragLeave={() => setOver((now) => (now === stage ? null : now))}
+									onDragOver={(event) => {
+										if (dragging === null && dropped.current === null) return;
+										event.preventDefault();
+										setOver(stage);
 									}}
-									onDragEnd={() => {
-										setDragging(null);
-										setOver(null);
+									onDrop={(event) => {
+										event.preventDefault();
+										drop(
+											stage,
+											event.dataTransfer.getData("text/plain"),
+											event.clientY,
+											event.currentTarget as HTMLElement,
+										);
 									}}
-									plain={plain}
-									selected={selected === task.id}
-									task={task}
-									tasks={tasks}
-									tree={tree}
-								/>
-							))}
-						</section>
-					);
-				})}
+								>
+									<h3 className={styles.laneHead} data-lane-count={rows.length}>
+										<StageGlyph stage={stage} />
+										<span>{stageLabel(stage, t)}</span>
+										<span className={styles.laneCount} data-tasks-lane-count="">
+											{rows.length}
+										</span>
+									</h3>
+									{rows.map((task) => (
+										<TaskCard
+											key={task.id}
+											numbers={numbers}
+											onOpen={onOpen}
+											onSelect={onSelect}
+											onDragStart={(id, event) => {
+												dropped.current = id;
+												setDragging(id);
+												event.dataTransfer.setData("text/plain", id);
+												event.dataTransfer.effectAllowed = "move";
+											}}
+											onDragEnd={() => {
+												setDragging(null);
+												setOver(null);
+											}}
+											plain={plain}
+											selected={selected === task.id}
+											task={task}
+											tasks={tasks}
+											tree={tree}
+										/>
+									))}
+								</section>
+							);
+						})}
+					</div>
+				))}
 			</div>
 			{dropAction.error === undefined ? null : <ErrorLine text={dropAction.error} />}
 		</div>

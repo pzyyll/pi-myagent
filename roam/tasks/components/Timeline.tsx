@@ -8,6 +8,7 @@ import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
 import { eventDetail, numberText } from "./projection.ts";
 import { ProgressSegments, shownPercent } from "./ProgressBar.tsx";
+import { StageGlyph } from "./StageGlyph.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
 import { TasksEmpty } from "./TasksEmpty.tsx";
@@ -50,11 +51,7 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 	for (const list of children.values()) list.sort(byNumber);
 	if (roots.length === 0) return <TasksEmpty marker="none" title={t("noMatches")} />;
 
-	const parents = [...children.keys()];
-	const expandable = [
-		...parents,
-		...tasks.filter((task) => task.steps.length > 0 && !children.has(task.id)).map((task) => task.id),
-	];
+	const expandable = tasks.filter((task) => task.steps.length > 0 || children.has(task.id)).map((task) => task.id);
 	const allCollapsed = expandable.length > 0 && expandable.every((id) => folded.has(id));
 	const toggle = (id: TaskId) => {
 		const next = new Set(folded);
@@ -71,13 +68,9 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 		const collapsed = folded.has(task.id);
 		const percent = measure.nodes[task.id]?.percent ?? 0;
 		return (
-			<div
-				className={hasChildren ? `${styles.branch} ${styles.branchNested}` : styles.branch}
-				data-tree-task={task.id}
-				key={task.id}
-			>
+			<div className={styles.branch} data-tree-task={task.id} key={task.id}>
 				<div className={styles.branchRow}>
-					<StatusDot marker="tree" task={task} />
+					<StatusDot task={task} />
 					<Button
 						className={styles.branchTitle}
 						density="compact"
@@ -140,7 +133,7 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 					{`${shownPercent(measure)}%`}
 				</output>
 				<div className={styles.grow} />
-				{parents.length > 0 ? (
+				{expandable.length > 0 ? (
 					<Button
 						className={styles.foldAll}
 						density="compact"
@@ -213,7 +206,7 @@ function Activity({
 											hour12: false,
 										})}
 									</time>
-									<StatusDot execution={task?.execution} marker="event" stage={task?.stage} />
+									<StageGlyph marker="event" stage={event.to ?? task?.stage} />
 									<div className={styles.eventBody}>
 										<b className={styles.eventTitle} data-event-title="">
 											{task?.title ?? t("settingsTitle")}

@@ -253,6 +253,7 @@ export function TaskDetails({ tree, task, numbers, plain, onClose }: TaskDetails
 				if (!open) onClose();
 			}}
 			open
+			swipeDirection="left"
 		>
 			<Drawer.Portal>
 				<Drawer.Backdrop />

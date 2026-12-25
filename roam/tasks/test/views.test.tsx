@@ -770,6 +770,10 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 			assert.ok(card.querySelector(`[data-tasks-tree-dot][data-stage="${stage}"]`) !== null, `a ${stage} dot`);
 		assert.ok(card.querySelector("[data-tree-step]") !== null, "task steps render as tree leaves");
 		assert.ok(card.querySelector("[data-tree-task] [data-tree-ratio]") !== null, "percent is in each row");
+		await page.user.click(page.screen.getByRole("button", { name: "Collapse all" }));
+		assert.equal(card.querySelector("[data-tree-step]"), null);
+		await page.user.click(page.screen.getByRole("button", { name: "Expand all" }));
+		assert.ok(card.querySelector("[data-tree-step]"));
 		// The single footer settings entry opens the planning, reminder and plan controls.
 		await openSettings(page);
 		assert.ok(document.querySelector("[data-tasks-settings-popup]") !== null);
@@ -944,10 +948,11 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 			["in_progress", "done"],
 			"empty list groups are omitted",
 		);
-		assert.ok(document.querySelector('[role="progressbar"]') !== null, "board/list show the compact summary bar");
+		assert.equal(page.screen.getByRole("progressbar").getAttribute("aria-valuenow"), "75");
+		assert.ok(!document.querySelector('[role="progressbar"] [data-tasks-segment="in_progress"]'));
 		const row = document.querySelector<HTMLElement>('[data-list-stage="in_progress"] [data-list-row]');
 		assert.ok(row !== null);
-		assert.ok(row.querySelector("[data-tasks-list-dot]") !== null);
+		assert.equal(row.querySelector("[data-tasks-list-dot]")?.textContent, "◉");
 		assert.equal(row.querySelector("[data-tasks-list-number]")?.textContent, "#02");
 		assert.equal(row.querySelector("[data-tasks-list-title]")?.textContent?.trim(), "Doing row");
 		assert.match(row.textContent ?? "", /1\/2/);
@@ -963,7 +968,7 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		const event = document.querySelector<HTMLElement>('[data-event-kind="create"]');
 		assert.ok(event !== null);
 		assert.ok(event.querySelector("[data-event-time]") !== null);
-		assert.ok(event.querySelector("[data-tasks-event-dot]") !== null);
+		assert.equal(event.querySelector("[data-tasks-event-dot]")?.textContent, "◉");
 		assert.equal(event.querySelector("[data-event-title]")?.textContent, "Doing row");
 		assert.match(event.querySelector("[data-event-detail]")?.textContent ?? "", /In progress/);
 		assert.equal(event.querySelector("[data-event-actor]")?.textContent, "Anna");
@@ -991,6 +996,7 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		await page.user.click(page.screen.getByRole("button", { name: "Drawer task" }));
 		await waitFor(() => assert.ok(document.querySelector("[data-tasks-detail]") !== null));
 		const drawer = document.querySelector("[data-tasks-detail]")!;
+		assert.equal(drawer.getAttribute("data-swipe-direction"), "left");
 		const order = [...drawer.querySelectorAll("[data-detail-field]")].map((node) =>
 			node.getAttribute("data-detail-field"),
 		);

@@ -13,7 +13,6 @@ import {
 	NotAvailable,
 	Popover,
 	SettingsIcon,
-	ViewAgendaIcon,
 	ViewColumn2Icon,
 	plugin as webPlugin,
 	useAction,
@@ -281,7 +280,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					<SegmentedControl.Item value="list">
 						<span className={styles.tabLabel}>
 							<span aria-hidden="true" className={styles.tabIcon}>
-								<ViewAgendaIcon />
+								<MenuIcon />
 							</span>
 							{t("viewList")}
 						</span>

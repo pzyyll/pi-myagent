@@ -6,7 +6,7 @@ import { CheckIcon, HistoryIcon, useMessages } from "@earendil-works/pi-roam/v1/
 import { STAGES, type Task, type TaskId } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
-import { StatusDot } from "./StatusDot.tsx";
+import { StageGlyph } from "./StageGlyph.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
 import styles from "./tasks.module.css";
 
@@ -27,7 +27,7 @@ export function List({ tasks, numbers, onOpen }: ListProps) {
 				return (
 					<section className={styles.listGroup} data-list-stage={stage} key={stage}>
 						<h3 className={styles.groupHead} data-list-group={stage}>
-							<StatusDot execution="normal" marker="group" stage={stage} />
+							<StageGlyph marker="group" stage={stage} />
 							<span>{stageLabel(stage, t)}</span>
 							<span className={styles.laneCount}>{rows.length}</span>
 						</h3>
@@ -48,7 +48,7 @@ export function List({ tasks, numbers, onOpen }: ListProps) {
 									onClick={() => onOpen(task.id)}
 									type="button"
 								>
-									<StatusDot marker="list" task={task} />
+									<StageGlyph marker="list" stage={task.stage} />
 									<span className={styles.meta} data-tasks-list-number="">
 										{numberText(number)}
 									</span>

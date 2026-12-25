@@ -1,7 +1,7 @@
 // The plan's weighted progress: a compact summary row (done count, waiting count, and for board/list a compact bar)
 // and the segmented bar the Timeline tree card shows. Filters never change it; it measures the whole tree.
 
-import { RefreshIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
 import styles from "./tasks.module.css";
@@ -75,19 +75,7 @@ export function ProgressBar({ measure, waiting, showBar }: ProgressBarProps) {
 					data-tasks-percent={shown}
 					role="progressbar"
 				>
-					{SEGMENTS.map(({ key, className, label }) => {
-						const share = measure.segments[key];
-						if (share <= 0) return null;
-						return (
-							<span
-								className={`${styles.segment} ${className}`}
-								data-tasks-segment={key}
-								key={key}
-								style={{ inlineSize: `${share * 100}%` }}
-								title={`${t(label)} ${Math.round(share * 1000) / 10}%`}
-							/>
-						);
-					})}
+					<span className={`${styles.segment} ${styles.segDone}`} style={{ inlineSize: `${shown}%` }} />
 				</div>
 			) : null}
 			<div className={styles.progressMeta}>
@@ -95,7 +83,7 @@ export function ProgressBar({ measure, waiting, showBar }: ProgressBarProps) {
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
 				<span className={styles.waiting} data-tasks-waiting={waiting} data-tasks-pending-reviews={waiting}>
-					<RefreshIcon aria-hidden="true" className={styles.inlineIcon} />
+					<span aria-hidden="true">◇</span>
 					<span>{t("waitingForYou", waiting)}</span>
 				</span>
 			</div>
