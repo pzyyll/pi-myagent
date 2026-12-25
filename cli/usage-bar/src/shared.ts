@@ -1,5 +1,7 @@
 // ABOUTME: Shared usage-window types and compact bar rendering for all usage channels.
 // ABOUTME: Keeps footer/detail bars visually consistent across Codex, Grok, and Go providers.
+import { usageLevel } from "../../../shared/usage-bar/types.ts";
+
 export type ThemeColorName = "success" | "error" | "warning" | "muted" | "dim" | "text" | "accent";
 
 export type ThemeFg = (color: ThemeColorName, text: string) => string;
@@ -39,7 +41,8 @@ export function renderWindow(w: UsageWindow, fg: ThemeFg, barWidth: number): str
 }
 
 export function percentThemeColor(usedPercent: number): ThemeColorName {
-	return usedPercent >= 90 ? "error" : usedPercent >= 70 ? "warning" : "success";
+	const level = usageLevel(usedPercent);
+	return level === "critical" ? "error" : level === "warning" ? "warning" : "success";
 }
 
 export function formatRemaining(ms: number): string | undefined {

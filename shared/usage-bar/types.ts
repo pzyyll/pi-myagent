@@ -18,6 +18,14 @@ export interface QuotaUsage {
 	readonly balance?: QuotaBalance;
 }
 
+/** Severity of a quota window, from the share of the allowance already used. */
+export type UsageLevel = "ok" | "warning" | "critical";
+
+/** The thresholds of the Pi CLI usage bar: 70% used warns, 90% used is critical. */
+export function usageLevel(usedPercent: number): UsageLevel {
+	return usedPercent >= 90 ? "critical" : usedPercent >= 70 ? "warning" : "ok";
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }

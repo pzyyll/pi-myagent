@@ -374,6 +374,43 @@ it("shows a DeepSeek balance as an integer where the ring would be", async () =>
 	assert.equal(topUp.getAttribute("rel"), "noopener noreferrer");
 });
 
+it("marks low remaining quota with the CLI usage levels", async () => {
+	const { page } = await open(async (provider) =>
+		provider === go
+			? {
+					kind: "usage",
+					session,
+					provider,
+					channel: "go",
+					readAt: Date.now(),
+					windows: [
+						{ id: "five-hour", usedPercent: 96 },
+						{ id: "week", usedPercent: 85 },
+						{ id: "month", usedPercent: 69 },
+					],
+				}
+			: { kind: "unsupported", session, provider },
+	);
+	const trigger = await page.screen.findByRole("button", { name: /剩余 4%.*剩余 15%.*剩余 31%/ });
+	const segments = Array.from(trigger.querySelectorAll("svg g"));
+	assert.deepEqual(
+		segments.map((segment) => segment.getAttribute("data-level")),
+		["critical", "warning", "ok"],
+	);
+	trigger.focus();
+	await page.user.keyboard("{Enter}");
+	const panel = await page.screen.findByRole("dialog", { name: "订阅用量" });
+	const windows = Array.from(panel.querySelectorAll("[data-level]"));
+	assert.deepEqual(
+		windows.map((window) => window.getAttribute("data-level")),
+		["critical", "warning", "ok"],
+	);
+	assert.deepEqual(
+		Array.from(panel.querySelectorAll(".remaining")).map((node) => node.textContent),
+		["剩余 4%", "剩余 15%", "剩余 31%"],
+	);
+});
+
 it("turns a larger square until the first reading arrives", async () => {
 	const late = Promise.withResolvers<UsageRead>();
 	const { page } = await open(() => late.promise);

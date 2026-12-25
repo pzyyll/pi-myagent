@@ -101,6 +101,14 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
+.window[data-level="warning"] .track > div,
+.window[data-level="warning"] .remaining {
+	color: var(--semantic-color-text-warning);
+}
+.window[data-level="critical"] .track > div,
+.window[data-level="critical"] .remaining {
+	color: var(--semantic-color-text-negative);
+}
 .track {
 	margin-block: 5px;
 	height: 5px;
@@ -177,6 +185,12 @@
 	transition:
 		transform var(--semantic-transition-feedback),
 		opacity var(--semantic-transition-feedback);
+}
+.segment[data-level="warning"] {
+	color: var(--semantic-color-text-warning);
+}
+.segment[data-level="critical"] {
+	color: var(--semantic-color-text-negative);
 }
 @media (hover: hover) {
 	.segment[data-hover="true"] .arc {

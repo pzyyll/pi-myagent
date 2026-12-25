@@ -14,6 +14,7 @@ import { UsageReader, type UsageRead } from "./contract.ts";
 import { shownMinor } from "./snapshot.ts";
 import { messages } from "./messages.ts";
 import { usagePlugin } from "./plugin.ts";
+import { usageLevel } from "../../shared/usage-bar/types.ts";
 import styles from "./usage.module.css";
 
 export default defineFacet((_host, self) => {
@@ -245,7 +246,7 @@ function Footer({
 												const hours = seconds === undefined ? 0 : Math.floor((seconds % 86400) / 3600);
 												const minutes = seconds === undefined ? 0 : Math.floor((seconds % 3600) / 60);
 												return (
-													<div className={styles.window} key={i}>
+													<div className={styles.window} key={i} data-level={usageLevel(w.usedPercent)}>
 														<div className={styles.line}>
 															<span>
 																{t(w.id)} {w.rateLimited && t("limited")}
@@ -256,7 +257,7 @@ function Footer({
 															<div style={{ width: `${left}%` }} />
 														</div>
 														<div className={styles.line}>
-															<span>{t("remaining", percent(left))}</span>
+															<span className={styles.remaining}>{t("remaining", percent(left))}</span>
 															{seconds !== undefined && <span>{t("reset", days, hours, minutes)}</span>}
 														</div>
 													</div>
@@ -390,6 +391,7 @@ function Ring({
 						strokeWidth="2.6"
 						strokeLinecap="round"
 						className={styles.segment}
+						data-level={usageLevel(w.usedPercent)}
 						data-hover={hover === undefined ? undefined : hover === i}
 						onMouseEnter={() => onHover(i)}
 						onMouseLeave={() => onHover()}
