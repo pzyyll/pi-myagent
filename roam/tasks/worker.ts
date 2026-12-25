@@ -93,12 +93,10 @@ const PAUSE_RULE = "Do not start work on paused tasks or advance them until a re
 /** What the planner is told about the session's planning mode. English: prompts are never translated. */
 export function planningGuidance(mode: PlanningMode): string {
 	switch (mode) {
-		case "manual":
-			return "Planning mode manual: create or update a plan only when a person explicitly asks.";
 		case "auto":
-			return "Planning mode auto: use the task board for multi-step work; skip it for simple one-step requests.";
+			return "Use the task board for multi-step work. Skip simple one-step requests.";
 		case "always":
-			return "Planning mode always: keep a task plan for every job, including single-step requests.";
+			return "Maintain a task plan for every request, including single-step work.";
 	}
 }
 

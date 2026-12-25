@@ -254,14 +254,12 @@ describe("reminders: counting active iterations", () => {
 });
 
 describe("planning modes and the prompt section", () => {
-	it("tells the three planning modes apart", () => {
-		const manual = planningGuidance("manual");
+	it("skips simple requests only in auto mode", () => {
 		const auto = planningGuidance("auto");
 		const always = planningGuidance("always");
-		assert.match(manual, /only when a person explicitly asks/);
 		assert.match(auto, /multi-step work/);
-		assert.match(always, /every job/);
-		assert.equal(new Set([manual, auto, always]).size, 3);
+		assert.match(auto, /Skip simple one-step requests/);
+		assert.match(always, /every request/);
 	});
 
 	it("keeps ongoing work visible behind a long backlog and lists paused titles once", async () => {
@@ -295,14 +293,14 @@ describe("planning modes and the prompt section", () => {
 			{ kind: "create", tasks: [{ title: "Task text <data>", weight: 3, stage: "done", evidence: ["ok"] }] },
 			{ kind: "create", tasks: [{ title: "Second", stage: "in_progress" }] },
 		]);
-		for (const mode of ["manual", "auto", "always"] as const satisfies readonly PlanningMode[]) {
+		for (const mode of ["auto", "always"] as const satisfies readonly PlanningMode[]) {
 			const fake = fakeDeps(tree, 7, { ...defaultSettings(), planning: mode });
 			const worker = createTaskWorker(fake.deps);
 			const render = worker.extension.sections?.[0]?.render;
 			assert.ok(render !== undefined, "the extension has a section");
 			const text = await render({ conversationId: 7 } as never, {} as never);
 			assert.ok(typeof text === "string");
-			assert.match(text, new RegExp(`Planning mode ${mode}:`));
+			assert.ok(text.includes(planningGuidance(mode)));
 			assert.match(text, /75%/);
 			assert.doesNotMatch(text, /"Task text <data>"/);
 			assert.match(text, /"Second"/);
@@ -954,15 +952,11 @@ describe("reminders and planning modes (real harness)", () => {
 	it("shows the planning mode guidance in the prompt section and updates it with the global settings", async () => {
 		h.respond([fauxAssistantMessage([fauxText("First.")])]);
 		assert.equal((await h.ask("Start.", context)).status, "done");
-		assert.match(h.sections().get("tasks") ?? "", /Planning mode auto:/);
-		await configureSettings({ planning: "manual" });
+		assert.match(h.sections().get("tasks") ?? "", /multi-step work/);
+		await configureSettings({ planning: "always" });
 		h.respond([fauxAssistantMessage([fauxText("Second.")])]);
 		assert.equal((await h.ask("Again.", context)).status, "done");
-		assert.match(h.sections().get("tasks") ?? "", /Planning mode manual:/);
-		await configureSettings({ planning: "always", reminderInterval: 1 });
-		h.respond([fauxAssistantMessage([fauxText("Third.")])]);
-		assert.equal((await h.ask("Third.", context)).status, "done");
-		assert.match(h.sections().get("tasks") ?? "", /Planning mode always:/);
+		assert.match(h.sections().get("tasks") ?? "", /every request/);
 	});
 
 	it("never starts a separate model run for a queued reminder", async () => {

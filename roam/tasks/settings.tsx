@@ -35,7 +35,6 @@ export function TasksSettings({ held, readOnly }: ThingSettingsProps<typeof Task
 	const action = useAction(held);
 	const [draft, setDraft] = useState<string>();
 	const planningOptions: { value: PlanningMode; label: string }[] = [
-		{ value: "manual", label: t("planningManual") },
 		{ value: "auto", label: t("planningAuto") },
 		{ value: "always", label: t("planningAlways") },
 	];

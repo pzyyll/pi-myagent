@@ -76,7 +76,7 @@ for (const viewport of [PHONE, DESKTOP]) {
 			await on.screen.findByText("Auto");
 			await on.screen.findByText("24");
 			await on.screen.findByText("Direct");
-			assert.ok(on.screen.queryByText(/Manual: only when a person asks/) !== null);
+			assert.ok(on.screen.queryByText(/^Auto: multi-step work\. Always: every job\.$/) !== null);
 			assert.ok(on.screen.queryByText(/Code mode: task tools/) !== null);
 			assert.equal(document.querySelector("input, button"), null);
 			assert.deepEqual(on.errors, []);
@@ -96,6 +96,7 @@ it("picks the planning and run modes and saves a valid reminder interval", async
 	const pick = async (value: string, option: string) => {
 		await on.user.click(on.screen.getByText(value));
 		const found = await on.screen.findByRole("option", { name: option });
+		if (value === "Auto") assert.equal(on.screen.getAllByRole("option").length, 2);
 		await on.user.click(found);
 	};
 	await pick("Auto", "Always");
@@ -150,10 +151,10 @@ it("rejects blank, non-integer and out-of-range reminder input before submission
 it("follows later changes of the settings thing", async () => {
 	const { on, planning, reminderInterval, toolMode } = await open(true);
 	await on.screen.findByText("Auto");
-	planning.set("manual" as PlanningMode);
+	planning.set("always");
 	reminderInterval.set(42);
 	toolMode.set("codemode" as TaskToolMode);
-	await on.screen.findByText("Manual");
+	await on.screen.findByText("Always");
 	await waitFor(() => assert.equal((on.screen.getByRole("textbox") as HTMLInputElement).value, "42"));
 	await on.screen.findByText("Code mode");
 });

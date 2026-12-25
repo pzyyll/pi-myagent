@@ -96,9 +96,8 @@ export const TaskPriority = oneOf("low", "normal", "high");
 export type TaskPriority = Static<typeof TaskPriority>;
 export const PRIORITIES: readonly TaskPriority[] = ["low", "normal", "high"];
 
-export const PlanningMode = oneOf("manual", "auto", "always");
+export const PlanningMode = oneOf("auto", "always");
 export type PlanningMode = Static<typeof PlanningMode>;
-export const PLANNING_MODES: readonly PlanningMode[] = ["manual", "auto", "always"];
 export const DEFAULT_PLANNING: PlanningMode = "auto";
 
 /**

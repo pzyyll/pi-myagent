@@ -741,7 +741,7 @@ describe("the tasks panel: v5 shell, controls and footer", () => {
 		);
 		assert.ok(document.body.textContent?.includes("Synced"));
 		assert.equal(
-			document.body.textContent?.includes("Manual: only when a person asks"),
+			document.body.textContent?.includes("Auto: multi-step work"),
 			false,
 			"the long planning hint is not in the session pane",
 		);
