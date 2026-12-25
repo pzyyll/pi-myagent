@@ -273,7 +273,7 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		await execute(second, { kind: "update", task, stage: "in_progress" });
 		const board = await execute(second, { kind: "comment", task, text: "Board only note" });
 		assert.equal(board.result.kind, "commented");
-		await execute(second, { kind: "settings", planning: "manual", reminderInterval: 15 });
+		await execute(second, { kind: "settings", planning: "manual", reminderInterval: 15, toolMode: "codemode" });
 		await execute(second, { kind: "request-control", action: "pause", task });
 		const beforeRestart = await snapshot(second);
 		assert.equal(beforeRestart.tree.comments.length, 1);
@@ -281,6 +281,7 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(beforeRestart.tree.controlRequests[0]!.status, "pending");
 		assert.equal(beforeRestart.tree.settings.planning, "manual");
 		assert.equal(beforeRestart.tree.settings.reminderInterval, 15);
+		assert.equal(beforeRestart.tree.settings.toolMode, "codemode");
 
 		t = await t.restart(context);
 
@@ -296,6 +297,7 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(reopened.tree.controlRequests[0]!.id, beforeRestart.tree.controlRequests[0]!.id);
 		assert.equal(reopened.tree.settings.planning, "manual");
 		assert.equal(reopened.tree.settings.reminderInterval, 15);
+		assert.equal(reopened.tree.settings.toolMode, "codemode");
 		assert.deepEqual(
 			reopened.tree.events.map((event) => event.kind),
 			beforeRestart.tree.events.map((event) => event.kind),

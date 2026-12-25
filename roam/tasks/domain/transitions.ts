@@ -649,6 +649,15 @@ function settings(working: TaskTree, command: SettingsCommand, run: Run): Comman
 			fields.push("reminderInterval");
 		}
 	}
+	if (command.toolMode !== undefined) {
+		const toolMode = command.toolMode;
+		if (toolMode !== "direct" && toolMode !== "codemode")
+			fail("invalid", "invalidCommand", "myroam.tasks: unknown task tool mode");
+		if (toolMode !== working.settings.toolMode) {
+			working.settings.toolMode = toolMode;
+			fields.push("toolMode");
+		}
+	}
 	if (fields.length === 0) fail("invalid", "nothingToChange", "myroam.tasks: no setting changed");
 	addEvent(working, { kind: "settings", fields }, run);
 	return { kind: "settings" };

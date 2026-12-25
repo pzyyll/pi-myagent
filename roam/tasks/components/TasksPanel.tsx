@@ -30,6 +30,7 @@ import {
 	STAGES,
 	type TaskId,
 	TasksBoard,
+	type TaskToolMode,
 	type TasksSnapshot,
 } from "../contract.ts";
 import { measureTree } from "../domain/progress.ts";
@@ -152,6 +153,10 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		{ value: "auto", label: t("planningAuto") },
 		{ value: "always", label: t("planningAlways") },
 	];
+	const runModeOptions: { value: TaskToolMode; label: string }[] = [
+		{ value: "direct", label: t("runModeDirect") },
+		{ value: "codemode", label: t("runModeCodemode") },
+	];
 	const timelineOptions: { value: "tree" | "activity"; label: string }[] = [
 		{ value: "tree", label: t("timelineTree") },
 		{ value: "activity", label: t("timelineActivity") },
@@ -186,7 +191,11 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		setPriority("");
 	};
 
-	const applySettings = async (patch: { planning?: PlanningMode; reminderInterval?: number }) => {
+	const applySettings = async (patch: {
+		planning?: PlanningMode;
+		reminderInterval?: number;
+		toolMode?: TaskToolMode;
+	}) => {
 		const command = {
 			kind: "settings",
 			commandId: uuidv7() as CommandId,
@@ -555,6 +564,17 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 										value={intervalText}
 									/>
 								</label>
+								<label className={styles.popupField} data-tasks-run-mode="">
+									<span>{t("runModeLabel")}</span>
+									<SelectMenu
+										className={styles.popupSelect}
+										label={t("runModeLabel")}
+										onChange={(next) => void applySettings({ toolMode: next })}
+										options={runModeOptions}
+										value={tree.settings.toolMode}
+									/>
+								</label>
+								<p className={styles.hint}>{t("runModeHint")}</p>
 								<p className={styles.hint}>{t("planningHint")}</p>
 								<div className={styles.popupDivider} />
 								<section className={styles.planControl} data-tasks-plan-control="">

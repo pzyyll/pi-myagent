@@ -39,6 +39,8 @@ export default defineFacet((_host, self) => {
 		toolCard(self, tool, {
 			describe: () => ({ kind: "tool", verb: messages.message(label) }),
 			result: TaskProgressCard,
+			// A Code Mode script's call stays a row of its own, with its progress card, as a direct call is.
+			standalone: true,
 		});
 	}
 	self.contribute(Translations, messages.translations);

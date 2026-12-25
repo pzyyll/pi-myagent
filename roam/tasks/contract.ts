@@ -40,6 +40,7 @@ import {
 	TaskPriority as TaskPrioritySchema,
 	TaskSettings,
 	TaskStage as TaskStageSchema,
+	TaskToolMode,
 	TASK_LIMITS,
 	type TreeId,
 	TreeId as TreeIdSchema,
@@ -243,6 +244,7 @@ export const SettingsCommand = obj({
 	expectedRevision: int({ min: 0 }),
 	planning: opt(PlanningModeSchema),
 	reminderInterval: opt(int({ min: 1, max: 1000 })),
+	toolMode: opt(TaskToolMode),
 });
 export type SettingsCommand = Static<typeof SettingsCommand>;
 

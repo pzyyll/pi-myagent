@@ -699,9 +699,9 @@ describe("applyCommand: review and done invariants", () => {
 });
 
 describe("applyCommand: settings and retries", () => {
-	it("updates planning modes and the reminder interval with validation", () => {
+	it("updates planning modes, the reminder interval and the task tool mode with validation", () => {
 		const h = new Harness();
-		assert.deepEqual(h.tree.settings, { planning: "auto", reminderInterval: 24 });
+		assert.deepEqual(h.tree.settings, { planning: "auto", reminderInterval: 24, toolMode: "direct" });
 		h.commit({ kind: "settings", planning: "manual" });
 		assert.equal(h.tree.settings.planning, "manual");
 		h.commit({ kind: "settings", reminderInterval: 12 });
@@ -709,9 +709,13 @@ describe("applyCommand: settings and retries", () => {
 		assert.equal(h.tree.events.at(-1)!.kind, "settings");
 		h.commit({ kind: "settings", planning: "always" });
 		assert.equal(h.tree.settings.planning, "always");
+		h.commit({ kind: "settings", toolMode: "codemode" });
+		assert.equal(h.tree.settings.toolMode, "codemode");
 		assert.equal(h.refuse({ kind: "settings", reminderInterval: 0 }).key, "invalidReminderInterval");
 		assert.equal(h.refuse({ kind: "settings", reminderInterval: 1001 }).key, "invalidReminderInterval");
 		assert.equal(h.refuse({ kind: "settings", reminderInterval: 1.5 }).key, "invalidReminderInterval");
+		assert.equal(h.refuse({ kind: "settings", toolMode: "both" } as never).key, "invalidCommand");
+		assert.equal(h.refuse({ kind: "settings", toolMode: "codemode" }).key, "nothingToChange");
 		assert.equal(h.refuse({ kind: "settings", planning: "always" }).key, "nothingToChange");
 	});
 

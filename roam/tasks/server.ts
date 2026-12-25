@@ -16,6 +16,7 @@ import {
 	invalid,
 	int,
 	isChordError,
+	type JsonObject,
 	keyed,
 	method,
 	obj,
@@ -39,6 +40,7 @@ import {
 	type CommandOutcome,
 	CommandOutcome as CommandOutcomeSchema,
 	type DeliveryOutcome,
+	DEFAULT_TOOL_MODE,
 	emptyBoard,
 	emptyTree,
 	type SessionBoard,
@@ -55,14 +57,28 @@ import { TaskError } from "./domain/task.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 /** One persisted document per session: its active tree and every plan by tree id. */
-const Boards = tasksPlugin.document("boards", {
+export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 1,
+	version: 2,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
+	migrate: migrateBoards,
 	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
 });
+
+/** Version 1 trees stored no tool mode: add the default (`direct`) to each tree's settings. */
+export function migrateBoards(old: JsonObject, from: number): SessionBoard {
+	if (from !== 1) throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
+	const board = old as unknown as SessionBoard;
+	const trees = Object.fromEntries(
+		Object.entries(board.trees).map(([id, tree]) => [
+			id,
+			{ ...tree, settings: { ...tree.settings, toolMode: DEFAULT_TOOL_MODE } },
+		]),
+	);
+	return { ...board, trees };
+}
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {

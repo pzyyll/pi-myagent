@@ -101,6 +101,15 @@ export type PlanningMode = Static<typeof PlanningMode>;
 export const PLANNING_MODES: readonly PlanningMode[] = ["manual", "auto", "always"];
 export const DEFAULT_PLANNING: PlanningMode = "auto";
 
+/**
+ * How the task tools are offered to the agents: directly to the model, or behind code mode. With `codemode`, the
+ * harness falls back to direct tools while code mode is off for the session, so the plan never disappears.
+ */
+export const TaskToolMode = oneOf("direct", "codemode");
+export type TaskToolMode = Static<typeof TaskToolMode>;
+export const TOOL_MODES: readonly TaskToolMode[] = ["direct", "codemode"];
+export const DEFAULT_TOOL_MODE: TaskToolMode = "direct";
+
 /** Who wrote an event, a comment or a request. The server fills it from the caller's principal, never from input. */
 export const Actor = obj({ kind: oneOf("person", "agent", "plugin"), name: str({ max: 120 }) });
 export type Actor = Static<typeof Actor>;
@@ -143,11 +152,16 @@ export type Task = Static<typeof Task>;
 export const TaskSettings = obj({
 	planning: PlanningMode,
 	reminderInterval: int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX }),
+	toolMode: TaskToolMode,
 });
 export type TaskSettings = Static<typeof TaskSettings>;
 
 export function defaultSettings(): TaskSettings {
-	return { planning: DEFAULT_PLANNING, reminderInterval: REMINDER_INTERVAL_DEFAULT };
+	return {
+		planning: DEFAULT_PLANNING,
+		reminderInterval: REMINDER_INTERVAL_DEFAULT,
+		toolMode: DEFAULT_TOOL_MODE,
+	};
 }
 
 /** Where a comment went: board only, being sent, sent to the session's agent, or failed. */

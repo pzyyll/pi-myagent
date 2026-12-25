@@ -677,7 +677,7 @@ describe("the tasks panel: discussion and control requests in the drawer", () =>
 });
 
 describe("the tasks panel: settings and themes", () => {
-	it("updates the planning mode and reminder interval from the panel", async () => {
+	it("updates the planning mode, reminder interval and run mode from the panel", async () => {
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Plan me" }] }]);
 		const { page, server } = await openPanel({ tree });
 		await openSettings(page);
@@ -691,6 +691,10 @@ describe("the tasks panel: settings and themes", () => {
 		await page.user.tab();
 		await waitFor(() =>
 			assert.ok(server.calls.some((call) => call.kind === "settings" && call.reminderInterval === 12)),
+		);
+		await choose(page, "Run mode", "Code mode");
+		await waitFor(() =>
+			assert.ok(server.calls.some((call) => call.kind === "settings" && call.toolMode === "codemode")),
 		);
 		assert.deepEqual(page.errors, []);
 	});
