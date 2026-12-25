@@ -1229,6 +1229,8 @@
 	display: -webkit-box;
 	flex: 1 1 auto;
 	min-inline-size: 0;
+	min-block-size: 0;
+	block-size: auto;
 	padding: 0;
 	border: none;
 	background: transparent;
@@ -1237,6 +1239,7 @@
 	font-weight: var(--semantic-typography-ui-label-font-weight);
 	letter-spacing: var(--semantic-typography-ui-primary-letter-spacing);
 	text-align: start;
+	white-space: normal;
 	overflow-wrap: anywhere;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
@@ -1268,6 +1271,7 @@
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-small);
 	position: relative;
 }
 
@@ -1306,6 +1310,13 @@
 	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+	transition: opacity var(--semantic-transition-feedback);
+}
+
+.card:hover .cardStats,
+.card:focus-within .cardStats {
+	opacity: 0;
+	pointer-events: none;
 }
 
 .cardMetric {
@@ -1332,7 +1343,7 @@
 
 .cardActions {
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	justify-content: flex-end;
 	position: absolute;
@@ -1340,19 +1351,55 @@
 	inset-inline-end: 0;
 	z-index: 1;
 	max-inline-size: 100%;
-	background: inherit;
+	block-size: var(--semantic-dimension-size-small);
+	background: var(--semantic-color-background-canvas);
 	border-radius: var(--semantic-dimension-radius-medium);
 	gap: var(--semantic-dimension-space-gap-xx-small);
 	translate: 0 -50%;
 	opacity: 0;
 	pointer-events: none;
-	transition: opacity var(--semantic-transition-feedback);
+	transition:
+		opacity var(--semantic-transition-feedback),
+		background-color var(--semantic-transition-feedback);
+}
+
+.cardActions button {
+	inline-size: calc(var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-padding-xx-small));
+	block-size: calc(var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-padding-xx-small));
+	min-inline-size: 0;
+	min-block-size: 0;
+	padding: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardActions button:hover:not(:disabled) {
+	background: color-mix(in oklch, var(--semantic-color-text-primary) 10%, transparent);
+	color: var(--semantic-color-text-primary);
+}
+
+.cardActions button:active:not(:disabled) {
+	background: color-mix(in oklch, var(--semantic-color-text-primary) 16%, transparent);
+	color: var(--semantic-color-text-primary);
+}
+
+.cardActions button svg {
+	inline-size: calc(var(--semantic-dimension-size-icon-small) + var(--semantic-dimension-space-gap-xx-small));
+	block-size: calc(var(--semantic-dimension-size-icon-small) + var(--semantic-dimension-space-gap-xx-small));
 }
 
 .card:hover .cardActions,
 .card:focus-within .cardActions {
 	opacity: 1;
 	pointer-events: auto;
+}
+
+.card:hover .cardActions {
+	background: color-mix(in oklch, var(--semantic-color-text-primary) 8%, var(--semantic-color-background-canvas));
+}
+
+.card:active .cardActions {
+	background: color-mix(in oklch, var(--semantic-color-text-primary) 13%, var(--semantic-color-background-canvas));
 }
 
 .cardError {
