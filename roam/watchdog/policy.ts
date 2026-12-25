@@ -1,11 +1,12 @@
-// The watchdog's named policy constants, Bash timeout decisions, and fixed reason codes. No limits are settings yet:
-// these are the first release's initial limits.
+export const BASH_TIMEOUT_MIN_MINUTES = 1;
+export const BASH_TIMEOUT_MAX_MINUTES = 120;
+export const BASH_TIMEOUT_DEFAULT_MINUTES = 15;
 
 /** Seconds a Bash call may run when the caller gives no timeout. */
-export const WATCHDOG_BASH_DEFAULT_SECONDS = 900;
+export const WATCHDOG_BASH_DEFAULT_SECONDS = BASH_TIMEOUT_DEFAULT_MINUTES * 60;
 
 /** The longest Bash timeout the watchdog leaves in place, in seconds. */
-export const WATCHDOG_BASH_MAX_SECONDS = 7200;
+export const WATCHDOG_BASH_MAX_SECONDS = BASH_TIMEOUT_MAX_MINUTES * 60;
 
 /** The largest timeout Durable's Bash tool accepts, in seconds; larger values stay for the host's validation to refuse. */
 const BASH_TOOL_MAX_TIMEOUT_SECONDS = 2_147_483.647;

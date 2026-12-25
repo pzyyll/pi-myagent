@@ -5,9 +5,19 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type RegistryValue, uuidv7, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	PI_WORKSPACE,
+	type ThingId,
+	until,
+	type RegistryValue,
+	uuidv7,
+	withAbortSignal,
+} from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { owner } from "@earendil-works/pi-roam/v1/testing";
+import { owner, within } from "@earendil-works/pi-roam/v1/testing";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { WatchdogSettingsKind } from "../contract.ts";
 import {
 	fauxAssistantMessage,
 	fauxText,
@@ -54,6 +64,41 @@ function nestedCall(fixture: WatchdogFixture, command: string): Readonly<Record<
 	}
 	return undefined;
 }
+
+it("Bash settings: the saved timeout applies to new commands in the same worker", async () => {
+	await withWatchdog({}, async (f) => {
+		const principal = await owner(f.t, context);
+		const thing = await f.t.host.root(async (ctx) => {
+			const one = await ctx.get(OneThing, { kind: WatchdogSettingsKind.name });
+			await until(one.thing, (id) => id !== "", within("Watchdog settings", ctx));
+			return one.thing.value as ThingId;
+		}, context);
+		const configure = (minutes: number) =>
+			f.t.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(WatchdogSettingsKind.contract, { workspace: PI_WORKSPACE, thing });
+					await ref.setBashTimeoutMinutes!({ bashTimeoutMinutes: minutes }, ctx);
+				},
+				context,
+				{ principal },
+			);
+		const run = async (label: string, expected: number) => {
+			const code = `await tools.bash({command: "echo ${label}"}); await tools.bash({command: "echo explicit-${label}", timeout: 42})`;
+			f.h.respond([toolUse([{ name: "codemode", args: { code } }]), answer("done")]);
+			assert.equal((await f.h.ask(label, context)).status, "done");
+			assert.equal(nestedCall(f, `echo ${label}`)?.timeout, expected);
+			assert.equal(nestedCall(f, `echo explicit-${label}`)?.timeout, 42);
+		};
+		await run("default", 900);
+		await configure(25);
+		for (const invalid of [0, 1.5, 121]) await assert.rejects(configure(invalid));
+		await run("custom", 1500);
+		await configure(1);
+		await run("minimum", 60);
+		await configure(120);
+		await run("maximum", 7200);
+	});
+});
 
 it("bash budget: production policy allows long builds but caps excessive requests", () => {
 	const limit = (timeout?: number) =>

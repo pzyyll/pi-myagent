@@ -9,6 +9,7 @@ import {
 	type FacetSelf,
 	type PiRoamPrincipal,
 	reportError,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import {
 	defineExtension,
@@ -23,7 +24,13 @@ import {
 	type ToolHooks,
 	ToolTask,
 } from "@earendil-works/pi-roam/v1/worker";
-import { HarnessPlugins, SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	HarnessPlugins,
+	type HeldThing,
+	SessionHarness,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import { WatchdogSettingsKind } from "./contract.ts";
 import { CallMonitor } from "./monitor.ts";
 import { watchdogPlugin } from "./plugin.ts";
 import {
@@ -238,4 +245,18 @@ export function setupWatchdog(
 	});
 }
 
-export default defineFacet((host, self) => setupWatchdog(host, self, DEFAULT_WATCHDOG_POLICY));
+export default defineFacet((host, self) => {
+	let settings: HeldThing<typeof WatchdogSettingsKind> | undefined;
+	thingHarness(self, WatchdogSettingsKind, (things) => {
+		settings = things.at(-1);
+		return {};
+	});
+	setupWatchdog(host, self, {
+		...DEFAULT_WATCHDOG_POLICY,
+		get bashDefaultSeconds() {
+			const ref = settings?.ref;
+			const read = ref?.state.value.kind === "live" ? withTicks(ref, "read") : undefined;
+			return read ? read.bashTimeoutMinutes.value * 60 : DEFAULT_WATCHDOG_POLICY.bashDefaultSeconds;
+		},
+	});
+});

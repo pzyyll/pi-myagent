@@ -55,20 +55,22 @@ export async function watchdogHarness(overrides: TestWatchdogPolicy = {}): Promi
 	};
 	const repository = mirroredRoamRepository(["watchdog"]);
 	const plugin = repository.plugin("watchdog");
-	renameSync(join(plugin, "worker.ts"), join(plugin, "worker-real.ts"));
-	writeFileSync(
-		join(plugin, "worker.ts"),
-		[
-			'import { defineFacet } from "@earendil-works/pi-roam/v1";',
-			'import { gateExtension } from "./test/gate.ts";',
-			'import { setupWatchdog } from "./worker-real.ts";',
-			`const policy = ${JSON.stringify(policy)};`,
-			"export default defineFacet((host, self) => {",
-			"\tsetupWatchdog(host, self, policy, [gateExtension()]);",
-			"});",
-			"",
-		].join("\n"),
-	);
+	if (Object.keys(overrides).length > 0) {
+		renameSync(join(plugin, "worker.ts"), join(plugin, "worker-real.ts"));
+		writeFileSync(
+			join(plugin, "worker.ts"),
+			[
+				'import { defineFacet } from "@earendil-works/pi-roam/v1";',
+				'import { gateExtension } from "./test/gate.ts";',
+				'import { setupWatchdog } from "./worker-real.ts";',
+				`const policy = ${JSON.stringify(policy)};`,
+				"export default defineFacet((host, self) => {",
+				"\tsetupWatchdog(host, self, policy, [gateExtension()]);",
+				"});",
+				"",
+			].join("\n"),
+		);
+	}
 	const work = mkdtempSync(join(tmpdir(), "pi-roam-watchdog-"));
 	let t: TestServer | undefined;
 	let h: TestHarness | undefined;

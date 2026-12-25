@@ -1,6 +1,6 @@
 # Watchdog
 
-Limits unattended tool execution in each session's worker. The watchdog interrupts a stalled or repeating call when it has strong evidence. It also stops automatic recovery after repeated watchdog interruptions in one run. It adds no tools, settings, UI, persistent logs or dependencies.
+Limits unattended tool execution in each session's worker. The watchdog interrupts a stalled or repeating call when it has strong evidence. It also stops automatic recovery after repeated watchdog interruptions in one run. It adds no agent tools, persistent logs or dependencies.
 
 ## What it controls
 
@@ -11,6 +11,12 @@ V1 controls:
 - The active execution of `codemode` scripts.
 
 It does not control interactive terminals, arbitrary MCP tools, model provider requests, human approvals or other agents' runs. A worker that does not respond cannot be recovered by this plugin.
+
+## Set the default Bash timeout
+
+Open **Settings → This Pi → Things → Watchdog settings**. Enter a whole number from **1 to 120** in **Default Bash timeout (minutes)** and select **Save**. Only people with Edit access can change the value. Enter **15** to restore the original default.
+
+The setting is stored on this Pi. The worker reads the current value for new direct and nested Bash calls that omit `timeout`. Running commands keep their original limit. An explicit timeout still takes precedence up to the two-hour cap. If a worker cannot read the setting, it uses 15 minutes.
 
 ## Defaults
 
@@ -27,7 +33,7 @@ It does not control interactive terminals, arbitrary MCP tools, model provider r
 | Recovery limit               | 3 interruptions           | Stops the run at a tool-round boundary after 3 distinct watchdog interruptions without a successful recovery round.                                                                                                                         |
 | Cancellation confirmation    | 10 s                      | One deadline covers the cancellation request and confirmation.                                                                                                                                                                              |
 
-These limits are named policy constants. There is no settings UI. A test worker entry can pass shorter limits to the same factory. The tick uses a monotonic clock and runs every second independently of output.
+All limits except the default Bash timeout are fixed. A test worker entry can pass shorter limits to the same factory. The tick uses a monotonic clock and runs every second independently of output.
 
 ## Bash timeout bound
 
@@ -112,7 +118,7 @@ node --test --test-timeout=10000 roam/watchdog/test/recovery.test.ts
 node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=90000 --test-name-pattern="recovery limit" roam/watchdog/test/harness.test.ts
 ```
 
-The harness mirrors the repository into a temporary directory. It replaces the mirror's `worker.ts` with a test entry that calls `setupWatchdog` with short limits, and adds a test gate tool. The installed plugin is never changed.
+The harness mirrors the repository into a temporary directory. The settings test uses the production worker. Tests with custom limits replace the mirror's `worker.ts` with a test entry that calls `setupWatchdog` and adds a test gate tool. The installed plugin is never changed.
 
 ## Rollout and rollback
 

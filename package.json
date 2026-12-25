@@ -12,6 +12,7 @@
 		"./newapi-provider/contract": "./roam/newapi-provider/contract.ts",
 		"./usage-bar/contract": "./roam/usage-bar/contract.ts",
 		"./web-tools/contract": "./roam/web-tools/contract.ts",
+		"./watchdog/contract": "./roam/watchdog/contract.ts",
 		"./tasks/contract": "./roam/tasks/contract.ts"
 	},
 	"devDependencies": {
