@@ -256,9 +256,15 @@ describe("planning modes and the prompt section", () => {
 	it("skips simple requests only in auto mode", () => {
 		const auto = planningGuidance("auto");
 		const always = planningGuidance("always");
-		assert.match(auto, /multi-step work/);
-		assert.match(auto, /Skip simple one-step requests/);
-		assert.match(always, /every request/);
+		assert.match(auto, /multiple distinct steps.*before starting substantive work/);
+		assert.match(auto, /implementation with verification/);
+		assert.match(auto, /Skip planning only for simple, single-step requests/);
+		assert.match(always, /before starting every request/);
+		assert.doesNotMatch(always, /Skip planning/);
+		for (const guidance of [auto, always]) {
+			assert.match(guidance, /create or reuse a task plan/i);
+			assert.match(guidance, /Mark work in progress.*update the plan.*complete tasks with evidence/);
+		}
 	});
 
 	it("keeps ongoing work visible behind a long backlog and lists paused titles once", async () => {
@@ -979,7 +985,7 @@ describe("reminders and planning modes (real harness)", () => {
 	it("shows the planning mode guidance in the prompt section and updates it with the global settings", async () => {
 		h.respond([fauxAssistantMessage([fauxText("First.")])]);
 		assert.equal((await h.ask("Start.", context)).status, "done");
-		assert.match(h.sections().get("tasks") ?? "", /multi-step work/);
+		assert.match(h.sections().get("tasks") ?? "", /before starting substantive work/);
 		await configureSettings({ planning: "always" });
 		h.respond([fauxAssistantMessage([fauxText("Second.")])]);
 		assert.equal((await h.ask("Again.", context)).status, "done");

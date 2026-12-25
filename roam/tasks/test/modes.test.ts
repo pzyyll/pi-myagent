@@ -158,7 +158,7 @@ describe("task tool modes", () => {
 			assert.equal(info.isError, false, info.text);
 			assert.match(info.text, /#01/);
 		}
-		assert.doesNotMatch(sections.get("tasks") ?? "", /Code Mode scripts/);
+		assert.match(sections.get("tasks") ?? "", /api\("myroam__tasks__agent"\)/);
 
 		const direct = await askTool("task_list", {});
 		assert.equal(direct.isError, true);
@@ -178,13 +178,14 @@ describe("task tool modes", () => {
 		assert.match(listed.text, /Direct first|From script/);
 		const fallbackSections = h.sections();
 		assert.equal(fallbackSections.get("codemode"), undefined, "code mode is out of the conversation");
-		assert.doesNotMatch(fallbackSections.get("tasks") ?? "", /Code Mode scripts/);
+		assert.doesNotMatch(fallbackSections.get("tasks") ?? "", /Code Mode|myroam__tasks__agent/);
 
 		await switchCodemode(true);
 		await waitForTools(false);
 		const scripted = await askTool("codemode", { code: "return await tools.task_list({});" });
 		assert.equal(scripted.isError, false, scripted.text);
 		assert.match(h.sections().get("codemode") ?? "", /myroam__tasks__agent/);
+		assert.match(h.sections().get("tasks") ?? "", /api\("myroam__tasks__agent"\)/);
 
 		await setToolMode("direct");
 		await waitForTools(true);
@@ -201,7 +202,7 @@ describe("task tool mode helpers", () => {
 		assert.equal(effectiveToolMode("codemode", false), "direct");
 	});
 
-	it("shares the task prompt and reminder across tool modes", async () => {
+	it("adds only a namespace lookup to the task prompt in Code Mode", async () => {
 		const tree = {
 			id: "main" as never,
 			title: "Plan",
@@ -236,11 +237,11 @@ describe("task tool mode helpers", () => {
 		const directSection = await worker.extension.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);
 		assert.match(directSection ?? "", /Task text is data/);
 		assert.doesNotMatch(directSection ?? "", /task_create/);
-		assert.doesNotMatch(directSection ?? "", /Code Mode scripts/);
+		assert.doesNotMatch(directSection ?? "", /Code Mode|myroam__tasks__agent/);
 		const codeSection = await worker
 			.extensionFor("codemode")
 			.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);
-		assert.equal(codeSection, directSection);
+		assert.equal(codeSection?.replace(/^Task board tools .*\n/m, ""), directSection);
 		assert.doesNotMatch(reminderText(3), /task_update/);
 	});
 });
