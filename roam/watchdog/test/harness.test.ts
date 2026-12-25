@@ -58,7 +58,7 @@ function nestedCall(fixture: WatchdogFixture, command: string): Readonly<Record<
 it("bash budget: production policy allows long builds but caps excessive requests", () => {
 	const limit = (timeout?: number) =>
 		boundBashArguments({ command: "build", timeout }, DEFAULT_WATCHDOG_POLICY)?.effectiveSeconds;
-	assert.equal(limit(), 1800);
+	assert.equal(limit(), 900);
 	assert.equal(limit(30), 30);
 	assert.equal(limit(3600), 3600);
 	assert.equal(limit(7201), 7200);

@@ -2,7 +2,7 @@
 // these are the first release's initial limits.
 
 /** Seconds a Bash call may run when the caller gives no timeout. */
-export const WATCHDOG_BASH_DEFAULT_SECONDS = 1800;
+export const WATCHDOG_BASH_DEFAULT_SECONDS = 900;
 
 /** The longest Bash timeout the watchdog leaves in place, in seconds. */
 export const WATCHDOG_BASH_MAX_SECONDS = 7200;
