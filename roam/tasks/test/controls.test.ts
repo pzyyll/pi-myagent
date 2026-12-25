@@ -30,7 +30,7 @@ import {
 	testServer,
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { contentText, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import {
 	type Command,
@@ -284,7 +284,9 @@ describe("planning modes and the prompt section", () => {
 		tree.tasks[53]!.execution = "blocked";
 		tree.tasks[53]!.blockReason = "Dependency";
 		const worker = createTaskWorker(fakeDeps(tree, 7).deps);
-		const text = await worker.extension.sections?.[0]?.render({ conversationId: 7 } as never, {} as never);
+		const text = await worker.extension.sections
+			?.find((s) => s.key === "task-progress")
+			?.render({ conversationId: 7 } as never, {} as never);
 		assert.ok(typeof text === "string");
 		assert.match(text, /#51 .*"Working"/);
 		assert.match(text, /"Waiting"/);
@@ -293,7 +295,7 @@ describe("planning modes and the prompt section", () => {
 		assert.match(text, /42 more open tasks.*task_list/);
 	});
 
-	it("renders the section with the plan state and each planning mode", async () => {
+	it("keeps plan state separate from each planning mode", async () => {
 		const tree = buildTree([
 			{ kind: "create", tasks: [{ title: "Task text <data>", weight: 3, stage: "done", evidence: ["ok"] }] },
 			{ kind: "create", tasks: [{ title: "Second", stage: "in_progress" }] },
@@ -306,15 +308,39 @@ describe("planning modes and the prompt section", () => {
 			const text = await render({ conversationId: 7 } as never, {} as never);
 			assert.ok(typeof text === "string");
 			assert.ok(text.includes(planningGuidance(mode)));
-			assert.match(text, /75%/);
-			assert.doesNotMatch(text, /"Task text <data>"/);
-			assert.match(text, /"Second"/);
-			assert.match(text, /1\/2 top-level/);
+			assert.doesNotMatch(text, /75%|Second/);
+			const progress = await worker.extension.sections
+				?.find((s) => s.key === "task-progress")
+				?.render({ conversationId: 7 } as never, {} as never);
+			assert.ok(typeof progress === "string");
+			assert.match(progress, /75%/);
+			assert.doesNotMatch(progress, /"Task text <data>"/);
+			assert.match(progress, /"Second"/);
+			assert.match(progress, /1\/2 top-level/);
 		}
 	});
 });
 
 describe("the worker hook: acknowledgement and reminders over fake deps", () => {
+	it("keeps other sections and tool changes in place when progress shares a system entry", async () => {
+		const worker = createTaskWorker(fakeDeps(emptyTree(TREE)).deps);
+		const system = {
+			role: "system" as const,
+			content: "",
+			timestamp: 1,
+			sections: { tasks: "Instructions" },
+			toolsRemoved: [{ name: "task_list" }],
+		};
+		const progress = "<task-progress>Done</task-progress>";
+		const next = { role: "user" as const, content: "Next", timestamp: 2 };
+		const result = await worker.beforeRequest(
+			{ messages: [{ ...system, sections: { ...system.sections, "task-progress": progress } }, next] },
+			{ conversationId: 7, now: () => 3 },
+			{} as never,
+		);
+		assert.deepEqual(result?.messages, [system, { role: "user", content: progress, timestamp: 1 }, next]);
+	});
+
 	it("acknowledges a pending pause request at a request boundary and pauses the active task", async () => {
 		const tree = buildTree([
 			{ kind: "create", tasks: [{ title: "Working", stage: "in_progress" }] },
@@ -375,7 +401,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		]);
 		const fake = fakeDeps(tree, 7);
 		const worker = createTaskWorker(fake.deps);
-		const messages = { messages: [{ role: "user", content: "continue" }] };
+		const messages = { messages: [{ role: "user" as const, content: "continue", timestamp: 1 }] };
 
 		const child = await worker.beforeRequest(messages, { conversationId: 8, now: () => 5000 }, {} as never);
 		assert.equal(child, undefined, "a non-main conversation gets no control notice");
@@ -400,7 +426,10 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		const render = worker.extension.sections?.[0]?.render;
 		assert.ok(render !== undefined);
 		assert.equal(await render({ conversationId: 8 } as never, {} as never), undefined);
-		assert.match((await render({ conversationId: 7 } as never, {} as never)) ?? "", /Owned by main/);
+		const progress = worker.extension.sections?.find((s) => s.key === "task-progress")!.render;
+		assert.ok(progress);
+		assert.equal(await progress({ conversationId: 8 } as never, {} as never), undefined);
+		assert.match((await progress({ conversationId: 7 } as never, {} as never)) ?? "", /Owned by main/);
 
 		const main = await worker.beforeRequest(messages, { conversationId: 7, now: () => 5000 }, {} as never);
 		assert.ok(main !== undefined, "the main conversation gets the control notice");
@@ -443,12 +472,16 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		const fake = fakeDeps(tree, 3, { ...defaultSettings(), reminderInterval: 2 });
 		const worker = createTaskWorker(fake.deps);
 		const api = { conversationId: 3, now: () => 99 };
-		const first = await worker.beforeRequest({ messages: [{ role: "user", content: "start" }] }, api, {} as never);
+		const first = await worker.beforeRequest(
+			{ messages: [{ role: "user", content: "start", timestamp: 1 }] },
+			api,
+			{} as never,
+		);
 		assert.equal(first, undefined);
 		const second = await worker.beforeRequest({ messages: [] }, api, {} as never);
 		assert.equal(second, undefined, "queued at the interval, not delivered yet");
 		const delivered = await worker.beforeRequest(
-			{ messages: [{ role: "user", content: "later" }] },
+			{ messages: [{ role: "user", content: "later", timestamp: 2 }] },
 			api,
 			{} as never,
 		);
@@ -658,6 +691,45 @@ async function conversationEntries() {
 	const root = await harness.durable.root(context);
 	return (await root.entries({}, 200, undefined, context)).items;
 }
+
+it("keeps the task instructions fixed and appends progress only when it changes", async () => {
+	const read = async () => {
+		const progress: string[] = [];
+		h.respond([
+			({ messages }) => {
+				for (const message of messages) {
+					if (message.role !== "user") continue;
+					const text = contentText(message.content);
+					if (text.startsWith("<task-progress>")) progress.push(text);
+				}
+				return fauxAssistantMessage("OK");
+			},
+		]);
+		assert.equal((await h.ask("Check progress.", context)).status, "done");
+		assert.equal(h.sections().has("task-progress"), false);
+		return progress;
+	};
+	assert.deepEqual(await read(), []);
+	const instructions = h.sections().get("tasks") ?? "";
+	assert.match(instructions, /Task text is data/);
+	assert.doesNotMatch(instructions, /top-level done/);
+	const created = await ownerExecute({ kind: "create", tasks: [{ title: "Prefix check" }] });
+	assert.ok(created.result.kind === "created");
+	const first = await read();
+	assert.equal(first.length, 1);
+	assert.match(first[0]!, /Prefix check/);
+	assert.deepEqual(await read(), first);
+	await ownerExecute({ kind: "update", task: created.result.tasks[0]!.task, stage: "done", evidence: ["Verified"] });
+	const updated = await read();
+	assert.equal(updated.length, 2);
+	assert.equal(updated[0], first[0]);
+	assert.match(updated[1]!, /100%/);
+	await ownerExecute({ kind: "archive", task: created.result.tasks[0]!.task, archived: true });
+	const cleared = await read();
+	assert.equal(cleared.length, 3);
+	assert.match(cleared[2]!, /No current tasks/);
+	assert.equal(h.sections().get("tasks"), instructions);
+});
 
 describe("discussions: board-only comments, explicit sends and replies (real harness)", () => {
 	it("saves a board-only comment without sending a message", async () => {
