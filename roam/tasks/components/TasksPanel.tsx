@@ -6,12 +6,12 @@
 import { Button, IconButton, Input, SegmentedControl } from "@earendil-works/elanor-react";
 import {
 	AddIcon,
-	CheckIcon,
 	ErrorLine,
 	HistoryIcon,
 	MenuIcon,
 	NotAvailable,
 	Popover,
+	SearchIcon,
 	SettingsIcon,
 	ViewColumn2Icon,
 	plugin as webPlugin,
@@ -41,6 +41,7 @@ import {
 	type TaskFilter,
 	filterEvents,
 	filterTasks,
+	formatElapsed,
 	NO_FILTER,
 	ownersOf,
 	priorityLabel,
@@ -295,13 +296,16 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					</SegmentedControl.Item>
 				</SegmentedControl.Root>
 				<div className={styles.toolbarEnd}>
-					<Input
-						aria-label={t("searchLabel")}
-						className={styles.search}
-						onChange={(event) => setSearch(event.currentTarget.value)}
-						placeholder={t("searchPlaceholder")}
-						value={search}
-					/>
+					<div className={styles.searchWrap}>
+						<SearchIcon aria-hidden="true" className={styles.searchIcon} />
+						<Input
+							aria-label={t("searchLabel")}
+							className={styles.search}
+							onChange={(event) => setSearch(event.currentTarget.value)}
+							placeholder={t("searchPlaceholder")}
+							value={search}
+						/>
+					</div>
 					{view === "timeline" ? (
 						<SelectMenu
 							className={styles.toolSelect}
@@ -337,10 +341,23 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 								/>
 							}
 						>
-							<MenuIcon />
+							<svg
+								aria-hidden="true"
+								className={styles.filterIcon}
+								fill="none"
+								focusable="false"
+								viewBox="0 0 16 16"
+							>
+								<path
+									d="M2.5 4h11M4.5 8h7M6.5 12h3"
+									stroke="currentColor"
+									strokeLinecap="round"
+									strokeWidth="1.5"
+								/>
+							</svg>
 						</Popover.Trigger>
 						<Popover.Portal>
-							<Popover.Positioner align="end" sideOffset={4}>
+							<Popover.Positioner align="end" sideOffset={6}>
 								<Popover.Popup
 									aria-label={t("filtersButton")}
 									className={`${styles.popup} ${styles.filterPopup}`}
@@ -410,7 +427,10 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 							type="button"
 						>
 							<HistoryIcon aria-hidden="true" className={styles.inlineIcon} />
-							<span>{t("staleTask", numberText(numbers.get(task.id) ?? 0), task.title, minutes)}</span>
+							<span className={styles.alertText}>
+								{t("staleTask", numberText(numbers.get(task.id) ?? 0), task.title, formatElapsed(minutes, t))}
+							</span>
+							<span className={styles.alertCta}>{t("staleViewAction")}</span>
 						</Button>
 					))}
 				</div>
@@ -456,9 +476,27 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				)}
 			</div>
 			<footer className={styles.footer} data-tasks-settings="">
-				<span className={styles.footerSummary} data-tasks-summary="">
-					{summary}
-				</span>
+				{view === "timeline" && timelineMode === "tree" ? (
+					<span aria-label={summary} className={styles.footerLegend} data-tasks-summary="">
+						{(
+							[
+								["done", t("stageDone")],
+								["in_progress", t("stageInProgress")],
+								["review", t("stageReview")],
+								["todo", t("stageTodo")],
+							] as const
+						).map(([stageKey, label]) => (
+							<span className={styles.legendItem} key={stageKey}>
+								<span aria-hidden="true" className={styles.statusDot} data-stage={stageKey} />
+								<span>{label}</span>
+							</span>
+						))}
+					</span>
+				) : (
+					<span className={styles.footerSummary} data-tasks-summary="">
+						{summary}
+					</span>
+				)}
 				<span className={styles.footerStale} data-tasks-stale-select="">
 					<SelectMenu
 						className={styles.footerSelect}
@@ -484,7 +522,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						<SettingsIcon aria-hidden="true" className={styles.inlineIcon} />
 					</Popover.Trigger>
 					<Popover.Portal>
-						<Popover.Positioner align="start" sideOffset={4}>
+						<Popover.Positioner align="start" sideOffset={6}>
 							<Popover.Popup
 								aria-label={t("settingsTitle")}
 								className={`${styles.popup} ${styles.settingsPopup}`}
@@ -559,7 +597,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				</Popover.Root>
 				<div className={styles.grow} />
 				<span className={styles.synced} data-tasks-synced="">
-					<CheckIcon aria-hidden="true" className={styles.inlineIcon} />
+					<span aria-hidden="true" className={styles.syncedDot} />
 					<span>{t("synced")}</span>
 				</span>
 			</footer>

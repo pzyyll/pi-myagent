@@ -161,12 +161,21 @@ function fieldLabel(field: string, t: Translator): string {
 	}
 }
 
-/** The task's active board time as a short clock label, or undefined when no time ran. */
+/** The task's active board time formatted cleanly (`8h 57m`, `57m`, `45s`), or undefined when under 1s. */
 export function taskDuration(task: Task, t: Translator): string | undefined {
 	const ms = task.activeMs + (task.activeSince === null ? 0 : Math.max(0, Date.now() - task.activeSince));
 	if (ms < 1000) return undefined;
 	const seconds = Math.floor(ms / 1000);
-	return t("activeTime", Math.floor(seconds / 60), seconds % 60);
+	if (seconds < 60) return t("activeSeconds", seconds);
+	const totalMinutes = Math.floor(seconds / 60);
+	if (totalMinutes < 60) return t("activeMinutes", totalMinutes);
+	return t("activeHours", Math.floor(totalMinutes / 60), totalMinutes % 60);
+}
+
+/** Stale-update elapsed duration (`45 min`, `2h 51m`). */
+export function formatElapsed(minutes: number, t: Translator): string {
+	if (minutes < 60) return t("elapsedMinutes", minutes);
+	return t("elapsedHours", Math.floor(minutes / 60), minutes % 60);
 }
 
 /** The detail line of one activity event (the title is the task's title beside it). */

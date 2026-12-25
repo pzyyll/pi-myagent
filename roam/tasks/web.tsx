@@ -1,4 +1,4 @@
-// The tasks plugin's page facet: the Tasks side pane (`SessionParts` and `sidePart`), the composer footer shortcut
+// The tasks plugin's page facet: the Tasks side pane (`SessionParts` and `sidePart`), the composer bar below the frame
 // (`composerPart`), the transcript renderer for a comment sent to the agent (`entryRenderer`) and the plugin's texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
@@ -12,7 +12,7 @@ import {
 	toolCard,
 	type ToolCall,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { TaskFooter } from "./components/TaskFooter.tsx";
+import { TasksMini } from "./components/TasksMini.tsx";
 import { TasksPane, TasksPanel } from "./components/TasksPanel.tsx";
 import styles from "./components/tasks.module.css";
 import { type TaskCommentEntryData, TaskCommentEntry } from "./contract.ts";
@@ -28,7 +28,7 @@ export default defineFacet((_host, self) => {
 			component: TasksPanel,
 		}),
 	]);
-	composerPart(self, { slot: "footer", part: tasksPlugin.id("footer"), component: TaskFooter });
+	composerPart(self, { slot: "below", part: tasksPlugin.id("mini"), component: TasksMini });
 	entryRenderer(self, TaskCommentEntry, TaskCommentBody);
 	for (const [tool, label] of [
 		["task_create", "cardCreate"],

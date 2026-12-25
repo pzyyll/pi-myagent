@@ -2,17 +2,19 @@
 // order; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
 // keyboard focus and hover. A selected card keeps the prototype's outline.
 
-import { Button, IconButton } from "@earendil-works/elanor-react";
+import { Button, IconButton, Tooltip } from "@earendil-works/elanor-react";
 import {
 	ArrowDownwardIcon,
 	ArrowUpwardIcon,
 	CheckIcon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
+	DescriptionIcon,
 	ErrorLine,
 	HistoryIcon,
 	useAction,
 	useMessages,
+	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
@@ -26,10 +28,8 @@ import {
 	type TaskTree,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
-import { EvidenceTags } from "./EvidenceTags.tsx";
 import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
 import { StageGlyph } from "./StageGlyph.tsx";
-import { TaskBadges } from "./TaskBadges.tsx";
 import styles from "./tasks.module.css";
 
 export type KanbanProps = {
@@ -187,6 +187,62 @@ type TaskCardProps = {
 	readonly onDragEnd: () => void;
 };
 
+const PRIORITY_LABEL = {
+	low: "priorityLow",
+	normal: "priorityNormal",
+	high: "priorityHigh",
+} as const;
+
+function PriorityDot({ priority }: { readonly priority: Task["priority"] }) {
+	const { t } = useMessages(messages);
+	const label = t(PRIORITY_LABEL[priority]);
+	return (
+		<Tooltip.Root disableHoverablePopup>
+			<Tooltip.Trigger
+				delay={0}
+				render={
+					<span
+						aria-label={label}
+						className={styles.cardPriority}
+						data-badge={priority}
+						data-priority-dot={priority}
+						role="img"
+					/>
+				}
+			/>
+			<Tooltip.Portal>
+				<Tooltip.Positioner side="top">
+					<Tooltip.Popup data-tasks-priority-tip="" role="tooltip">
+						{label}
+					</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
+	);
+}
+
+function ReviewMark() {
+	const { t } = useMessages(messages);
+	const label = t("reviewBadge");
+	return (
+		<Tooltip.Root disableHoverablePopup>
+			<Tooltip.Trigger
+				delay={0}
+				render={<span aria-label={label} className={styles.cardReviewMark} data-badge="review" role="img" />}
+			>
+				<VisibilityIcon aria-hidden="true" className={styles.inlineIcon} />
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner side="top">
+					<Tooltip.Popup data-tasks-review-tip="" role="tooltip">
+						{label}
+					</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
+	);
+}
+
 function TaskCard({
 	tree,
 	task,
@@ -240,7 +296,10 @@ function TaskCard({
 	};
 	return (
 		<article
-			className={selected ? `${styles.card} ${styles.cardSelected}` : styles.card}
+			className={[styles.card, task.priority === "high" ? styles.cardHigh : "", selected ? styles.cardSelected : ""]
+				.filter(Boolean)
+				.join(" ")}
+			data-priority={task.priority}
 			data-selected={selected ? "true" : undefined}
 			data-task-id={task.id}
 			data-task-stage={task.stage}
@@ -256,14 +315,17 @@ function TaskCard({
 			<div className={styles.cardTop} data-tasks-card-meta="">
 				<span className={styles.meta}>{numberText(number)}</span>
 				<span className={styles.grow} />
-				{duration === undefined ? null : (
+				{task.stage === "done" ? (
+					<span aria-label={stageLabel("done", t)} className={styles.cardDone} data-tasks-card-done="" role="img">
+						<CheckIcon aria-hidden="true" className={styles.inlineIcon} />
+					</span>
+				) : duration === undefined ? null : (
 					<span className={styles.meta}>
 						<HistoryIcon aria-hidden="true" className={styles.inlineIcon} /> {duration}
 					</span>
 				)}
 			</div>
 			<div className={styles.cardTitleRow}>
-				<TaskBadges task={task} />
 				<Button
 					aria-label={task.title}
 					className={styles.cardTitle}
@@ -275,18 +337,57 @@ function TaskCard({
 					{task.title}
 				</Button>
 			</div>
-			{task.note === "" ? null : <p className={styles.cardNote}>{task.note}</p>}
-			<div className={styles.chips}>
-				{task.steps.length > 0 ? (
-					<span className={styles.tag} title={t("stepsCount", stepsDone, task.steps.length)}>
-						<CheckIcon aria-hidden="true" className={styles.tagIcon} />
-						<span>{t("stepRatio", stepsDone, task.steps.length)}</span>
-					</span>
-				) : null}
-				<EvidenceTags lines={task.evidence} max={1} />
-			</div>
+			{task.note === "" ? null : (
+				<p className={styles.cardNote} data-tasks-card-note="">
+					{task.note}
+				</p>
+			)}
 			<div className={styles.cardFoot}>
-				<small className={styles.cardOwner}>{task.owner === "" ? t("ownerPlaceholder") : task.owner}</small>
+				<div className={styles.cardSignals}>
+					{task.execution === "blocked" ? (
+						<span className={`${styles.cardSignal} ${styles.badgeNegative}`} data-badge="blocked">
+							{t("blockedBadge")}
+						</span>
+					) : null}
+					{task.execution === "paused" ? (
+						<span className={`${styles.cardSignal} ${styles.badgeWarning}`} data-badge="paused">
+							{t("pausedBadge")}
+						</span>
+					) : null}
+					<PriorityDot priority={task.priority} />
+					{task.requiresReview ? <ReviewMark /> : null}
+					{task.owner === "" ? null : (
+						<small className={styles.cardOwner} data-tasks-card-owner="">
+							{task.owner}
+						</small>
+					)}
+				</div>
+				<div className={styles.cardStats}>
+					{task.steps.length > 0 ? (
+						<span
+							className={
+								stepsDone === task.steps.length
+									? `${styles.cardMetric} ${styles.cardMetricDone}`
+									: styles.cardMetric
+							}
+							data-tasks-card-steps=""
+							title={t("stepsCount", stepsDone, task.steps.length)}
+						>
+							<CheckIcon aria-hidden="true" className={styles.inlineIcon} />
+							<span>{t("stepRatio", stepsDone, task.steps.length)}</span>
+						</span>
+					) : null}
+					{task.evidence.length > 0 ? (
+						<span
+							className={styles.cardMetric}
+							data-tasks-card-evidence=""
+							title={t("evidenceCount", task.evidence.length)}
+						>
+							<DescriptionIcon aria-hidden="true" className={styles.inlineIcon} />
+							<span>{task.evidence.length}</span>
+						</span>
+					) : null}
+				</div>
 				<div className={styles.cardActions} data-tasks-card-actions="">
 					<IconButton
 						aria-label={`${t("movePrev")}: ${task.title}`}

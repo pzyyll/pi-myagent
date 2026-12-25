@@ -21,14 +21,15 @@ export function TaskBadges({ task }: { readonly task: Task }) {
 					{t("pausedBadge")}
 				</span>
 			) : null}
-			{task.requiresReview ? (
-				<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="review">
-					{t("reviewBadge")}
-				</span>
-			) : null}
 			{task.priority === "high" ? (
 				<span className={`${styles.badge} ${styles.badgeWarning}`} data-badge="high">
-					{t("highBadge")}
+					{t("priorityHigh")}
+				</span>
+			) : null}
+			{task.requiresReview ? (
+				<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="review">
+					<span aria-hidden="true">◇</span>
+					{t("reviewBadge")}
 				</span>
 			) : null}
 			{task.priority === "low" ? (

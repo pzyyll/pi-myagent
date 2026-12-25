@@ -79,10 +79,19 @@ export function ProgressBar({ measure, waiting, showBar }: ProgressBarProps) {
 				</div>
 			) : null}
 			<div className={styles.progressMeta}>
+				<span className={styles.summaryPercent}>{`${shown}%`}</span>
+				<span aria-hidden="true" className={styles.summaryDot}>
+					·
+				</span>
 				<span className={styles.count} data-tasks-count="">
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
-				<span className={styles.waiting} data-tasks-waiting={waiting} data-tasks-pending-reviews={waiting}>
+				<span
+					className={waiting > 0 ? `${styles.waiting} ${styles.waitingActive}` : styles.waiting}
+					data-tasks-pending-reviews={waiting}
+					data-tasks-waiting={waiting}
+					data-waiting-active={waiting > 0 ? "true" : "false"}
+				>
 					<span aria-hidden="true">◇</span>
 					<span>{t("waitingForYou", waiting)}</span>
 				</span>

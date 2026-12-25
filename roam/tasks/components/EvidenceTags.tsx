@@ -4,7 +4,7 @@
 import { CheckIcon } from "@earendil-works/pi-roam/v1/web";
 import styles from "./tasks.module.css";
 
-const DIFF = /^(.+?)\s+\+(\d+)\s+[-−](\d+)$/;
+export const EVIDENCE_DIFF = /^(.+?)\s+\+(\d+)\s+[-−](\d+)$/;
 
 export function EvidenceTags({ lines, max }: { readonly lines: readonly string[]; readonly max?: number }) {
 	const shown = max === undefined ? lines : lines.slice(0, max);
@@ -12,7 +12,7 @@ export function EvidenceTags({ lines, max }: { readonly lines: readonly string[]
 	return (
 		<>
 			{shown.map((line, index) => {
-				const diff = DIFF.exec(line);
+				const diff = EVIDENCE_DIFF.exec(line);
 				if (diff !== null)
 					return (
 						<span className={styles.tag} data-evidence-tag="diff" key={`${index}-${line}`}>

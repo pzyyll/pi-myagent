@@ -2,7 +2,7 @@
 // sibling order. A row opens its details; each row shows status, number, title, steps, owner and active time.
 
 import { Button } from "@earendil-works/elanor-react";
-import { CheckIcon, HistoryIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, DescriptionIcon, HistoryIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { STAGES, type Task, type TaskId } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
@@ -31,48 +31,76 @@ export function List({ tasks, numbers, onOpen }: ListProps) {
 							<span>{stageLabel(stage, t)}</span>
 							<span className={styles.laneCount}>{rows.length}</span>
 						</h3>
-						{rows.map((task) => {
-							const number = numbers.get(task.id) ?? 0;
-							const stepsDone = task.steps.filter((step) => step.done).length;
-							const duration = taskDuration(task, t);
-							return (
-								<Button
-									className={styles.listRow}
-									data-list-number={number}
-									data-list-row=""
-									data-task-id={task.id}
-									data-task-stage={task.stage}
-									density="compact"
-									hierarchy="tertiary"
-									key={task.id}
-									onClick={() => onOpen(task.id)}
-									type="button"
-								>
-									<StageGlyph marker="list" stage={task.stage} />
-									<span className={styles.meta} data-tasks-list-number="">
-										{numberText(number)}
-									</span>
-									<span className={styles.rowTitle} data-tasks-list-title="">
-										<TaskBadges task={task} />
-										<span>{task.title}</span>
-									</span>
-									{task.steps.length > 0 ? (
-										<span className={styles.tag} title={t("stepsCount", stepsDone, task.steps.length)}>
-											<CheckIcon aria-hidden="true" className={styles.tagIcon} />
-											<span>{t("stepRatio", stepsDone, task.steps.length)}</span>
+						<div className={styles.listCard}>
+							{rows.map((task) => {
+								const number = numbers.get(task.id) ?? 0;
+								const stepsDone = task.steps.filter((step) => step.done).length;
+								const allStepsDone = task.steps.length > 0 && stepsDone === task.steps.length;
+								const duration = taskDuration(task, t);
+								return (
+									<Button
+										className={styles.listRow}
+										data-list-number={number}
+										data-list-row=""
+										data-task-id={task.id}
+										data-task-stage={task.stage}
+										density="compact"
+										hierarchy="tertiary"
+										key={task.id}
+										onClick={() => onOpen(task.id)}
+										type="button"
+									>
+										<StageGlyph marker="list" stage={task.stage} />
+										<span className={styles.meta} data-tasks-list-number="">
+											{numberText(number)}
 										</span>
-									) : null}
-									<span className={styles.rowOwner} data-tasks-list-owner="">
-										{task.owner === "" ? t("ownerPlaceholder") : task.owner}
-									</span>
-									{duration === undefined ? null : (
-										<span className={styles.meta} data-tasks-list-time="">
-											<HistoryIcon aria-hidden="true" className={styles.inlineIcon} /> {duration}
+										<span className={styles.rowTitle} data-tasks-list-title="">
+											<span className={styles.rowTitleText}>{task.title}</span>
+											<TaskBadges task={task} />
 										</span>
-									)}
-								</Button>
-							);
-						})}
+										<span className={styles.listEnd}>
+											{task.steps.length > 0 ? (
+												<span
+													className={
+														allStepsDone
+															? `${styles.cardMetric} ${styles.cardMetricDone}`
+															: styles.cardMetric
+													}
+													title={t("stepsCount", stepsDone, task.steps.length)}
+												>
+													<CheckIcon aria-hidden="true" className={styles.inlineIcon} />
+													<span>{t("stepRatio", stepsDone, task.steps.length)}</span>
+												</span>
+											) : task.evidence.length > 0 ? (
+												<span
+													className={styles.cardMetric}
+													title={t("evidenceCount", task.evidence.length)}
+												>
+													<DescriptionIcon aria-hidden="true" className={styles.inlineIcon} />
+													<span>{task.evidence.length}</span>
+												</span>
+											) : null}
+											{task.owner === "" ? null : (
+												<span className={styles.rowOwner} data-tasks-list-owner="">
+													{task.owner}
+												</span>
+											)}
+											<span className={styles.listTime} data-tasks-list-time="">
+												{duration === undefined ? (
+													<span aria-hidden="true" className={styles.listTimeEmpty}>
+														—
+													</span>
+												) : (
+													<>
+														<HistoryIcon aria-hidden="true" className={styles.inlineIcon} /> {duration}
+													</>
+												)}
+											</span>
+										</span>
+									</Button>
+								);
+							})}
+						</div>
 					</section>
 				);
 			})}

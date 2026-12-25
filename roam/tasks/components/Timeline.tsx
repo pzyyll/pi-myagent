@@ -6,7 +6,7 @@ import { CheckIcon, ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earen
 import type { Task, TaskEvent, TaskId, TaskTree } from "../contract.ts";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
-import { eventDetail, numberText } from "./projection.ts";
+import { eventDetail, numberText, stageLabel } from "./projection.ts";
 import { ProgressSegments, shownPercent } from "./ProgressBar.tsx";
 import { StageGlyph } from "./StageGlyph.tsx";
 import { StatusDot } from "./StatusDot.tsx";
@@ -67,23 +67,36 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 		const hasDetails = hasChildren || task.steps.length > 0;
 		const collapsed = folded.has(task.id);
 		const percent = measure.nodes[task.id]?.percent ?? 0;
+		const allStepsCheckedUnfinished =
+			task.stage !== "done" && task.steps.length > 0 && task.steps.every((step) => step.done);
 		return (
 			<div className={styles.branch} data-tree-task={task.id} key={task.id}>
 				<div className={styles.branchRow}>
 					<StatusDot task={task} />
-					<Button
-						className={styles.branchTitle}
-						density="compact"
-						hierarchy="tertiary"
-						onClick={() => onOpen(task.id)}
-						type="button"
+					<div className={styles.branchTitleGroup}>
+						<Button
+							className={styles.branchTitle}
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => onOpen(task.id)}
+							type="button"
+						>
+							<span className={styles.branchText} data-tasks-tree-title="">
+								{task.title}
+							</span>
+							<TaskBadges task={task} />
+						</Button>
+						{allStepsCheckedUnfinished ? (
+							<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="stage-hint">
+								{stageLabel(task.stage, t)}
+							</span>
+						) : null}
+					</div>
+					<span
+						className={styles.ratio}
+						data-tree-ratio=""
+						title={allStepsCheckedUnfinished ? t("allStepsCheckedHint") : undefined}
 					>
-						<span className={styles.branchText} data-tasks-tree-title="">
-							{task.title}
-						</span>
-						<TaskBadges task={task} />
-					</Button>
-					<span className={styles.ratio} data-tree-ratio="">
 						{`${percent}%`}
 					</span>
 					{hasDetails ? (
