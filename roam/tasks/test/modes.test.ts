@@ -148,11 +148,17 @@ describe("task tool modes", () => {
 		assert.equal(scripted.isError, false, scripted.text);
 		assert.match(scripted.text, /"tasks":\[/);
 		const sections = h.sections();
-		assert.match(sections.get("tasks") ?? "", /Code Mode scripts/);
 		assert.match(sections.get("codemode") ?? "", /myroam__tasks__agent/);
 		const discovered = await askTool("codemode", { code: 'return api("myroam__tasks__agent");' });
 		assert.equal(discovered.isError, false, discovered.text);
 		assert.match(discovered.text, /tools\.task_create/);
+		assert.match(discovered.text, /Use tools\.task_create/);
+		for (const name of ["task_update", "task_get"]) {
+			const info = await askTool("codemode", { code: `return api("${name}");` });
+			assert.equal(info.isError, false, info.text);
+			assert.match(info.text, /#01/);
+		}
+		assert.doesNotMatch(sections.get("tasks") ?? "", /Code Mode scripts/);
 
 		const direct = await askTool("task_list", {});
 		assert.equal(direct.isError, true);
@@ -178,7 +184,7 @@ describe("task tool modes", () => {
 		await waitForTools(false);
 		const scripted = await askTool("codemode", { code: "return await tools.task_list({});" });
 		assert.equal(scripted.isError, false, scripted.text);
-		assert.match(h.sections().get("tasks") ?? "", /Code Mode scripts/);
+		assert.match(h.sections().get("codemode") ?? "", /myroam__tasks__agent/);
 
 		await setToolMode("direct");
 		await waitForTools(true);
@@ -195,7 +201,7 @@ describe("task tool mode helpers", () => {
 		assert.equal(effectiveToolMode("codemode", false), "direct");
 	});
 
-	it("builds a direct extension and a code-mode extension with mode-specific prompt text", async () => {
+	it("shares the task prompt and reminder across tool modes", async () => {
 		const tree = {
 			id: "main" as never,
 			title: "Plan",
@@ -234,8 +240,7 @@ describe("task tool mode helpers", () => {
 		const codeSection = await worker
 			.extensionFor("codemode")
 			.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);
-		assert.match(codeSection ?? "", /Code Mode scripts/);
-		assert.match(reminderText(3, "codemode"), /tools\.task_update/);
-		assert.doesNotMatch(reminderText(3, "direct"), /tools\.task_update/);
+		assert.equal(codeSection, directSection);
+		assert.doesNotMatch(reminderText(3), /task_update/);
 	});
 });

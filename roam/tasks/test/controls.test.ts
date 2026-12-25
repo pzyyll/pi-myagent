@@ -80,8 +80,7 @@ function command(input: Record<string, unknown> & Pick<Command, "kind">, tree: T
 	return { ...input, commandId: nextId() as CommandId, tree: tree.id, expectedRevision: tree.revision } as Command;
 }
 
-function buildTree(inputs: Array<Record<string, unknown> & Pick<Command, "kind">>): TaskTree {
-	let tree = emptyTree(TREE);
+function buildTree(inputs: Array<Record<string, unknown> & Pick<Command, "kind">>, tree = emptyTree(TREE)): TaskTree {
 	for (const input of inputs) {
 		tree = applyCommand(tree, command(input, tree), {
 			actor: PERSON,
@@ -331,8 +330,36 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		};
 		assert.equal(notice.role, "user");
 		assert.match(notice.content[0]!.text, /<task-control>/);
-		assert.match(notice.content[0]!.text, /paused the whole plan \(#01 "Working"\)/);
+		assert.match(notice.content[0]!.text, /paused the whole plan \(1 task\)/);
+		assert.doesNotMatch(notice.content[0]!.text, /Working/);
 		assert.match(notice.content[0]!.text, /Do not start work on paused tasks/);
+	});
+
+	it("settles every request but limits individual task labels in a batch", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: Array.from({ length: 13 }, (_, i) => ({ title: "Work " + (i + 1), stage: "in_progress" })),
+			},
+		]);
+		const pending = buildTree(
+			tree.tasks.map(({ id }) => ({ kind: "request-control" as const, action: "pause", task: id })),
+			tree,
+		);
+		const fake = fakeDeps(pending);
+		const result = await createTaskWorker(fake.deps).beforeRequest(
+			{ messages: [] },
+			{ conversationId: 7, now: () => 5000 },
+			{} as never,
+		);
+		assert.ok(fake.tree().tasks.every((task) => task.execution === "paused"));
+		assert.ok(result);
+		const notice = result.messages.at(-1) as { content: { text: string }[] };
+		const text = notice.content[0]!.text;
+		assert.match(text, /paused #01 "Work 1"/);
+		assert.doesNotMatch(text, /Work 13/);
+		assert.match(text, /1 more.*task_list/);
+		assert.match(text, /Do not start work on paused tasks/);
 	});
 
 	it("leaves pending control requests to the main conversation only, and refuses other conversations' task tools", async () => {
