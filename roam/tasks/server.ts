@@ -17,6 +17,7 @@ import {
 	int,
 	isChordError,
 	type JsonObject,
+	type JsonValue,
 	keyed,
 	method,
 	obj,
@@ -92,12 +93,31 @@ export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	return { active: board.active, trees } as unknown as SessionBoard;
 }
 
-/** Each tasks settings thing's values: written by `making` or `configure`, retired with its thing. */
-const TasksSettingsValue = tasksPlugin.thingValue(TasksSettingsKind, "values", {
-	version: 1,
+/**
+ * Each tasks settings thing's values: written by `making` or `configure`, retired with its thing. Version 1 could
+ * store the removed `manual` planning mode; version 2 migrates it to `auto`.
+ */
+export const TasksSettingsValue = tasksPlugin.thingValue(TasksSettingsKind, "values", {
+	version: 2,
 	schema: TaskSettings,
 	empty: defaultSettings(),
+	migrate: migrateTasksSettings,
 });
+
+/** Maps a version 1 tasks settings value: the removed `manual` planning mode becomes `auto`; the rest stays. */
+export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings {
+	if (from !== 1) throw new Error(`myroam.tasks: no migration of tasks settings from version ${from}`);
+	const value = old as unknown as {
+		readonly planning?: unknown;
+		readonly reminderInterval?: unknown;
+		readonly toolMode?: unknown;
+	};
+	return {
+		planning: value.planning === "always" ? "always" : DEFAULT_PLANNING,
+		reminderInterval: typeof value.reminderInterval === "number" ? value.reminderInterval : REMINDER_INTERVAL_DEFAULT,
+		toolMode: value.toolMode === "codemode" ? "codemode" : DEFAULT_TOOL_MODE,
+	};
+}
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {

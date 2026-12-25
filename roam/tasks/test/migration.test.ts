@@ -27,9 +27,14 @@ import {
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
-import { type SessionBoard, SessionBoard as SessionBoardSchema } from "../contract.ts";
+import {
+	type SessionBoard,
+	SessionBoard as SessionBoardSchema,
+	type TaskSettings,
+	TaskSettings as TaskSettingsSchema,
+} from "../contract.ts";
 import { tasksPlugin } from "../plugin.ts";
-import { Boards, migrateBoards } from "../server.ts";
+import { Boards, migrateBoards, migrateTasksSettings, TasksSettingsValue } from "../server.ts";
 
 const SESSION = "session-1" as SessionId;
 
@@ -160,6 +165,101 @@ it("opens a version 1 boards document under version 3 and drops the old per-tree
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+/** A version 1 tasks settings value: planning could still be `manual`. */
+const OldTaskSettings = obj({
+	planning: oneOf("manual", "auto", "always"),
+	reminderInterval: int({ min: 1, max: 1000 }),
+	toolMode: oneOf("direct", "codemode"),
+});
+type OldSettings = Static<typeof OldTaskSettings>;
+const OldSettingsDoc = tasksPlugin.document("values", {
+	schema: obj({ value: OldTaskSettings }),
+	version: 1,
+	keyed: true,
+	persist: true,
+	initial: (): { value: OldSettings } => ({
+		value: { planning: "auto", reminderInterval: 24, toolMode: "direct" },
+	}),
+	checkpointWhen: () => true,
+});
+const OldSettingsStore = tasksPlugin.local("values", {
+	version: 1,
+	params: {},
+	members: {
+		put: method(obj({ thing: str(), value: OldTaskSettings })),
+	},
+});
+const oldSettingsFacet = defineFacet((host) => {
+	host.serve(OldSettingsStore, (_params, self) => {
+		const values = self.document(OldSettingsDoc);
+		return {
+			put: ({ thing, value }: { thing: string; value: unknown }, ctx) =>
+				values.change(
+					thing,
+					(draft) => {
+						draft.value = value as never;
+						return null;
+					},
+					ctx,
+				),
+		};
+	});
+});
+const NewSettingsStore = tasksPlugin.local("values", {
+	version: 2,
+	params: {},
+	members: { get: method(obj({ thing: str() }), TaskSettingsSchema) },
+});
+const newSettingsFacet = defineFacet((host) => {
+	host.serve(NewSettingsStore, (_params, self) => {
+		const values = self.document(TasksSettingsValue["~owner"].Values);
+		return {
+			get: async ({ thing }: { thing: string }, ctx) =>
+				((await values.get(thing, ctx)) as { value: TaskSettings } | undefined)?.value as TaskSettings,
+		};
+	});
+});
+
+it("opens a version 1 tasks settings value under version 2, mapping manual planning to auto", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "tasks-settings-migration-"));
+	const path = join(dir, "store.db");
+	try {
+		await on(path, oldSettingsFacet, async (host) => {
+			const seed = await host.get(OldSettingsStore, {}, context);
+			await seed.put(
+				{
+					thing: "thing-1",
+					value: { planning: "manual", reminderInterval: 12, toolMode: "codemode" },
+				},
+				context,
+			);
+		});
+		await on(path, newSettingsFacet, async (host) => {
+			const reader = await host.get(NewSettingsStore, {}, context);
+			assert.deepEqual(await reader.get({ thing: "thing-1" }, context), {
+				planning: "auto",
+				reminderInterval: 12,
+				toolMode: "codemode",
+			});
+		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+it("maps the other version 1 settings values unchanged", () => {
+	assert.deepEqual(migrateTasksSettings({ planning: "always", reminderInterval: 6, toolMode: "direct" }, 1), {
+		planning: "always",
+		reminderInterval: 6,
+		toolMode: "direct",
+	});
+	assert.deepEqual(migrateTasksSettings({ planning: "auto", reminderInterval: 24, toolMode: "codemode" }, 1), {
+		planning: "auto",
+		reminderInterval: 24,
+		toolMode: "codemode",
+	});
 });
 
 it("drops the old settings from a version 2 boards document too", () => {
