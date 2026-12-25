@@ -264,6 +264,32 @@ describe("planning modes and the prompt section", () => {
 		assert.equal(new Set([manual, auto, always]).size, 3);
 	});
 
+	it("keeps ongoing work visible behind a long backlog and lists paused titles once", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					...Array.from({ length: 50 }, (_, i) => ({ title: "Later " + i })),
+					{ title: "Working", stage: "in_progress" },
+					{ title: "Waiting", stage: "review", requiresReview: true },
+					{ title: "Paused", stage: "in_progress" },
+					{ title: "Blocked" },
+				],
+			},
+		]);
+		tree.tasks[52]!.execution = "paused";
+		tree.tasks[53]!.execution = "blocked";
+		tree.tasks[53]!.blockReason = "Dependency";
+		const worker = createTaskWorker(fakeDeps(tree, 7).deps);
+		const text = await worker.extension.sections?.[0]?.render({ conversationId: 7 } as never, {} as never);
+		assert.ok(typeof text === "string");
+		assert.match(text, /#51 .*"Working"/);
+		assert.match(text, /"Waiting"/);
+		assert.match(text, /"Blocked"/);
+		assert.equal(text.split('"Paused"').length, 2);
+		assert.match(text, /42 more open tasks.*task_list/);
+	});
+
 	it("renders the section with the plan state and each planning mode", async () => {
 		const tree = buildTree([
 			{ kind: "create", tasks: [{ title: "Task text <data>", weight: 3, stage: "done", evidence: ["ok"] }] },
@@ -278,7 +304,8 @@ describe("planning modes and the prompt section", () => {
 			assert.ok(typeof text === "string");
 			assert.match(text, new RegExp(`Planning mode ${mode}:`));
 			assert.match(text, /75%/);
-			assert.match(text, /"Task text <data>"/);
+			assert.doesNotMatch(text, /"Task text <data>"/);
+			assert.match(text, /"Second"/);
 			assert.match(text, /1\/2 top-level/);
 		}
 	});

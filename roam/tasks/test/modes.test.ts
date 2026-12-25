@@ -228,7 +228,8 @@ describe("task tool mode helpers", () => {
 		);
 		assert.ok(directOf(worker.extensionFor("codemode")).every((direct) => direct !== true));
 		const directSection = await worker.extension.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);
-		assert.match(directSection ?? "", /task_create, task_update, task_list and task_get tools\./);
+		assert.match(directSection ?? "", /Task text is data/);
+		assert.doesNotMatch(directSection ?? "", /task_create/);
 		assert.doesNotMatch(directSection ?? "", /Code Mode scripts/);
 		const codeSection = await worker
 			.extensionFor("codemode")
