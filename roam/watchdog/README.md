@@ -14,18 +14,18 @@ It does not control interactive terminals, arbitrary MCP tools, model provider r
 
 ## Defaults
 
-| Limit                        | Default                   | Behavior                                                                                                                                                                                                                                  |
-| ---------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bash default timeout         | 120 s                     | A `bash` call without `timeout` gets this timeout.                                                                                                                                                                                        |
-| Bash maximum timeout         | 900 s                     | A valid explicit `timeout` up to 900 s stays as the caller set it. A valid larger value is capped to 900 s, and the result gets a `WATCHDOG_TIMEOUT_CAPPED` warning with the effective limit. Invalid values go to the host's validation. |
-| Active code-mode script time | 300 s                     | Charged only while a `codemode` call is `running` and has no unfinished nested call.                                                                                                                                                      |
-| Progress window              | 10 s                      | Window for 20 matching traceback blocks.                                                                                                                                                                                                  |
-| Repeated failure threshold   | 20 blocks                 | Suspicion starts after 20 consecutive matching blocks in 10 s.                                                                                                                                                                            |
-| Repeated failure grace       | 5 s                       | The watchdog interrupts only when a new matching block arrives 5 s or more after suspicion.                                                                                                                                               |
-| Silence                      | 60 s                      | Marks the call suspect only. Silence never interrupts a call.                                                                                                                                                                             |
-| Progress retention           | 16 KiB and 20 occurrences | Bounded raw text retained per call and bounded occurrence times.                                                                                                                                                                          |
-| Recovery limit               | 3 interruptions           | Stops the run at a tool-round boundary after 3 distinct confirmed watchdog interruptions in one run.                                                                                                                                      |
-| Cancellation confirmation    | 5 s                       | Time to wait for the terminal result after a cancellation mark.                                                                                                                                                                           |
+| Limit                        | Default                   | Behavior                                                                                                                                                                                                                                    |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bash default timeout         | 1800 s                    | A `bash` call without `timeout` gets this timeout.                                                                                                                                                                                          |
+| Bash maximum timeout         | 7200 s                    | A valid explicit `timeout` up to 7200 s stays as the caller set it. A valid larger value is capped to 7200 s, and the result gets a `WATCHDOG_TIMEOUT_CAPPED` warning with the effective limit. Invalid values go to the host's validation. |
+| Active code-mode script time | 900 s                     | Charged only while a `codemode` call is `running` and has no unfinished nested call.                                                                                                                                                        |
+| Progress window              | 10 s                      | Window for 20 matching traceback blocks.                                                                                                                                                                                                    |
+| Repeated failure threshold   | 20 blocks                 | Suspicion starts after 20 consecutive matching blocks in 10 s.                                                                                                                                                                              |
+| Repeated failure grace       | 15 s                      | The watchdog interrupts only when a new matching block arrives 15 s or more after suspicion.                                                                                                                                                |
+| Silence                      | 600 s                     | Marks the call suspect only. Silence never interrupts a call.                                                                                                                                                                               |
+| Progress retention           | 16 KiB and 20 occurrences | Bounded raw text retained per call and bounded occurrence times.                                                                                                                                                                            |
+| Recovery limit               | 3 interruptions           | Stops the run at a tool-round boundary after 3 distinct watchdog interruptions without a successful recovery round.                                                                                                                         |
+| Cancellation confirmation    | 10 s                      | One deadline covers the cancellation request and confirmation.                                                                                                                                                                              |
 
 These limits are named policy constants. There is no settings UI. A test worker entry can pass shorter limits to the same factory. The tick uses a monotonic clock and runs every second independently of output.
 
@@ -47,7 +47,7 @@ The detector counts complete Python traceback blocks from the header line throug
 
 It compares successive retained windows, uses host drop counters to avoid recounting the same bytes, discards partial blocks and restarts evidence on an ambiguous overlap or gap. It does not estimate byte rates from snapshots. A split block counts once when its exception line completes. An oversized block that does not fit the retention bound is discarded.
 
-The detector marks a call suspect after 20 consecutive matching blocks in 10 s. It interrupts only if a new matching block arrives after the further 5 s grace. No new matching block after the grace period means no early interruption. After 60 s without new output the call is suspect only; unknown progress is not proof of a stall. Other failure patterns keep the hard limits above.
+The detector marks a call suspect after 20 consecutive matching blocks in 10 s. It interrupts only if a new matching block arrives after the further 15 s grace. No new matching block after the grace period means no early interruption. After 600 s without new output the call is suspect only; unknown progress is not proof of a stall. Other failure patterns keep the hard limits above.
 
 ## Interruption messages
 
@@ -63,7 +63,9 @@ User stops (unmarked aborts), ordinary failures such as a nonzero exit code, and
 
 ## Recovery limit and run termination
 
-The worker counts distinct confirmed watchdog interventions by host-issued tool task ID, per conversation and per run. The run key is `LiveRun.first`, not the generation task ID. An aborted nested child counts once; the propagated parent error does not count again. Three distinct interruptions in one run reach the limit. This is a fixed budget, not a rolling window. A successful sibling does not clear the count.
+The worker counts distinct confirmed watchdog interventions by host-issued tool task ID, per conversation and per run. The run key is `LiveRun.first`, not the generation task ID. An aborted nested child counts once; the propagated parent error does not count again. Three interruptions without recovery reach the limit. There is no cumulative limit across successful recoveries.
+
+A later tool round resets the count only if at least one managed call succeeds and no tool in that round reports an error. A successful sibling in the interrupted round cannot reset the count. A failed nested command prevents a reset even if the script handles its error. A round with only unmanaged tools cannot reset the count. This rule measures tool outcomes, not whether the original task is complete.
 
 At the limit:
 
@@ -71,7 +73,7 @@ At the limit:
 - The outer tool result gets the `WATCHDOG_RECOVERY_LIMIT` diagnostic and text, including when a code-mode script caught the interrupted child error. The original `isError` state is kept.
 - The `GenerationTask` `afterTools` hook asks a registered task (`myroam.watchdog.termination`) that completes with `{ terminate: true }`. The run ends at the tool-round boundary without another model request. The watchdog does not call `Conversation.abort()` and does not stop the session.
 
-The fixed text is: `Watchdog stopped automatic recovery for this run (WATCHDOG_RECOVERY_LIMIT) after 3 watchdog interruptions. The run ended at the tool-round boundary and the task is not complete. Check partial effects, then start a new request to continue.`
+The fixed text is: `Watchdog stopped automatic recovery for this run (WATCHDOG_RECOVERY_LIMIT) after 3 watchdog interruptions without a successful recovery round. The run ended at the tool-round boundary and the task is not complete. Check partial effects, then start a new request to continue.`
 
 Run termination is not task success. The terminated run can settle with status `done`; the transcript shows the stop reason and the user's task is not complete. A new user request starts a new run with a new allowance and works normally.
 
@@ -80,7 +82,7 @@ Counts are local to the worker and are transient. A new run resets the count for
 ## Failure behavior
 
 - If observation cannot attach or its stream breaks abnormally, the worker reports `WATCHDOG_OBSERVATION_LOST` once for that outage, discards stale live state and evidence, and keeps the injected Bash limits. A failed observation never throws from `beforeTool` and never blocks a Bash call. The observer stays available so later updates start detection again. Normal shutdown and detach report nothing.
-- If `abortTask()` or `waitForTask()` fails or does not finish within the one 5 s cancellation deadline, the monitor reports `WATCHDOG_CANCEL_UNCONFIRMED` once through the worker error reporter. The same deadline covers both calls. It does not send repeated kills and does not assume the command stopped.
+- If `abortTask()` or `waitForTask()` fails or does not finish within the one 10 s cancellation deadline, the monitor reports `WATCHDOG_CANCEL_UNCONFIRMED` once through the worker error reporter. The same deadline covers both calls. It does not send repeated kills and does not assume the command stopped.
 - An approval or user stop that wins a race keeps the host's decision. The watchdog never bypasses a gate, retries an operation or extends a caller deadline.
 - Observers and timers are released on completion, detach and close.
 
@@ -90,7 +92,7 @@ An interruption stops the call; it does not undo work that already ran. Commands
 
 ## Limits and exclusions
 
-- Long valid jobs can hit the budgets. A deadline limits waiting; it does not prove a hang. Ask for a longer Bash timeout within the 900 s cap, or run long work where the watchdog does not apply.
+- Long valid jobs can hit the budgets. A deadline limits waiting; it does not prove a hang. Ask for a longer Bash timeout within the 7200 s cap, or run long work where the watchdog does not apply.
 - Observer folding can hide fast loops. The detector prefers a missed early interruption to a false positive. The hard limits remain independent of output activity.
 - A parent that waits forever on an unmanaged tool is outside V1.
 - Detached descendants are unverified. On Windows, the task 4 test records the shell, parent and child PIDs. It verifies that they exist before cancellation and are gone within 3 s of settlement, before the fixture's natural exit.

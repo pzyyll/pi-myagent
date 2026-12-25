@@ -186,7 +186,9 @@ export function createWatchdogExtension(
 				);
 			}
 		}
-		if (call.parent === undefined && (call.name === "bash" || call.name === "codemode")) {
+		const managed = call.name === "bash" || call.name === "codemode";
+		recovery.noteResult(conversation, updated.isError === true, managed);
+		if (call.parent === undefined && managed) {
 			const currentRun = await getRunKey();
 			if (
 				currentRun !== undefined &&
@@ -201,8 +203,9 @@ export function createWatchdogExtension(
 
 	const afterTools: NonNullable<GenerationHooks["afterTools"]> = async (_assistant, _results, api, context) => {
 		const runKey = await runKeyOf(api, context);
-		if (runKey === undefined) return undefined;
-		if (!recovery.stopped(String(api.conversationId), runKey)) return undefined;
+		const conversation = String(api.conversationId);
+		recovery.finishRound(conversation, runKey);
+		if (!recovery.stopped(conversation, runKey)) return undefined;
 		return { tasks: [hookTask(WatchdogTerminationTask, { ...RECOVERY_TERMINATION_INPUT })] };
 	};
 

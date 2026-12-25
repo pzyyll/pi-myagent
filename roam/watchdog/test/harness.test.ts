@@ -55,6 +55,23 @@ function nestedCall(fixture: WatchdogFixture, command: string): Readonly<Record<
 	return undefined;
 }
 
+it("bash budget: production policy allows long builds but caps excessive requests", () => {
+	const limit = (timeout?: number) =>
+		boundBashArguments({ command: "build", timeout }, DEFAULT_WATCHDOG_POLICY)?.effectiveSeconds;
+	assert.equal(limit(), 1800);
+	assert.equal(limit(30), 30);
+	assert.equal(limit(3600), 3600);
+	assert.equal(limit(7201), 7200);
+});
+
+it("active budget: ten minutes of computation still leaves five minutes", () => {
+	const slots = { present: ["script"], active: ["script"] };
+	const account = (now: number) => accountScriptTime(start.state, slots, now, DEFAULT_WATCHDOG_POLICY.scriptActiveMs);
+	const start = accountScriptTime({}, slots, 0, DEFAULT_WATCHDOG_POLICY.scriptActiveMs);
+	assert.equal(account(600_000).interrupts.length, 0);
+	assert.equal(account(900_000).interrupts.length, 1);
+});
+
 it("bash budget: a direct bash call without a timeout gets the test default", async () => {
 	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
 		f.h.respond([
@@ -650,6 +667,31 @@ async function transcriptToolResults(
 			: [],
 	);
 }
+
+it("recovery limit: only a later clean round resets the streak, not a sibling or a caught child error", async () => {
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
+		const slow = { name: "bash", args: { command: "sleep 3" } };
+		const success = { name: "bash", args: { command: "echo success" } };
+		f.h.respond([
+			toolUse([slow]),
+			toolUse([slow]),
+			toolUse([success]),
+			toolUse([slow, success]),
+			toolUse([{ name: "codemode", args: { code: 'await tools.bash({command:"exit 1"}); text("handled")' } }]),
+			toolUse([slow]),
+			toolUse([slow]),
+			toolUse([{ name: "bash", args: { command: "echo unexpected" } }]),
+			answer("unexpected continuation"),
+		]);
+		await f.h.ask("Recover, then encounter three more interruptions.", context);
+		const results = await transcriptToolResults(f);
+		const timeouts = results.filter((entry) => entry.text.includes("WATCHDOG_BASH_TIMEOUT"));
+		assert.equal(timeouts.length, 5, JSON.stringify(results));
+		assert.ok(results.some((entry) => !entry.isError && entry.text.includes("handled")));
+		assert.match(timeouts[4]!.text, /WATCHDOG_RECOVERY_LIMIT/);
+		assert.ok(!results.some((entry) => entry.text.includes("unexpected")));
+	});
+});
 
 it("recovery limit: three interrupted rounds stop before a fourth command and a new request works", async () => {
 	await withWatchdog(PROGRESS_LOOP, async (f) => {

@@ -1,4 +1,4 @@
-// Per-conversation, per-run recovery accounting: distinct confirmed watchdog interruptions count against a fixed budget.
+// Per-conversation, per-run recovery accounting: distinct confirmed watchdog interruptions count against a streak.
 // State is local to the worker and transient; a new run or detaching resets a conversation's count.
 
 import { defineTask } from "@earendil-works/pi-roam/v1/worker";
@@ -26,7 +26,7 @@ export type RecoveryState = {
 
 export type RecoveryResult = {
 	readonly state: RecoveryState;
-	/** `stop` only on the incident that newly reaches the fixed budget for this run. */
+	/** `stop` only on the incident that newly reaches the streak limit. */
 	readonly decision: RecoveryDecision;
 	/** False when the run key is missing: per-call limits stay, but run-level protection is unavailable. */
 	readonly runLevelAvailable: boolean;
@@ -36,7 +36,7 @@ const EMPTY: RecoveryState = { conversations: {} };
 
 /**
  * Records one confirmed watchdog intervention. Distinct managed task IDs count once per conversation and run; the
- * third distinct ID in a run reaches the budget and answers `stop` once. A missing run key records nothing and reports
+ * third distinct ID without recovery reaches the budget and answers `stop` once. A missing run key records nothing and reports
  * run-level protection unavailable. A different run key starts a fresh count.
  */
 export function recordIncident(state: RecoveryState | undefined, event: RecoveryEvent): RecoveryResult {
@@ -74,7 +74,7 @@ export function detachRecovery(state: RecoveryState | undefined, conversation: s
 	return { conversations };
 }
 
-/** Whether this conversation and run already reached the fixed budget and new managed calls must be blocked. */
+/** Whether this conversation and run already reached the streak limit and new managed calls must be blocked. */
 export function isRecoveryStopped(
 	state: RecoveryState | undefined,
 	conversation: string,
@@ -126,35 +126,53 @@ export type RecoveryTracker = {
 	reset(): void;
 	/** True the first time a missing run key is reported for this conversation since its last reset or detach. */
 	noteUnavailable(conversation: string): boolean;
-	state(): RecoveryState | undefined;
+	noteResult(conversation: string, failed: boolean, managed: boolean): void;
+	finishRound(conversation: string, runKey: string | undefined): void;
 };
 
 /** Makes an empty tracker; its state lives only in this worker. */
 export function createRecoveryTracker(): RecoveryTracker {
 	let state: RecoveryState | undefined;
 	const reportedUnavailable = new Set<string>();
+	// A failed child disqualifies the whole round, even if its parent handles the error.
+	const rounds = new Map<string, "failed" | "clean">();
 	return {
 		record(event) {
 			const result = recordIncident(state, event);
 			state = result.state;
+			rounds.set(event.conversation, "failed");
 			if (result.runLevelAvailable) reportedUnavailable.delete(event.conversation);
 			return result;
 		},
+		noteResult(conversation, failed, managed) {
+			if (!state?.conversations[conversation]) return;
+			if (failed) rounds.set(conversation, "failed");
+			else if (managed && !rounds.has(conversation)) rounds.set(conversation, "clean");
+		},
+		finishRound(conversation, runKey) {
+			const clean = rounds.get(conversation) === "clean";
+			rounds.delete(conversation);
+			const streak = state?.conversations[conversation];
+			if (clean && streak && streak.runKey === runKey && !streak.limitReached) {
+				state = detachRecovery(state, conversation);
+			}
+		},
 		stopped: (conversation, runKey) => isRecoveryStopped(state, conversation, runKey),
 		detach(conversation) {
+			rounds.delete(conversation);
 			state = detachRecovery(state, conversation);
 			reportedUnavailable.delete(conversation);
 		},
 		reset() {
 			state = undefined;
 			reportedUnavailable.clear();
+			rounds.clear();
 		},
 		noteUnavailable(conversation) {
 			if (reportedUnavailable.has(conversation)) return false;
 			reportedUnavailable.add(conversation);
 			return true;
 		},
-		state: () => state,
 	};
 }
 

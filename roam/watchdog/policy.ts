@@ -2,22 +2,22 @@
 // these are the first release's initial limits.
 
 /** Seconds a Bash call may run when the caller gives no timeout. */
-export const WATCHDOG_BASH_DEFAULT_SECONDS = 120;
+export const WATCHDOG_BASH_DEFAULT_SECONDS = 1800;
 
 /** The longest Bash timeout the watchdog leaves in place, in seconds. */
-export const WATCHDOG_BASH_MAX_SECONDS = 900;
+export const WATCHDOG_BASH_MAX_SECONDS = 7200;
 
 /** The largest timeout Durable's Bash tool accepts, in seconds; larger values stay for the host's validation to refuse. */
 const BASH_TOOL_MAX_TIMEOUT_SECONDS = 2_147_483.647;
 
 /** Milliseconds of active code-mode script execution without an unfinished nested call, per call. */
-export const WATCHDOG_SCRIPT_ACTIVE_MS = 300_000;
+export const WATCHDOG_SCRIPT_ACTIVE_MS = 900_000;
 
 /** Milliseconds between the monitor's own ticks, independent of output. */
 export const WATCHDOG_TICK_MS = 1_000;
 
 /** Milliseconds the monitor waits for a marked task's terminal result before it reports an unconfirmed cancellation. */
-export const WATCHDOG_CANCEL_CONFIRM_MS = 5_000;
+export const WATCHDOG_CANCEL_CONFIRM_MS = 10_000;
 
 /** Matching repeated traceback blocks needed within the window before a call is suspect. */
 export const WATCHDOG_PROGRESS_MATCHES = 20;
@@ -26,10 +26,10 @@ export const WATCHDOG_PROGRESS_MATCHES = 20;
 export const WATCHDOG_PROGRESS_WINDOW_MS = 10_000;
 
 /** Milliseconds of continued matching failures required after suspicion before an early interruption. */
-export const WATCHDOG_PROGRESS_GRACE_MS = 5_000;
+export const WATCHDOG_PROGRESS_GRACE_MS = 15_000;
 
 /** Milliseconds without new output after which a call is marked suspect only. */
-export const WATCHDOG_PROGRESS_SILENCE_MS = 60_000;
+export const WATCHDOG_PROGRESS_SILENCE_MS = 600_000;
 
 /** UTF-8 bytes of raw output text retained per call for block parsing and window comparison. */
 export const WATCHDOG_PROGRESS_RETAINED_BYTES = 16 * 1024;
@@ -37,7 +37,7 @@ export const WATCHDOG_PROGRESS_RETAINED_BYTES = 16 * 1024;
 /** Occurrence times retained per call. */
 export const WATCHDOG_PROGRESS_OCCURRENCES = 20;
 
-/** Distinct confirmed watchdog interruptions allowed in one run of one conversation. */
+/** Distinct confirmed watchdog interruptions without a successful recovery round. */
 export const WATCHDOG_RECOVERY_BUDGET = 3;
 
 /** The fixed reason and diagnostic codes the watchdog uses, never built from command output. */
@@ -84,7 +84,7 @@ export function interruptionMessage(code: string, elapsedMs: number): string {
 
 /** The fixed text of the recovery limit: a visible stop reason that never claims the user's task succeeded. */
 export function recoveryLimitMessage(): string {
-	return `Watchdog stopped automatic recovery for this run (${WATCHDOG_RECOVERY_LIMIT}) after ${WATCHDOG_RECOVERY_BUDGET} watchdog interruptions. The run ended at the tool-round boundary and the task is not complete. Check partial effects, then start a new request to continue.`;
+	return `Watchdog stopped automatic recovery for this run (${WATCHDOG_RECOVERY_LIMIT}) after ${WATCHDOG_RECOVERY_BUDGET} watchdog interruptions without a successful recovery round. The run ended at the tool-round boundary and the task is not complete. Check partial effects, then start a new request to continue.`;
 }
 
 /** The limits of the first release. A test worker entry may pass other values to the same factory. */

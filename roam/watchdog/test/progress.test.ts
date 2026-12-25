@@ -99,21 +99,21 @@ it("repeated failures: nineteen matching blocks stay observed and the twentieth 
 	assert.ok(retainedBytes(state!) <= LIMITS.retainedBytes);
 });
 
-it("repeated failures: interruption needs new matching blocks through the five second grace", () => {
+it("repeated failures: interruption needs new matching blocks through the fifteen second grace", () => {
 	const f = feeder();
 	for (let index = 1; index <= 20; index++) f.append(block(index), index * 50);
 	assert.equal(f.decisions.at(-1), "suspect");
 	assert.equal(f.append(block(21), 2000).decision, "suspect", "within the grace period");
-	assert.equal(f.append(block(22), 5999).decision, "suspect", "just before the grace ends");
-	assert.equal(f.append(block(23), 6001).decision, "interrupt", "a new matching block after the grace");
+	assert.equal(f.append(block(22), 15_999).decision, "suspect", "just before the grace ends");
+	assert.equal(f.append(block(23), 16_000).decision, "interrupt", "a new matching block after the grace");
 });
 
 it("repeated failures: no new matching block after the grace period cancels nothing early", () => {
 	const f = feeder();
 	for (let index = 1; index <= 20; index++) f.append(block(index), index * 50);
 	assert.equal(f.decisions.at(-1), "suspect");
-	assert.equal(f.snapshot(6000).decision, "observe", "the grace expired without a new matching block");
-	assert.notEqual(f.snapshot(6500).decision, "interrupt");
+	assert.equal(f.snapshot(16_000).decision, "observe", "the grace expired without a new matching block");
+	assert.notEqual(f.snapshot(16_500).decision, "interrupt");
 	assert.notEqual(f.snapshot(70000).decision, "interrupt", "silence alone never interrupts");
 	assert.ok(!f.decisions.includes("interrupt"));
 });
@@ -132,15 +132,15 @@ it("repeated failures: a block split across snapshots counts once when its excep
 	assert.equal(occurrenceTimes(f.state()!).length, 20);
 });
 
-it("repeated failures: identical snapshots stay observed until sixty seconds of silence mark the call suspect only", () => {
+it("repeated failures: identical snapshots stay observed until ten minutes of silence mark the call suspect only", () => {
 	const f = feeder();
 	assert.equal(f.append("working\n", 0).decision, "observe");
-	for (const elapsed of [1000, 10_000, 30_000, 59_000]) {
+	for (const elapsed of [1000, 10_000, 60_000, 599_999]) {
 		assert.equal(f.snapshot(elapsed).decision, "observe", `at ${elapsed} ms`);
 	}
-	assert.equal(f.snapshot(60_000).decision, "suspect", "silence marks the call suspect");
-	assert.equal(f.snapshot(65_000).decision, "suspect");
-	assert.equal(f.snapshot(120_000).decision, "suspect");
+	assert.equal(f.snapshot(600_000).decision, "suspect", "silence marks the call suspect");
+	assert.equal(f.snapshot(650_000).decision, "suspect");
+	assert.equal(f.snapshot(1_200_000).decision, "suspect");
 	assert.ok(!f.decisions.includes("interrupt"), "silence never interrupts");
 	assert.equal(occurrenceTimes(f.state()!).length, 0);
 });

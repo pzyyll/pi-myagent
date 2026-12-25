@@ -3,5 +3,5 @@
 	"name": "myroam.watchdog",
 	"version": "0.1.0",
 	"title": "Watchdog",
-	"description": "Bounds unattended Bash and code-mode execution, interrupts repeated error loops, and stops automatic recovery after repeated watchdog interruptions in one run."
+	"description": "Bounds unattended Bash and code-mode execution, interrupts repeated error loops, and stops automatic recovery after three interruptions without recovery."
 }

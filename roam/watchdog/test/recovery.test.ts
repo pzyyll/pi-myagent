@@ -1,15 +1,18 @@
-// Recovery accounting unit tests: a fixed budget of three distinct confirmed watchdog interruptions per conversation and
-// run, with deduplication, run and conversation isolation, detach reset, and no run-level stop without a run key.
-
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { detachRecovery, isRecoveryStopped, recordIncident, type RecoveryState } from "../recovery.ts";
+import {
+	createRecoveryTracker,
+	detachRecovery,
+	isRecoveryStopped,
+	recordIncident,
+	type RecoveryState,
+} from "../recovery.ts";
 
 function incident(conversation: string, runKey: string | undefined, taskId: string) {
 	return { conversation, runKey, taskId };
 }
 
-it("recovery limit: three distinct confirmed interventions in one run stop on the third", () => {
+it("recovery limit: three distinct confirmed interventions without recovery stop on the third", () => {
 	const run = "entry-100";
 	let state: RecoveryState | undefined;
 	const decisions: string[] = [];
@@ -110,15 +113,17 @@ it("recovery limit: a missing run key keeps per-call limits and reports run-leve
 	assert.deepEqual(first.state.conversations["main"]!.taskIds, ["t6"]);
 });
 
-it("recovery limit: successful siblings and unrelated errors do not clear counted failures", () => {
-	let state: RecoveryState | undefined;
-	state = recordIncident(state, incident("main", "run-1", "t1")).state;
-	state = recordIncident(state, incident("main", "run-1", "t2")).state;
-	assert.ok(state !== undefined);
-	const before = state;
-	// Successful siblings, ordinary command failures and user stops never reach recordIncident; nothing clears the count.
-	assert.equal(isRecoveryStopped(before, "main", "run-1"), false);
-	assert.deepEqual(before.conversations["main"]!.taskIds, ["t1", "t2"]);
-	const third = recordIncident(before, incident("main", "run-1", "t3"));
-	assert.equal(third.decision, "stop");
+it("recovery limit: unrelated successes and mixed rounds do not clear consecutive interruptions", () => {
+	const tracker = createRecoveryTracker();
+	tracker.record(incident("main", "run", "t1"));
+	tracker.noteResult("main", false, true);
+	tracker.finishRound("main", "run");
+	tracker.noteResult("main", false, false);
+	tracker.finishRound("main", "run");
+	tracker.record(incident("main", "run", "t2"));
+	tracker.finishRound("main", "run");
+	tracker.noteResult("main", false, true);
+	tracker.noteResult("main", true, false);
+	tracker.finishRound("main", "run");
+	assert.equal(tracker.record(incident("main", "run", "t3")).decision, "stop");
 });
