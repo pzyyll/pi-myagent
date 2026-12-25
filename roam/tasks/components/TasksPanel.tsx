@@ -223,7 +223,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		await controlAction.run((ctx) => plain.execute({ command }, ctx));
 	};
 	const actionError = settingsAction.error ?? controlAction.error;
-	const detailTask = detail?.kind === "task" ? (tree.tasks.find((task) => task.id === detail.id) ?? null) : undefined;
+	const detailTask = detail?.kind === "task" ? tree.tasks.find((task) => task.id === detail.id) : null;
 	const showSummaryBar = !(view === "timeline" && timelineMode === "tree");
 	const summary =
 		view === "timeline"
@@ -570,7 +570,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					numbers={numbers}
 					onClose={() => setDetail(null)}
 					plain={plain}
-					task={detail.kind === "new" ? null : detailTask}
+					task={detailTask}
 					tree={tree}
 				/>
 			)}

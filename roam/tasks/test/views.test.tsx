@@ -1066,6 +1066,21 @@ describe("the tasks panel: v5 board, list, activity and drawer layout", () => {
 		assert.deepEqual(page.errors, []);
 	});
 
+	it("opens New task, discards a cancelled draft and saves the first task", async () => {
+		const { page } = await openPanel({ tree: emptyTree(TREE) });
+		const open = () => page.user.click(page.screen.getByRole("button", { name: "New task" }));
+		await open();
+		await page.user.type(input("Title"), "Discard me");
+		await page.user.click(page.screen.getByRole("button", { name: "Cancel" }));
+		await open();
+		assert.equal(input("Title").value, "");
+		await page.user.type(input("Title"), "First task");
+		await page.user.click(page.screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => assert.ok(page.screen.getByRole("button", { name: "First task" })));
+		assert.equal(document.querySelector("[data-tasks-count]")?.textContent, "0 / 1 done");
+		assert.deepEqual(page.errors, []);
+	});
+
 	it("shows the empty plan state with the v5 header and summary intact", async () => {
 		const { page } = await openPanel({ tree: emptyTree(TREE) });
 		assert.ok(document.querySelector("[data-tasks-empty]") !== null);
