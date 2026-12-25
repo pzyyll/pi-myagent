@@ -30,12 +30,7 @@ import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { accountScriptTime, CallMonitor } from "../monitor.ts";
 import { createRecoveryTracker } from "../recovery.ts";
 import { createWatchdogExtension } from "../worker.ts";
-import {
-	boundBashArguments,
-	DEFAULT_WATCHDOG_POLICY,
-	WATCHDOG_ACTIVE_TIME,
-	WATCHDOG_CANCEL_UNCONFIRMED,
-} from "../policy.ts";
+import { DEFAULT_WATCHDOG_POLICY, WATCHDOG_ACTIVE_TIME, WATCHDOG_CANCEL_UNCONFIRMED } from "../policy.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	type WatchdogFixture,
@@ -100,15 +95,6 @@ it("Bash settings: the saved timeout applies to new commands in the same worker"
 	});
 });
 
-it("bash budget: production policy allows long builds but caps excessive requests", () => {
-	const limit = (timeout?: number) =>
-		boundBashArguments({ command: "build", timeout }, DEFAULT_WATCHDOG_POLICY)?.effectiveSeconds;
-	assert.equal(limit(), 900);
-	assert.equal(limit(30), 30);
-	assert.equal(limit(3600), 3600);
-	assert.equal(limit(7201), 7200);
-});
-
 it("active budget: ten minutes of computation still leaves five minutes", () => {
 	const slots = { present: ["script"], active: ["script"] };
 	const account = (now: number) => accountScriptTime(start.state, slots, now, DEFAULT_WATCHDOG_POLICY.scriptActiveMs);
@@ -118,7 +104,7 @@ it("active budget: ten minutes of computation still leaves five minutes", () => 
 });
 
 it("bash budget: a direct bash call without a timeout gets the test default", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "sleep 3; echo unexpected" } }]),
 			answer("observed the timeout"),
@@ -137,7 +123,7 @@ it("bash budget: a direct bash call without a timeout gets the test default", as
 });
 
 it("bash budget: tools.bash inside codemode is bounded and its final arguments show the timeout", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -161,7 +147,7 @@ it("bash budget: tools.bash inside codemode is bounded and its final arguments s
 });
 
 it("bash budget: a shorter explicit timeout is kept", async () => {
-	await withWatchdog({ bashDefaultSeconds: 5, bashMaxSeconds: 5 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 5 }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "sleep 3; echo unexpected", timeout: 1 } }]),
 			answer("observed the shorter timeout"),
@@ -179,7 +165,7 @@ it("bash budget: a shorter explicit timeout is kept", async () => {
 });
 
 it("bash budget: a valid longer explicit timeout is retained", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 5 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -203,48 +189,24 @@ it("bash budget: a valid longer explicit timeout is retained", async () => {
 	});
 });
 
-it("bash budget: a timeout above the cap reports the effective limit", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
+it("bash budget: explicit timeouts beyond two hours are passed through unchanged", async () => {
+	await withWatchdog({}, async (f) => {
 		f.h.respond([
-			toolUse([{ name: "bash", args: { command: "echo capped-ok", timeout: 100 } }]),
-			answer("observed the capped limit"),
-		]);
-		const settled = await f.h.ask("Run with a huge timeout.", context);
-		assert.equal(settled.status, "done");
-		const result = f.h.results().find((entry) => entry.tool === "bash");
-		assert.ok(result !== undefined);
-		assert.equal(result.isError, false, result.text);
-		assert.match(result.text, /capped-ok/);
-		assert.match(result.text, /Watchdog limited the bash timeout to 2 seconds/);
-	});
-});
-
-it("bash budget: tools.bash above the cap runs with the capped timeout", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
-		f.h.respond([
+			toolUse([{ name: "bash", args: { command: "echo direct-ok", timeout: 10800 } }]),
 			toolUse([
-				{
-					name: "codemode",
-					args: { code: 'await tools.bash({ command: "sleep 4; echo unexpected", timeout: 100 });' },
-				},
+				{ name: "codemode", args: { code: 'await tools.bash({ command: "echo nested-ok", timeout: 10800 })' } },
 			]),
-			answer("observed the capped nested timeout"),
+			answer("done"),
 		]);
-		const settled = await f.h.ask("Run a capped nested command.", context);
-		assert.equal(settled.status, "done");
-		const result = f.h.results().find((entry) => entry.tool === "codemode");
-		assert.ok(result !== undefined);
-		assert.equal(result.isError, true, result.text);
-		assert.match(result.text, /timed out after 2 seconds/);
-		assert.ok(!result.text.includes("unexpected"), result.text);
-		const args = nestedCall(f, "sleep 4");
-		assert.ok(args !== undefined, "the nested bash call was observed with its final arguments");
-		assert.equal(args.timeout, 2);
+		await f.h.ask("Use a three-hour timeout.", context);
+		assert.equal(nestedCall(f, "nested-ok")?.timeout, 10800);
+		assert.match(f.h.results()[0]!.text, /direct-ok/);
+		assert.doesNotMatch(f.h.results()[0]!.text, /Watchdog|WATCHDOG_/);
 	});
 });
 
 it("bash budget: a command that completes normally is not interrupted", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "echo completed-ok" } }]),
 			answer("observed the completed command"),
@@ -259,9 +221,7 @@ it("bash budget: a command that completes normally is not interrupted", async ()
 });
 
 it("bash budget: invalid timeout values are left to host validation", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2 }, async (f) => {
-		assert.equal(boundBashArguments({ command: "x", timeout: -1 }, f.policy), undefined);
-		assert.equal(boundBashArguments({ command: "x", timeout: "soon" }, f.policy), undefined);
+	await withWatchdog({ bashDefaultSeconds: 1 }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "echo should-not-run", timeout: -1 } }]),
 			answer("observed the refusal"),
@@ -276,27 +236,8 @@ it("bash budget: invalid timeout values are left to host validation", async () =
 	});
 });
 
-it("bash budget: a second bound does not extend the effective limit", async () => {
-	const policy = { bashDefaultSeconds: 1, bashMaxSeconds: 2 };
-	const first = boundBashArguments({ command: "x" }, policy);
-	assert.ok(first !== undefined);
-	assert.equal(first.effectiveSeconds, 1);
-	const second = boundBashArguments(first.arguments, policy);
-	assert.ok(second !== undefined);
-	assert.equal(second.effectiveSeconds, 1);
-	assert.equal(second.arguments.timeout, 1);
-
-	const capped = boundBashArguments({ command: "x", timeout: 100 }, policy);
-	assert.ok(capped !== undefined);
-	assert.equal(capped.effectiveSeconds, 2);
-	const again = boundBashArguments(capped.arguments, policy);
-	assert.ok(again !== undefined);
-	assert.equal(again.effectiveSeconds, 2);
-	assert.equal(again.arguments.timeout, 2);
-});
-
 it("active budget: a CPU-only script with a longer explicit host deadline is interrupted by the watchdog", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -380,7 +321,7 @@ it("active budget accounting: natural completion at the budget boundary is not i
 });
 
 it("active budget: a parked approval longer than the budget survives", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -406,7 +347,7 @@ it("active budget: a parked approval longer than the budget survives", async () 
 });
 
 it("active budget: a parent with an active child survives longer than the script budget", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -432,7 +373,7 @@ it("active budget: a parent with an active child survives longer than the script
 });
 
 it("active budget: a script resumes with the remaining budget and is interrupted when it runs out", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -462,7 +403,7 @@ it("active budget: a script resumes with the remaining budget and is interrupted
 });
 
 it("active budget: a slow script's sibling completes normally", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{ name: "codemode", args: { code: '// @options: {"timeout_ms": 8000}\nwhile (true) {}' } },
@@ -482,7 +423,7 @@ it("active budget: a slow script's sibling completes normally", async () => {
 });
 
 it("active budget: a finite script completes naturally before the budget", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, scriptActiveMs: 1500 }, async (f) => {
 		f.h.respond([
 			toolUse([
 				{
@@ -506,10 +447,30 @@ it("active budget: a finite script completes naturally before the budget", async
 
 const PROGRESS_LOOP = {
 	bashDefaultSeconds: 10,
-	bashMaxSeconds: 10,
 	scriptActiveMs: 60_000,
 	progress: { graceMs: 800 },
 } as const;
+
+it("interrupt one: explicit timeouts bypass detection even with a live observer", async () => {
+	await withWatchdog(PROGRESS_LOOP, async (f) => {
+		const command = installErrorLoop(f, { lifetimeMs: 2800, intervalMs: 40 }) + "; echo finished";
+		const args = { command, timeout: 10 };
+		const code =
+			"const result = await tools.bash(" + JSON.stringify(args) + '); text(result.output.endsWith("finished\\n"))';
+		f.h.respond([
+			toolUse([{ name: "bash", args: { command: "echo start-observer" } }]),
+			toolUse([{ name: "bash", args }]),
+			toolUse([{ name: "codemode", args: { code } }]),
+			answer("done"),
+		]);
+		await f.h.ask("Run both explicit commands to completion.", context);
+		const results = f.h.results();
+		assert.equal(results.length, 3);
+		assert.ok(results.every((r) => !r.isError && !r.text.includes("WATCHDOG_")));
+		assert.match(results[1]!.text, /finished/);
+		assert.match(results[2]!.text, /true/);
+	});
+});
 
 it("interrupt one: repeated failures in a Node parent and child stop only the offending bash call", async () => {
 	await withWatchdog(PROGRESS_LOOP, async (f) => {
@@ -616,7 +577,7 @@ it("interrupt one: an uncaught rejection in a codemode script delivers the error
 });
 
 it("interrupt one: a timeout at the watchdog default is classified separately from repeated errors", async () => {
-	await withWatchdog({ bashDefaultSeconds: 1, bashMaxSeconds: 2, progress: { graceMs: 800 } }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 1, progress: { graceMs: 800 } }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "sleep 3; echo unexpected" } }]),
 			answer("observed the host timeout classification"),
@@ -633,7 +594,7 @@ it("interrupt one: a timeout at the watchdog default is classified separately fr
 });
 
 it("interrupt one: a shorter caller-selected timeout is not labeled a watchdog intervention", async () => {
-	await withWatchdog({ bashDefaultSeconds: 5, bashMaxSeconds: 5, progress: { graceMs: 800 } }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 5, progress: { graceMs: 800 } }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "sleep 3; echo unexpected", timeout: 1 } }]),
 			answer("observed the caller timeout"),
@@ -649,7 +610,7 @@ it("interrupt one: a shorter caller-selected timeout is not labeled a watchdog i
 });
 
 it("interrupt one: ordinary failures are not labeled watchdog interventions", async () => {
-	await withWatchdog({ bashDefaultSeconds: 5, bashMaxSeconds: 5, progress: { graceMs: 800 } }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 5, progress: { graceMs: 800 } }, async (f) => {
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "echo ordinary-fail; exit 3" } }]),
 			answer("observed the ordinary failure"),
@@ -666,7 +627,7 @@ it("interrupt one: ordinary failures are not labeled watchdog interventions", as
 });
 
 it("interrupt one: an unmarked abort (a user stop) is not labeled a watchdog intervention", async () => {
-	await withWatchdog({ bashDefaultSeconds: 10, bashMaxSeconds: 10, progress: { graceMs: 800 } }, async (f) => {
+	await withWatchdog({ bashDefaultSeconds: 10, progress: { graceMs: 800 } }, async (f) => {
 		f.writeModule("sleeper.mjs", "setTimeout(() => process.exit(0), 10000);\n");
 		f.h.respond([
 			toolUse([{ name: "bash", args: { command: "node sleeper.mjs" } }]),
@@ -882,7 +843,6 @@ it("recovery limit: repeated observer updates deliver one interruption diagnosis
 	await withWatchdog(
 		{
 			bashDefaultSeconds: 10,
-			bashMaxSeconds: 10,
 			scriptActiveMs: 60_000,
 			progress: { graceMs: 400 },
 		},
@@ -904,7 +864,6 @@ it("recovery limit: repeated observer updates deliver one interruption diagnosis
 it("recovery limit: teardown during a pending cancellation releases observers and timers cleanly", async () => {
 	const fixture = await watchdogHarness({
 		bashDefaultSeconds: 10,
-		bashMaxSeconds: 10,
 		scriptActiveMs: 60_000,
 		progress: { graceMs: 0 },
 	});
@@ -1075,7 +1034,7 @@ it("active budget: an observation attach failure is reported once and Bash keeps
 			waitForTask: async () => ({}),
 		},
 	} as unknown as OpenHarness;
-	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1, bashMaxSeconds: 2, tickMs: 100_000 };
+	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1, tickMs: 100_000 };
 	const monitor = new CallMonitor({ policy, report: (what) => reports.push(what) });
 	const controller = new AbortController();
 	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
@@ -1099,8 +1058,9 @@ it("active budget: an observation attach failure is reported once and Bash keeps
 });
 
 it("active budget: a failing monitor in beforeTool does not block Bash and keeps its limit", async () => {
-	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1, bashMaxSeconds: 2 };
+	const policy = { ...DEFAULT_WATCHDOG_POLICY, bashDefaultSeconds: 1 };
 	const failingMonitor = {
+		watchBash: () => {},
 		ensureObserved: async () => {
 			throw new Error("attach exploded");
 		},
@@ -1296,6 +1256,8 @@ it("interrupt one: normal output before the getTask check cancels that abort and
 	const monitor = new CallMonitor({ policy, now: () => 0, report: () => {} });
 	const controller = new AbortController();
 	const running = monitor.run(fakeOpened(fakeHarness), withAbortSignal(controller.signal, context));
+	await delay(0);
+	monitor.watchBash(9 as never, 900);
 	await monitor.ensureObserved(7 as never, context);
 	await delay(10);
 	assert.equal(getTaskCalls, 1);

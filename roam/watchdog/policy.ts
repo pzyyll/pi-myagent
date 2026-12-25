@@ -5,12 +5,6 @@ export const BASH_TIMEOUT_DEFAULT_MINUTES = 15;
 /** Seconds a Bash call may run when the caller gives no timeout. */
 export const WATCHDOG_BASH_DEFAULT_SECONDS = BASH_TIMEOUT_DEFAULT_MINUTES * 60;
 
-/** The longest Bash timeout the watchdog leaves in place, in seconds. */
-export const WATCHDOG_BASH_MAX_SECONDS = BASH_TIMEOUT_MAX_MINUTES * 60;
-
-/** The largest timeout Durable's Bash tool accepts, in seconds; larger values stay for the host's validation to refuse. */
-const BASH_TOOL_MAX_TIMEOUT_SECONDS = 2_147_483.647;
-
 /** Milliseconds of active code-mode script execution without an unfinished nested call, per call. */
 export const WATCHDOG_SCRIPT_ACTIVE_MS = 900_000;
 
@@ -42,7 +36,6 @@ export const WATCHDOG_PROGRESS_OCCURRENCES = 20;
 export const WATCHDOG_RECOVERY_BUDGET = 3;
 
 /** The fixed reason and diagnostic codes the watchdog uses, never built from command output. */
-export const WATCHDOG_TIMEOUT_CAPPED = "WATCHDOG_TIMEOUT_CAPPED";
 export const WATCHDOG_ACTIVE_TIME = "WATCHDOG_ACTIVE_TIME";
 export const WATCHDOG_REPEATED_ERROR = "WATCHDOG_REPEATED_ERROR";
 export const WATCHDOG_BASH_TIMEOUT = "WATCHDOG_BASH_TIMEOUT";
@@ -91,7 +84,6 @@ export function recoveryLimitMessage(): string {
 /** The limits of the first release. A test worker entry may pass other values to the same factory. */
 export type WatchdogPolicy = {
 	readonly bashDefaultSeconds: number;
-	readonly bashMaxSeconds: number;
 	readonly scriptActiveMs: number;
 	readonly tickMs: number;
 	readonly cancelConfirmMs: number;
@@ -101,64 +93,8 @@ export type WatchdogPolicy = {
 /** The policy when no test entry overrides it. */
 export const DEFAULT_WATCHDOG_POLICY: WatchdogPolicy = {
 	bashDefaultSeconds: WATCHDOG_BASH_DEFAULT_SECONDS,
-	bashMaxSeconds: WATCHDOG_BASH_MAX_SECONDS,
 	scriptActiveMs: WATCHDOG_SCRIPT_ACTIVE_MS,
 	tickMs: WATCHDOG_TICK_MS,
 	cancelConfirmMs: WATCHDOG_CANCEL_CONFIRM_MS,
 	progress: DEFAULT_PROGRESS_LIMITS,
 };
-
-/** Why a Bash call runs with the timeout it gets. */
-export type BashTimeoutSource = "caller" | "default" | "capped";
-
-/** A Bash call's timeout after the watchdog bounded it. */
-export type BoundedBashTimeout = {
-	readonly arguments: Readonly<Record<string, unknown>>;
-	/** The timeout the call runs with, in seconds. */
-	readonly effectiveSeconds: number;
-	/** The valid timeout the caller asked for; `undefined` when it gave none. */
-	readonly requestedSeconds: number | undefined;
-	readonly source: BashTimeoutSource;
-};
-
-function isValidBashTimeout(value: unknown): value is number {
-	return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= BASH_TOOL_MAX_TIMEOUT_SECONDS;
-}
-
-/**
- * Bounds one Bash call's timeout: a missing timeout gets the policy's default; a valid explicit timeout within the cap
- * is kept; a valid larger one is capped. Invalid values are left to the host's validation. The result is idempotent: a
- * second call on its own arguments keeps the same effective limit.
- */
-export function boundBashArguments(
-	args: Readonly<Record<string, unknown>>,
-	policy: Pick<WatchdogPolicy, "bashDefaultSeconds" | "bashMaxSeconds">,
-): BoundedBashTimeout | undefined {
-	const copy: Record<string, unknown> = { ...args };
-	const timeout = args.timeout;
-	if (timeout === undefined) {
-		copy.timeout = policy.bashDefaultSeconds;
-		return {
-			arguments: copy,
-			effectiveSeconds: policy.bashDefaultSeconds,
-			requestedSeconds: undefined,
-			source: "default",
-		};
-	}
-	if (!isValidBashTimeout(timeout)) return undefined;
-	if (timeout > policy.bashMaxSeconds) {
-		copy.timeout = policy.bashMaxSeconds;
-		return {
-			arguments: copy,
-			effectiveSeconds: policy.bashMaxSeconds,
-			requestedSeconds: timeout,
-			source: "capped",
-		};
-	}
-	return {
-		arguments: copy,
-		effectiveSeconds: timeout,
-		requestedSeconds: timeout,
-		source: "caller",
-	};
-}

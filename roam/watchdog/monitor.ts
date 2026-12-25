@@ -139,6 +139,7 @@ export class CallMonitor {
 	readonly #watched = new Map<string, WatchedConversation>();
 	readonly #attaching = new Map<string, Promise<void>>();
 	readonly #scheduled = new Set<string>();
+	readonly #bashTimeouts = new Map<TaskId, number>();
 	readonly #marks = new Map<string, CancelMark>();
 	/** Cancellations that timed out or failed; they are never issued again until detach or close. */
 	readonly #uncertain = new Set<string>();
@@ -181,6 +182,17 @@ export class CallMonitor {
 	/** Whether the monitor is closed (its live object ended). */
 	get closed(): boolean {
 		return this.#closed;
+	}
+
+	// Live slots already include injected defaults. Only the hook knows which calls originally omitted timeout.
+	watchBash(taskId: TaskId, timeout: number): void {
+		this.#bashTimeouts.set(taskId, timeout);
+	}
+
+	finishBash(taskId: TaskId): number | undefined {
+		const timeout = this.#bashTimeouts.get(taskId);
+		this.#bashTimeouts.delete(taskId);
+		return timeout;
 	}
 
 	/** The cancellation mark of a task, for `afterTool` to correlate with its actual abort diagnostic. */
@@ -227,6 +239,7 @@ export class CallMonitor {
 		this.#attaching.clear();
 		this.#scheduled.clear();
 		this.#marks.clear();
+		this.#bashTimeouts.clear();
 		this.#uncertain.clear();
 		this.#lostReported.clear();
 		this.#harness = undefined;
@@ -248,6 +261,7 @@ export class CallMonitor {
 		this.#attaching.clear();
 		this.#scheduled.clear();
 		this.#marks.clear();
+		this.#bashTimeouts.clear();
 		this.#uncertain.clear();
 		this.#lostReported.clear();
 		this.#harness = next;
@@ -422,13 +436,13 @@ export class CallMonitor {
 		now: number,
 	): void {
 		const running = new Map<string, { readonly slot: ToolSlot | NestedToolSlot; readonly taskId: TaskId }>();
-		for (const slot of tools) {
-			if (slot.name === "bash" && slot.taskId !== undefined && slot.status === "running") {
-				running.set(String(slot.taskId), { slot, taskId: slot.taskId });
-			}
-		}
-		for (const slot of nested) {
-			if (slot.name === "bash" && slot.status === "running") {
+		for (const slot of [...tools, ...nested]) {
+			if (
+				slot.name === "bash" &&
+				slot.taskId !== undefined &&
+				slot.status === "running" &&
+				this.#bashTimeouts.has(slot.taskId)
+			) {
 				running.set(String(slot.taskId), { slot, taskId: slot.taskId });
 			}
 		}
@@ -491,7 +505,7 @@ export class CallMonitor {
 		}
 		if (name === "bash") {
 			const evidence = watched.bash.get(String(taskId));
-			return evidence !== undefined && evidence.decision === "interrupt";
+			return this.#bashTimeouts.has(taskId) && evidence?.decision === "interrupt";
 		}
 		return false;
 	}

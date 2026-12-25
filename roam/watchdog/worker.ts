@@ -34,15 +34,12 @@ import { WatchdogSettingsKind } from "./contract.ts";
 import { CallMonitor } from "./monitor.ts";
 import { watchdogPlugin } from "./plugin.ts";
 import {
-	type BoundedBashTimeout,
-	boundBashArguments,
 	DEFAULT_WATCHDOG_POLICY,
 	interruptionMessage,
 	recoveryLimitMessage,
 	WATCHDOG_BASH_TIMEOUT,
 	WATCHDOG_RECOVERY_LIMIT,
 	WATCHDOG_RUN_LEVEL_UNAVAILABLE,
-	WATCHDOG_TIMEOUT_CAPPED,
 	type WatchdogPolicy,
 } from "./policy.ts";
 import {
@@ -73,14 +70,6 @@ function isHostTimeout(result: ToolExecutionResult, effectiveSeconds: number): b
 				diagnostic.severity === "error" && diagnostic.code === "tool_error" && diagnostic.message === expected,
 		) === true
 	);
-}
-
-/** Adds one diagnostic after the result's own, keeping everything else about the result. */
-export function appendDiagnostic(
-	result: ToolExecutionResult,
-	diagnostic: NonNullable<ToolExecutionResult["diagnostics"]>[number],
-): ToolExecutionResult {
-	return { ...result, diagnostics: [...(result.diagnostics ?? []), diagnostic] };
 }
 
 /** Appends the fixed interruption diagnostic and model-facing text, keeping the original error state and output. */
@@ -116,12 +105,9 @@ export function createWatchdogExtension(
 	monitor: CallMonitor,
 	recovery: RecoveryTracker,
 ): Extension {
-	/** The Bash timeout decision of each live call that the watchdog bounded, by tool task ID. */
-	const bashTimeouts = new Map<string, BoundedBashTimeout>();
-
 	const beforeTool: ToolHooks["beforeTool"] = async (call, api, context) => {
 		if (call.name !== "bash" && call.name !== "codemode") return undefined;
-		const bounded = call.name === "bash" ? boundBashArguments(call.arguments, policy) : undefined;
+		if (call.name === "bash" && call.arguments.timeout !== undefined) return undefined;
 		try {
 			await monitor.ensureObserved(api.conversationId, context);
 		} catch {
@@ -135,34 +121,23 @@ export function createWatchdogExtension(
 		} catch {
 			// A missing run key keeps per-call limits and leaves run-level protection unavailable.
 		}
-		if (call.name !== "bash" || bounded === undefined) return undefined;
-		bashTimeouts.set(String(api.taskId), bounded);
-		type BeforeToolResult = NonNullable<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
-		return { arguments: bounded.arguments as NonNullable<BeforeToolResult["arguments"]> };
+		if (call.name !== "bash") return undefined;
+		const timeout = policy.bashDefaultSeconds;
+		monitor.watchBash(api.taskId, timeout);
+		return { arguments: { ...call.arguments, timeout } };
 	};
 
 	const afterTool: ToolHooks["afterTool"] = async (call, result, api, context) => {
 		let updated = result;
 		let confirmedCode: string | undefined;
 		if (call.name === "bash") {
-			const key = String(api.taskId);
-			const bounded = bashTimeouts.get(key);
-			if (bounded !== undefined) {
-				bashTimeouts.delete(key);
-				if (bounded.source === "capped" && !hasDiagnostic(updated, WATCHDOG_TIMEOUT_CAPPED)) {
-					updated = appendDiagnostic(updated, {
-						severity: "warn",
-						code: WATCHDOG_TIMEOUT_CAPPED,
-						message: `Watchdog limited the bash timeout to ${bounded.effectiveSeconds} seconds.`,
-					});
+			const timeout = monitor.finishBash(api.taskId);
+			if (timeout === undefined) return undefined;
+			if (isHostTimeout(updated, timeout)) {
+				if (!hasDiagnostic(updated, WATCHDOG_BASH_TIMEOUT)) {
+					updated = appendInterruption(updated, WATCHDOG_BASH_TIMEOUT, timeout * 1000);
 				}
-				const imposed = bounded.source === "default" || bounded.source === "capped";
-				if (imposed && isHostTimeout(updated, bounded.effectiveSeconds)) {
-					if (!hasDiagnostic(updated, WATCHDOG_BASH_TIMEOUT)) {
-						updated = appendInterruption(updated, WATCHDOG_BASH_TIMEOUT, bounded.effectiveSeconds * 1000);
-					}
-					confirmedCode = WATCHDOG_BASH_TIMEOUT;
-				}
+				confirmedCode = WATCHDOG_BASH_TIMEOUT;
 			}
 		}
 		const mark = monitor.markFor(api.conversationId, api.taskId);

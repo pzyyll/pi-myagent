@@ -6,8 +6,7 @@ Limits unattended tool execution in each session's worker. The watchdog interrup
 
 V1 controls:
 
-- Direct `bash` tool calls.
-- `bash` calls nested in code-mode (`codemode`) scripts (`tools.bash`).
+- Direct `bash` and nested `tools.bash` calls that omit the tool’s `timeout` parameter.
 - The active execution of `codemode` scripts.
 
 It does not control interactive terminals, arbitrary MCP tools, model provider requests, human approvals or other agents' runs. A worker that does not respond cannot be recovered by this plugin.
@@ -16,30 +15,29 @@ It does not control interactive terminals, arbitrary MCP tools, model provider r
 
 Open **Settings → This Pi → Things → Watchdog settings**. Enter a whole number from **1 to 120** in **Default Bash timeout (minutes)** and select **Save**. Only people with Edit access can change the value. Enter **15** to restore the original default.
 
-The setting is stored on this Pi. The worker reads the current value for new direct and nested Bash calls that omit `timeout`. Running commands keep their original limit. An explicit timeout still takes precedence up to the two-hour cap. If a worker cannot read the setting, it uses 15 minutes.
+The setting is stored on this Pi. The worker reads the current value for new direct and nested Bash calls that omit `timeout`. Running commands keep their original limit. The 120-minute maximum applies only to the configurable default. If a worker cannot read the setting, it uses 15 minutes.
 
 ## Defaults
 
-| Limit                        | Default                   | Behavior                                                                                                                                                                                                                                    |
-| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bash default timeout         | 900 s                     | A `bash` call without `timeout` gets this timeout.                                                                                                                                                                                          |
-| Bash maximum timeout         | 7200 s                    | A valid explicit `timeout` up to 7200 s stays as the caller set it. A valid larger value is capped to 7200 s, and the result gets a `WATCHDOG_TIMEOUT_CAPPED` warning with the effective limit. Invalid values go to the host's validation. |
-| Active code-mode script time | 900 s                     | Charged only while a `codemode` call is `running` and has no unfinished nested call.                                                                                                                                                        |
-| Progress window              | 10 s                      | Window for 20 matching traceback blocks.                                                                                                                                                                                                    |
-| Repeated failure threshold   | 20 blocks                 | Suspicion starts after 20 consecutive matching blocks in 10 s.                                                                                                                                                                              |
-| Repeated failure grace       | 15 s                      | The watchdog interrupts only when a new matching block arrives 15 s or more after suspicion.                                                                                                                                                |
-| Silence                      | 600 s                     | Marks the call suspect only. Silence never interrupts a call.                                                                                                                                                                               |
-| Progress retention           | 16 KiB and 20 occurrences | Bounded raw text retained per call and bounded occurrence times.                                                                                                                                                                            |
-| Recovery limit               | 3 interruptions           | Stops the run at a tool-round boundary after 3 distinct watchdog interruptions without a successful recovery round.                                                                                                                         |
-| Cancellation confirmation    | 10 s                      | One deadline covers the cancellation request and confirmation.                                                                                                                                                                              |
+| Limit                        | Default                   | Behavior                                                                                                            |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Bash default timeout         | 900 s                     | A `bash` call without `timeout` gets this timeout.                                                                  |
+| Active code-mode script time | 900 s                     | Charged only while a `codemode` call is `running` and has no unfinished nested call.                                |
+| Progress window              | 10 s                      | Window for 20 matching traceback blocks.                                                                            |
+| Repeated failure threshold   | 20 blocks                 | Suspicion starts after 20 consecutive matching blocks in 10 s.                                                      |
+| Repeated failure grace       | 15 s                      | The watchdog interrupts only when a new matching block arrives 15 s or more after suspicion.                        |
+| Silence                      | 600 s                     | Marks the call suspect only. Silence never interrupts a call.                                                       |
+| Progress retention           | 16 KiB and 20 occurrences | Bounded raw text retained per call and bounded occurrence times.                                                    |
+| Recovery limit               | 3 interruptions           | Stops the run at a tool-round boundary after 3 distinct watchdog interruptions without a successful recovery round. |
+| Cancellation confirmation    | 10 s                      | One deadline covers the cancellation request and confirmation.                                                      |
 
 All limits except the default Bash timeout are fixed. A test worker entry can pass shorter limits to the same factory. The tick uses a monotonic clock and runs every second independently of output.
 
-## Bash timeout bound
+## When Bash protection applies
 
-`beforeTool` copies the arguments of each `bash` call, direct or nested, and applies the timeout bound. It does not rewrite the shell text and adds no shell wrapper. A second hook invocation keeps the same effective limit.
+If a Bash call omits `timeout`, Watchdog supplies the configured default and checks for repeated errors. The host enforces the timeout. When this limit expires, Watchdog reports `WATCHDOG_BASH_TIMEOUT`.
 
-The Bash tool enforces the timeout through the environment. A timeout at a watchdog-imposed default or cap is classified as `WATCHDOG_BASH_TIMEOUT`. A shorter timeout that the caller selected explicitly is not a watchdog intervention. Invalid timeout values are left to the host's validation.
+If the caller supplies `timeout`, Watchdog leaves the call to the host. It does not cap the value, scan the output for repeated errors, interrupt the call, or count it toward recovery. The host still validates the parameter. For example, a 42-second timeout stays at 42 seconds, and a three-hour timeout stays at three hours. A shell command such as `timeout 42 program` is not a tool parameter. The separate code-mode budget does not run while a nested tool is unfinished.
 
 ## Active script time
 
@@ -65,7 +63,7 @@ The watchdog keeps existing output, diagnostics and error status. It appends a f
 
 The next model request sees the error and text. No new user message is necessary. For a nested `bash` call, the error diagnostic also reaches the script's rejection path (`Promise.allSettled`, `await` or an uncaught rejection). A script can catch and hide its own error, so delivery is not guaranteed in that case.
 
-User stops (unmarked aborts), ordinary failures such as a nonzero exit code, and shorter caller-selected timeouts are not labeled as watchdog interventions.
+User stops (unmarked aborts), ordinary failures such as a nonzero exit code, and caller-selected timeouts are not labeled as watchdog interventions.
 
 ## Recovery limit and run termination
 
@@ -75,7 +73,7 @@ A later tool round resets the count only if at least one managed call succeeds a
 
 At the limit:
 
-- New managed calls (`bash`, nested `bash` and `codemode`) for that run are blocked with the same fixed reason.
+- New managed calls (Bash without an explicit timeout and `codemode`) for that run are blocked with the same fixed reason.
 - The outer tool result gets the `WATCHDOG_RECOVERY_LIMIT` diagnostic and text, including when a code-mode script caught the interrupted child error. The original `isError` state is kept.
 - The `GenerationTask` `afterTools` hook asks a registered task (`myroam.watchdog.termination`) that completes with `{ terminate: true }`. The run ends at the tool-round boundary without another model request. The watchdog does not call `Conversation.abort()` and does not stop the session.
 
@@ -98,7 +96,7 @@ An interruption stops the call; it does not undo work that already ran. Commands
 
 ## Limits and exclusions
 
-- Long valid jobs can hit the budgets. A deadline limits waiting; it does not prove a hang. Ask for a longer Bash timeout within the 7200 s cap, or run long work where the watchdog does not apply.
+- Long valid jobs can hit the budgets. A deadline limits waiting; it does not prove a hang. Supply an explicit Bash timeout for a long job.
 - Observer folding can hide fast loops. The detector prefers a missed early interruption to a false positive. The hard limits remain independent of output activity.
 - A parent that waits forever on an unmanaged tool is outside V1.
 - Detached descendants are unverified. On Windows, the task 4 test records the shell, parent and child PIDs. It verifies that they exist before cancellation and are gone within 3 s of settlement, before the fixture's natural exit.
