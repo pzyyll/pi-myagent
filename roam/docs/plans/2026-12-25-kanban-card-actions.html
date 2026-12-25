@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="zh-CN">
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width,initial-scale=1" />
+	<title>Kanban Card Actions — Interaction Prototype</title>
+	<style>
+		:root {
+			--bg-canvas: oklch(99.14% 0 0);
+			--bg-surface: oklch(96.8% 0 0);
+			--bg-elevated: oklch(100% 0 0);
+			--bg-lane: oklch(94.85% 0 0);
+			--bg-hover: color-mix(in oklch, var(--text-primary) 8%, var(--bg-elevated));
+			--bg-active: color-mix(in oklch, var(--text-primary) 13%, var(--bg-elevated));
+			--bg-fill-secondary: oklch(93% 0 0);
+			--text-primary: oklch(17.76% 0 0);
+			--text-secondary: oklch(48.15% 0 0);
+			--text-tertiary: oklch(60% 0 0);
+			--text-info: oklch(48.15% 0.075 231.49);
+			--text-positive: oklch(44% 0.09 158.68);
+			--text-warning: oklch(48.15% 0.0971 82.36);
+			--text-negative: oklch(48.15% 0.1571 25);
+			--border-edge: oklch(17.76% 0 0 / 0.1);
+			--border-strong: oklch(17.76% 0 0 / 0.22);
+			--border-info: oklch(48.15% 0.075 231.49);
+			--shadow-popup: 0 6px 20px oklch(0% 0 0 / 0.1), 0 1px 3px oklch(0% 0 0 / 0.06);
+			--shadow-tab: 0 1px 3px oklch(0% 0 0 / 0.08);
+			color-scheme: light;
+		}
+
+		[data-theme="dark"] {
+			--bg-canvas: oklch(19% 0 0);
+			--bg-surface: oklch(22% 0 0);
+			--bg-elevated: oklch(23.5% 0 0);
+			--bg-lane: oklch(28% 0 0);
+			--bg-hover: color-mix(in oklch, var(--text-primary) 8%, var(--bg-elevated));
+			--bg-active: color-mix(in oklch, var(--text-primary) 13%, var(--bg-elevated));
+			--bg-fill-secondary: oklch(34% 0 0);
+			--text-primary: oklch(96.5% 0 0);
+			--text-secondary: oklch(72% 0 0);
+			--text-tertiary: oklch(56% 0 0);
+			--text-info: oklch(74.2% 0.077 231.49);
+			--text-positive: oklch(74.2% 0.0946 158.68);
+			--text-warning: oklch(82.81% 0.1101 82.36);
+			--text-negative: oklch(74.2% 0.1087 25);
+			--border-edge: oklch(97.31% 0 0 / 0.11);
+			--border-strong: oklch(97.31% 0 0 / 0.24);
+			--border-info: oklch(68% 0.085 231.49);
+			--shadow-popup: 0 8px 24px oklch(0% 0 0 / 0.42), 0 1px 3px oklch(0% 0 0 / 0.28);
+			--shadow-tab: 0 1px 3px oklch(0% 0 0 / 0.36);
+			color-scheme: dark;
+		}
+
+		* {
+			box-sizing: border-box;
+		}
+
+		html,
+		body {
+			margin: 0;
+			min-height: 100%;
+			background: var(--bg-canvas);
+			color: var(--text-primary);
+			font:
+				13px/1.45 system-ui,
+				-apple-system,
+				"Segoe UI",
+				"Microsoft YaHei",
+				sans-serif;
+		}
+
+		.proto-bar {
+			position: sticky;
+			top: 0;
+			z-index: 20;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 10px;
+			padding: 10px 20px;
+			background: var(--bg-surface);
+			border-bottom: 1px solid var(--border-edge);
+			font-size: 12px;
+		}
+
+		.proto-bar strong {
+			font-weight: 600;
+			margin-right: 4px;
+		}
+
+		.proto-group {
+			display: inline-flex;
+			padding: 2px;
+			border-radius: 8px;
+			background: var(--bg-lane);
+			gap: 2px;
+		}
+
+		.proto-group button {
+			border: 0;
+			background: transparent;
+			color: var(--text-secondary);
+			padding: 4px 10px;
+			border-radius: 6px;
+			font: inherit;
+			cursor: pointer;
+		}
+
+		.proto-group button[aria-pressed="true"] {
+			background: var(--bg-elevated);
+			color: var(--text-primary);
+			box-shadow: var(--shadow-tab);
+		}
+
+		.proto-note {
+			margin-left: auto;
+			color: var(--text-secondary);
+		}
+
+		.page {
+			max-width: 1180px;
+			margin: 0 auto;
+			padding: 24px 20px 44px;
+			display: flex;
+			flex-direction: column;
+			gap: 20px;
+		}
+
+		.grid {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 18px;
+			align-items: start;
+		}
+
+		@media (max-width: 960px) {
+			.grid {
+				grid-template-columns: 1fr;
+			}
+		}
+
+		.col {
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			min-width: 0;
+		}
+
+		.col-head {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			min-height: 24px;
+		}
+
+		.col-head h2 {
+			margin: 0;
+			font-size: 14px;
+			font-weight: 600;
+		}
+
+		.rec-pill {
+			padding: 2px 7px;
+			border-radius: 999px;
+			background: color-mix(in oklch, var(--border-info) 14%, transparent);
+			color: var(--text-info);
+			font-size: 11px;
+			font-weight: 600;
+		}
+
+		.col-desc {
+			margin: 0;
+			color: var(--text-secondary);
+			font-size: 12px;
+			line-height: 1.5;
+		}
+
+		.lane-frame {
+			display: flex;
+			justify-content: flex-start;
+		}
+
+		.lane {
+			width: 100%;
+			max-width: 300px;
+			padding: 10px;
+			border-radius: 12px;
+			background: var(--bg-lane);
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			transition: max-width 160ms ease;
+		}
+
+		body[data-width="narrow"] .lane {
+			max-width: 212px;
+		}
+
+		.lane-head {
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			padding: 2px 4px;
+			font-size: 12.5px;
+			font-weight: 600;
+		}
+
+		.stage-dot {
+			width: 9px;
+			height: 9px;
+			border-radius: 999px;
+			border: 1.5px solid var(--text-secondary);
+			flex: none;
+		}
+
+		.lane-count {
+			color: var(--text-secondary);
+			font-weight: 400;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.card {
+			position: relative;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			padding: 12px;
+			border: 1px solid var(--border-edge);
+			border-radius: 10px;
+			background: var(--bg-elevated);
+			cursor: grab;
+			transition:
+				background-color 140ms ease,
+				border-color 140ms ease;
+		}
+
+		.card:hover,
+		body[data-preview="hover"] .card[data-demo="true"] {
+			background: var(--bg-hover);
+			border-color: var(--border-strong);
+		}
+
+		.card.selected {
+			border-color: var(--border-info);
+		}
+
+		.card:hover.selected,
+		body[data-preview="hover"] .card.selected[data-demo="true"] {
+			border-color: var(--border-info);
+		}
+
+		.card-top {
+			position: relative;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			min-height: 22px;
+		}
+
+		.card-id {
+			font:
+				500 11.5px/1 ui-monospace,
+				SFMono-Regular,
+				Menlo,
+				monospace;
+			color: var(--text-secondary);
+			font-variant-numeric: tabular-nums;
+			flex: none;
+		}
+
+		.grow {
+			flex: 1;
+			min-width: 0;
+		}
+
+		.card-time {
+			display: inline-flex;
+			align-items: center;
+			gap: 3px;
+			font:
+				500 11.5px/1 ui-monospace,
+				SFMono-Regular,
+				Menlo,
+				monospace;
+			color: var(--text-secondary);
+			font-variant-numeric: tabular-nums;
+			transition: opacity 140ms ease;
+		}
+
+		.card-title {
+			margin: 0;
+			font-size: 13.5px;
+			font-weight: 600;
+			line-height: 1.4;
+			color: var(--text-primary);
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+			overflow-wrap: anywhere;
+		}
+
+		.card-foot {
+			position: relative;
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			min-height: 22px;
+		}
+
+		.card-signals {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			min-width: 0;
+		}
+
+		.prio-dot {
+			width: 8px;
+			height: 8px;
+			border-radius: 999px;
+			background: var(--text-warning);
+			flex: none;
+		}
+
+		.prio-dot.high {
+			background: var(--text-negative);
+		}
+
+		.eye {
+			color: var(--text-info);
+			font-size: 12px;
+			line-height: 1;
+		}
+
+		.owner {
+			font-size: 11.5px;
+			color: var(--text-secondary);
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.card-stats {
+			margin-left: auto;
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			font-size: 11.5px;
+			color: var(--text-secondary);
+			font-variant-numeric: tabular-nums;
+			white-space: nowrap;
+			transition: opacity 140ms ease;
+		}
+
+		/* Icon buttons */
+		.act-btn {
+			width: 22px;
+			height: 22px;
+			border: 0;
+			border-radius: 5px;
+			background: transparent;
+			color: var(--text-secondary);
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			padding: 0;
+			cursor: pointer;
+			flex: none;
+		}
+
+		.act-btn:hover:not(:disabled) {
+			background: color-mix(in oklch, var(--text-primary) 10%, transparent);
+			color: var(--text-primary);
+		}
+
+		.act-btn:active:not(:disabled) {
+			background: color-mix(in oklch, var(--text-primary) 16%, transparent);
+		}
+
+		.act-btn:disabled {
+			opacity: 0.32;
+			cursor: default;
+		}
+
+		.act-btn svg {
+			width: 14px;
+			height: 14px;
+		}
+
+		/* Option A: Top-right compact pill swap */
+		.actions-top {
+			position: absolute;
+			right: -2px;
+			top: 50%;
+			transform: translateY(-50%);
+			display: inline-flex;
+			align-items: center;
+			gap: 1px;
+			padding: 1px 2px;
+			border: 1px solid var(--border-edge);
+			border-radius: 7px;
+			background: var(--bg-elevated);
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 140ms ease;
+		}
+
+		.actions-top .sep {
+			width: 1px;
+			height: 12px;
+			margin: 0 2px;
+			background: var(--border-edge);
+		}
+
+		.opt-a .card:hover .card-time,
+		.opt-a .card:focus-within .card-time,
+		body[data-preview="hover"] .opt-a .card[data-demo="true"] .card-time {
+			opacity: 0;
+		}
+
+		.opt-a .card:hover .actions-top,
+		.opt-a .card:focus-within .actions-top,
+		body[data-preview="hover"] .opt-a .card[data-demo="true"] .actions-top {
+			opacity: 1;
+			pointer-events: auto;
+		}
+
+		/* Option B: Footer right crossfade */
+		.actions-foot {
+			position: absolute;
+			right: -2px;
+			top: 50%;
+			transform: translateY(-50%);
+			display: inline-flex;
+			align-items: center;
+			gap: 1px;
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 140ms ease;
+		}
+
+		.opt-b .card:hover .card-stats,
+		.opt-b .card:focus-within .card-stats,
+		body[data-preview="hover"] .opt-b .card[data-demo="true"] .card-stats {
+			opacity: 0;
+		}
+
+		.opt-b .card:hover .actions-foot,
+		.opt-b .card:focus-within .actions-foot,
+		body[data-preview="hover"] .opt-b .card[data-demo="true"] .actions-foot {
+			opacity: 1;
+			pointer-events: auto;
+		}
+
+		/* Option C: Single ⋯ menu button */
+		.more-btn {
+			position: absolute;
+			right: -2px;
+			top: 50%;
+			transform: translateY(-50%);
+			opacity: 0;
+			pointer-events: none;
+			border: 1px solid var(--border-edge);
+			background: var(--bg-elevated);
+			border-radius: 6px;
+			width: 24px;
+			height: 22px;
+			transition: opacity 140ms ease;
+		}
+
+		.opt-c .card:hover .card-time,
+		.opt-c .card:focus-within .card-time,
+		.opt-c .card[data-menu-open="true"] .card-time,
+		body[data-preview="hover"] .opt-c .card[data-demo="true"] .card-time {
+			opacity: 0;
+		}
+
+		.opt-c .card:hover .more-btn,
+		.opt-c .card:focus-within .more-btn,
+		.opt-c .card[data-menu-open="true"] .more-btn,
+		body[data-preview="hover"] .opt-c .card[data-demo="true"] .more-btn {
+			opacity: 1;
+			pointer-events: auto;
+		}
+
+		.menu {
+			position: absolute;
+			top: calc(100% + 4px);
+			right: 0;
+			z-index: 10;
+			min-width: 148px;
+			padding: 4px;
+			border: 1px solid var(--border-edge);
+			border-radius: 9px;
+			background: var(--bg-elevated);
+			box-shadow: var(--shadow-popup);
+			display: none;
+			flex-direction: column;
+			gap: 1px;
+		}
+
+		.card[data-menu-open="true"] .menu {
+			display: flex;
+		}
+
+		.menu button {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			width: 100%;
+			padding: 6px 8px;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--text-primary);
+			font: inherit;
+			font-size: 12px;
+			text-align: left;
+			cursor: pointer;
+		}
+
+		.menu button:hover:not(:disabled) {
+			background: var(--bg-hover);
+		}
+
+		.menu button:disabled {
+			opacity: 0.4;
+			cursor: default;
+		}
+
+		.menu .m-sep {
+			height: 1px;
+			margin: 3px 4px;
+			background: var(--border-edge);
+		}
+
+		.pros {
+			margin: 0;
+			padding-left: 16px;
+			color: var(--text-secondary);
+			font-size: 12px;
+			line-height: 1.55;
+		}
+
+		.pros b {
+			color: var(--text-primary);
+			font-weight: 600;
+		}
+
+		.bonus-note {
+			padding: 12px 14px;
+			border: 1px solid var(--border-edge);
+			border-radius: 10px;
+			background: var(--bg-surface);
+			font-size: 12px;
+			line-height: 1.55;
+			color: var(--text-secondary);
+		}
+
+		.bonus-note b {
+			color: var(--text-primary);
+		}
+
+		.toast {
+			position: fixed;
+			bottom: 18px;
+			left: 50%;
+			transform: translateX(-50%);
+			padding: 7px 14px;
+			border-radius: 999px;
+			background: var(--text-primary);
+			color: var(--bg-canvas);
+			font-size: 12px;
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 160ms ease;
+		}
+
+		.toast.show {
+			opacity: 1;
+		}
+	</style>
+
+	<body data-preview="hover" data-width="normal">
+		<div class="proto-bar">
+			<strong>Kanban 卡片操作按钮原型对比</strong>
+			<div class="proto-group" role="group" aria-label="State">
+				<button type="button" data-set-preview="hover" aria-pressed="true">展示 Hover 态</button>
+				<button type="button" data-set-preview="rest" aria-pressed="false">常态（鼠标移入查看）</button>
+			</div>
+			<div class="proto-group" role="group" aria-label="Width">
+				<button type="button" data-set-width="normal" aria-pressed="true">常规列宽</button>
+				<button type="button" data-set-width="narrow" aria-pressed="false">窄列 212px</button>
+			</div>
+			<div class="proto-group" role="group" aria-label="Theme">
+				<button type="button" data-set-theme="light" aria-pressed="true">浅色</button>
+				<button type="button" data-set-theme="dark" aria-pressed="false">深色</button>
+			</div>
+			<span class="proto-note">使用截图中的真实任务 · #01 与 #02 均可直接 Hover / 点击测试</span>
+		</div>
+
+		<main class="page">
+			<div class="grid">
+				<!-- OPTION A -->
+				<section class="col opt-a">
+					<div class="col-head">
+						<h2>方案 A：右上角原位胶囊</h2>
+						<span class="rec-pill">推荐</span>
+					</div>
+					<p class="col-desc">
+						Hover 或键盘聚焦时，右上角耗时淡出，同位置出现紧凑 <code>&lt; &gt; | ↑ ↓</code> 胶囊；底部状态与
+						<code>✓ 0/2</code> 永远清晰无遮挡。
+					</p>
+					<div class="lane-frame">
+						<div class="lane">
+							<div class="lane-head">
+								<span class="stage-dot"></span><span>To do</span><span class="lane-count">2</span>
+							</div>
+
+							<article class="card selected" data-demo="true" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#01</span>
+									<span class="grow"></span>
+									<span class="card-time">◷ 57m</span>
+									<div class="actions-top" role="toolbar" aria-label="Move task">
+										<button class="act-btn" disabled title="Previous stage" aria-label="Previous stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M10 3.5 5.5 8 10 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" title="Next stage" aria-label="Next stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M6 3.5 10.5 8 6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<span class="sep" aria-hidden="true"></span>
+										<button class="act-btn" disabled title="Move up" aria-label="Move up">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+										<button class="act-btn" title="Move down" aria-label="Move down">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 3.5v9M4.5 9 8 12.5 11.5 9"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+									</div>
+								</div>
+								<h4 class="card-title">Add TaskSettings toolMode and persist per session</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot"></span>
+										<span class="eye" title="Needs review">◉</span>
+									</div>
+									<div class="card-stats">✓ 0/2</div>
+								</div>
+							</article>
+
+							<article class="card" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#02</span>
+									<span class="grow"></span>
+									<div class="actions-top" role="toolbar" aria-label="Move task">
+										<button class="act-btn" disabled title="Previous stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M10 3.5 5.5 8 10 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" title="Next stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M6 3.5 10.5 8 6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<span class="sep" aria-hidden="true"></span>
+										<button class="act-btn" title="Move up">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+										<button class="act-btn" disabled title="Move down">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 3.5v9M4.5 9 8 12.5 11.5 9"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+									</div>
+								</div>
+								<h4 class="card-title">Implement direct/codemode tool dispatch</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot high"></span>
+										<span class="owner">Julian</span>
+									</div>
+									<div class="card-stats">✓ 1/2</div>
+								</div>
+							</article>
+						</div>
+					</div>
+					<ul class="pros">
+						<li><b>零遮挡、零抖动：</b>不碰标题、不盖 <code>✓ 0/2</code>，窄列 212px 依然单行整齐。</li>
+						<li><b>1 步直达 + 零破坏：</b>保留全部 4 个直接按钮与 <code>aria-label</code>，兼容现有测试。</li>
+						<li><b>分组清晰：</b>细竖线区分“跨列 <code>&lt; &gt;</code>”和“排序 <code>↑ ↓</code>”。</li>
+					</ul>
+				</section>
+
+				<!-- OPTION B -->
+				<section class="col opt-b">
+					<div class="col-head">
+						<h2>方案 B：底栏原位交叉淡出</h2>
+					</div>
+					<p class="col-desc">
+						保持在底栏右侧，Hover 时先把 <code>✓ 0/2</code> 完全淡出，再同高度淡入
+						<code>&lt; &gt; ↑ ↓</code>，不再向上压住标题。
+					</p>
+					<div class="lane-frame">
+						<div class="lane">
+							<div class="lane-head">
+								<span class="stage-dot"></span><span>To do</span><span class="lane-count">2</span>
+							</div>
+
+							<article class="card selected" data-demo="true" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#01</span>
+									<span class="grow"></span>
+									<span class="card-time">◷ 57m</span>
+								</div>
+								<h4 class="card-title">Add TaskSettings toolMode and persist per session</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot"></span>
+										<span class="eye" title="Needs review">◉</span>
+									</div>
+									<div class="card-stats">✓ 0/2</div>
+									<div class="actions-foot" role="toolbar" aria-label="Move task">
+										<button class="act-btn" disabled title="Previous stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M10 3.5 5.5 8 10 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" title="Next stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M6 3.5 10.5 8 6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" disabled title="Move up">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+										<button class="act-btn" title="Move down">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 3.5v9M4.5 9 8 12.5 11.5 9"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+									</div>
+								</div>
+							</article>
+
+							<article class="card" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#02</span>
+								</div>
+								<h4 class="card-title">Implement direct/codemode tool dispatch</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot high"></span>
+										<span class="owner">Julian</span>
+									</div>
+									<div class="card-stats">✓ 1/2</div>
+									<div class="actions-foot" role="toolbar" aria-label="Move task">
+										<button class="act-btn" disabled title="Previous stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M10 3.5 5.5 8 10 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" title="Next stage">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path d="M6 3.5 10.5 8 6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+											</svg>
+										</button>
+										<button class="act-btn" title="Move up">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+										<button class="act-btn" disabled title="Move down">
+											<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7">
+												<path
+													d="M8 3.5v9M4.5 9 8 12.5 11.5 9"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												/>
+											</svg>
+										</button>
+									</div>
+								</div>
+							</article>
+						</div>
+					</div>
+					<ul class="pros">
+						<li><b>改动最小：</b>几乎只改 CSS，保留原有底栏位置心智。</li>
+						<li>
+							<b>缺点：</b>Hover 时看不到步骤数 <code>✓ 0/2</code>；窄列下左侧有执行者名称（见 #02）仍会偏紧。
+						</li>
+					</ul>
+				</section>
+
+				<!-- OPTION C -->
+				<section class="col opt-c">
+					<div class="col-head">
+						<h2>方案 C：右上角 <code>⋯</code> 菜单</h2>
+					</div>
+					<p class="col-desc">
+						Hover 时右上角只出现一个 <code>⋯</code> 按钮，点击展开操作菜单；卡片表面最干净，可扩展后续动作。
+					</p>
+					<div class="lane-frame">
+						<div class="lane">
+							<div class="lane-head">
+								<span class="stage-dot"></span><span>To do</span><span class="lane-count">2</span>
+							</div>
+
+							<article class="card selected" data-demo="true" data-menu-open="false" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#01</span>
+									<span class="grow"></span>
+									<span class="card-time">◷ 57m</span>
+									<button class="act-btn more-btn" type="button" aria-label="Task actions" data-menu-toggle>
+										<svg viewBox="0 0 16 16" fill="currentColor">
+											<circle cx="3.5" cy="8" r="1.3" />
+											<circle cx="8" cy="8" r="1.3" />
+											<circle cx="12.5" cy="8" r="1.3" />
+										</svg>
+									</button>
+									<div class="menu" role="menu">
+										<button type="button" disabled>← 上一阶段</button>
+										<button type="button">→ 下一阶段</button>
+										<span class="m-sep"></span>
+										<button type="button" disabled>↑ 上移</button>
+										<button type="button">↓ 下移</button>
+									</div>
+								</div>
+								<h4 class="card-title">Add TaskSettings toolMode and persist per session</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot"></span>
+										<span class="eye" title="Needs review">◉</span>
+									</div>
+									<div class="card-stats">✓ 0/2</div>
+								</div>
+							</article>
+
+							<article class="card" data-menu-open="false" tabindex="0">
+								<div class="card-top">
+									<span class="card-id">#02</span>
+									<span class="grow"></span>
+									<button class="act-btn more-btn" type="button" aria-label="Task actions" data-menu-toggle>
+										<svg viewBox="0 0 16 16" fill="currentColor">
+											<circle cx="3.5" cy="8" r="1.3" />
+											<circle cx="8" cy="8" r="1.3" />
+											<circle cx="12.5" cy="8" r="1.3" />
+										</svg>
+									</button>
+									<div class="menu" role="menu">
+										<button type="button" disabled>← 上一阶段</button>
+										<button type="button">→ 下一阶段</button>
+										<span class="m-sep"></span>
+										<button type="button">↑ 上移</button>
+										<button type="button" disabled>↓ 下移</button>
+									</div>
+								</div>
+								<h4 class="card-title">Implement direct/codemode tool dispatch</h4>
+								<div class="card-foot">
+									<div class="card-signals">
+										<span class="prio-dot high"></span>
+										<span class="owner">Julian</span>
+									</div>
+									<div class="card-stats">✓ 1/2</div>
+								</div>
+							</article>
+						</div>
+					</div>
+					<ul class="pros">
+						<li><b>极致克制：</b>任何列宽都绝不拥挤，文字标签比纯箭头更直观。</li>
+						<li>
+							<b>缺点：</b>每次快速挪卡多 1 次点击；且需同步修改 <code>views.test.tsx</code> 中直出按钮的 3
+							处断言。
+						</li>
+					</ul>
+				</section>
+			</div>
+
+			<div class="bonus-note">
+				<b>顺便发现的原图问题（确认方案后可一并修）：</b>
+				① 之前为了修接缝将 <code>.cardActions</code> 设为 <code>background: inherit</code>，但它位于透明的
+				<code>.cardFoot</code> 内，所以透底直接压在 <code>✓ 0/2</code> 上； ② 截图里标题被裁成半行（<code
+					>Add TaskSettings toolMode an</code
+				>），原因是 <code>.cardTitle</code> 使用的 Elanor <code>&lt;Button&gt;</code> 默认
+				<code>white-space: nowrap</code> / 固定高度，与 <code>-webkit-line-clamp: 2</code> 冲突。改为
+				<code>white-space: normal; block-size: auto; min-block-size: 0;</code>
+				即可正常两行换行展示。
+			</div>
+		</main>
+
+		<div class="toast" id="toast" role="status"></div>
+
+		<script>
+			const body = document.body;
+			const toast = document.getElementById("toast");
+			let timer;
+			function showToast(text) {
+				toast.textContent = text;
+				toast.classList.add("show");
+				clearTimeout(timer);
+				timer = setTimeout(() => toast.classList.remove("show"), 1300);
+			}
+
+			for (const btn of document.querySelectorAll("[data-set-preview]")) {
+				btn.addEventListener("click", () => {
+					body.dataset.preview = btn.dataset.setPreview;
+					for (const b of document.querySelectorAll("[data-set-preview]"))
+						b.setAttribute("aria-pressed", String(b === btn));
+				});
+			}
+			for (const btn of document.querySelectorAll("[data-set-width]")) {
+				btn.addEventListener("click", () => {
+					body.dataset.width = btn.dataset.setWidth;
+					for (const b of document.querySelectorAll("[data-set-width]"))
+						b.setAttribute("aria-pressed", String(b === btn));
+				});
+			}
+			for (const btn of document.querySelectorAll("[data-set-theme]")) {
+				btn.addEventListener("click", () => {
+					document.documentElement.dataset.theme = btn.dataset.setTheme;
+					for (const b of document.querySelectorAll("[data-set-theme]"))
+						b.setAttribute("aria-pressed", String(b === btn));
+				});
+			}
+			for (const btn of document.querySelectorAll("[data-menu-toggle]")) {
+				btn.addEventListener("click", (e) => {
+					e.stopPropagation();
+					const card = btn.closest(".card");
+					const next = card.dataset.menuOpen !== "true";
+					for (const c of document.querySelectorAll(".card[data-menu-open]")) c.dataset.menuOpen = "false";
+					card.dataset.menuOpen = String(next);
+				});
+			}
+			document.addEventListener("click", () => {
+				for (const c of document.querySelectorAll(".card[data-menu-open]")) c.dataset.menuOpen = "false";
+			});
+			for (const btn of document.querySelectorAll(".act-btn:not([data-menu-toggle]), .menu button")) {
+				btn.addEventListener("click", (e) => {
+					e.stopPropagation();
+					const label = btn.getAttribute("aria-label") || btn.getAttribute("title") || btn.textContent.trim();
+					showToast(`触发：${label}`);
+					const card = btn.closest(".card[data-menu-open]");
+					if (card) card.dataset.menuOpen = "false";
+				});
+			}
+		</script>
+	</body>
+</html>
