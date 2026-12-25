@@ -8,6 +8,10 @@
 - For shared Web Tools and SuperGrok behavior, use `pi-myroam` commit `83c335b` as the reference. Keep credentials, storage, UI, registration, and lifecycle in host adapters.
 - Put tests in `cli/*/tests/`, `shared/*/tests/`, or `roam/*/test/`.
 
+## Local patches
+
+- patches/ holds temporary Bun patches for Windows windowsHide fixes in @earendil-works/pi-env, pi-roam, and chord 1.11.0; see patches/README.md. Keep them through bun install until the upstream fixes are released, and remove each one once its package release includes it.
+
 ## Tools and validation
 
 - Use Bun. Install with `bun install --frozen-lockfile`. Prefer `bunx` for one-off tools.

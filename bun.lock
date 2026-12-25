@@ -94,6 +94,11 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@earendil-works/pi-env@1.11.0": "patches/@earendil-works%2Fpi-env@1.11.0.patch",
+    "@earendil-works/chord@1.11.0": "patches/@earendil-works%2Fchord@1.11.0.patch",
+    "@earendil-works/pi-roam@1.11.0": "patches/@earendil-works%2Fpi-roam@1.11.0.patch",
+  },
   "packages": {
     "@anthropic-ai/sdk": ["@anthropic-ai/sdk@0.129.0", "", { "dependencies": { "json-schema-to-ts": "^3.1.1", "standardwebhooks": "^1.0.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-MH7LB20kNpGLUpPTe2OG5XvL/KhX8HUO9XyBaFjgFk6TLS4Xjt0VPIuMKywe7POKKPslX+QxSlVok9e+8kG5Nw=="],
 

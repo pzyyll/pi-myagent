@@ -1,0 +1,37 @@
+diff --git a/dist/node/surfaces/base-process.js b/dist/node/surfaces/base-process.js
+index ba028a791c34acba4b5a30b4ed5b459927681402..3a2232cfc6509e9eeb8e4c0ecf592a1f9d75caf1 100644
+--- a/dist/node/surfaces/base-process.js
++++ b/dist/node/surfaces/base-process.js
+@@ -22,6 +22,7 @@ export async function inBaseChild(request, conditions, context) {
+             "--disable-warning=ExperimentalWarning",
+         ],
+         serialization: "advanced",
++        windowsHide: true,
+         stdio: ["ignore", "inherit", "inherit", "ipc"],
+     });
+     const kill = () => void child.kill("SIGKILL");
+diff --git a/dist/node/tui/actions.js b/dist/node/tui/actions.js
+index 983c7bd222ec78c7603512f414195eac48fe18d4..70bce2806f0dca06ed68b771a3f7499b265e23fa 100644
+--- a/dist/node/tui/actions.js
++++ b/dist/node/tui/actions.js
+@@ -188,7 +188,7 @@ export function openerCommand(url, platform = process.platform) {
+ async function platformOpener(url) {
+     const [command, args] = openerCommand(url);
+     // The root as its directory: no opener needs the launcher's (a WSL path too long for explorer.exe, pi #11592).
+-    spawn(command, args, { stdio: "ignore", detached: true, cwd: "/", shell: false })
++    spawn(command, args, { stdio: "ignore", detached: true, cwd: "/", shell: false, windowsHide: true })
+         .on("error", () => { })
+         .unref();
+ }
+diff --git a/dist/node/workers/process.js b/dist/node/workers/process.js
+index d6e91a8ec543cb64f65096a3a3fb63be22ba9dd1..d12c0c5ebaa98302abf566351d571fe11fc66de5 100644
+--- a/dist/node/workers/process.js
++++ b/dist/node/workers/process.js
+@@ -25,6 +25,7 @@ export class WorkerProcess {
+             env: { ...process.env, ...options.env },
+             execArgv: [...(options.execArgv ?? [])],
+             detached: true,
++            windowsHide: true,
+             serialization: "advanced",
+             stdio: ["ignore", "pipe", "pipe", "ipc"],
+         });

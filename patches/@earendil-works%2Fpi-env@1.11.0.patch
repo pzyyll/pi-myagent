@@ -1,0 +1,35 @@
+diff --git a/dist/connection.js b/dist/connection.js
+index eb1ca601fd0eb7ab66abed292e60fb09d672415d..1148a9c1e55dfec6d4922df4dc2bc2bb36035465 100644
+--- a/dist/connection.js
++++ b/dist/connection.js
+@@ -450,7 +450,7 @@ function spawnTransport(command, token, events, ready) {
+     const [program, ...args] = command;
+     if (program === undefined)
+         throw new RemoteError({ code: "spawn_error", message: "No daemon command" });
+-    const child = spawn(program, [...args, "serve", "--token", token], { stdio: ["pipe", "pipe", "pipe"] });
++    const child = spawn(program, [...args, "serve", "--token", token], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+     child.once("error", (error) => events.end(ready()
+         ? lost("pi-env connection lost")
+         : new RemoteError({ code: "spawn_error", message: error.message, lost: true })));
+diff --git a/dist/ssh.js b/dist/ssh.js
+index e0e7541b40f066d881de1a8f6a5f395280ab07af..d32befe4d4fac8d9a0ec9e1e08e728e935248e44 100644
+--- a/dist/ssh.js
++++ b/dist/ssh.js
+@@ -116,7 +116,7 @@ function runSsh(target, command, options = {}) {
+         if (signal?.aborted)
+             return reject(stopped(target, ""));
+         const args = options.args ?? sshArguments(target);
+-        const child = spawn(target.ssh ?? "ssh", [...args, command], { stdio: ["pipe", "pipe", "pipe"] });
++        const child = spawn(target.ssh ?? "ssh", [...args, command], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+         const timeoutMs = options.timeoutMs ?? SSH_TIMEOUT_MS;
+         // Why ssh was stopped, told once it exited.
+         let failure;
+@@ -184,7 +184,7 @@ export async function scanHostKey(target) {
+         if (lines.length === 0)
+             throw new Error(`No host key received from ${target.host}`);
+         const fingerprints = await new Promise((resolve, reject) => {
+-            const child = spawn("ssh-keygen", ["-lf", scanned], { stdio: ["ignore", "pipe", "pipe"] });
++            const child = spawn("ssh-keygen", ["-lf", scanned], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+             let output = "";
+             child.stdout.on("data", (chunk) => {
+                 output += chunk.toString("utf8");
