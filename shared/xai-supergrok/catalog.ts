@@ -21,6 +21,19 @@ export type ThinkingLevelMap = {
 	xhigh: string | null;
 };
 
+/** The thinking levels a model offers, matching pi-ai's getSupportedThinkingLevels. */
+export function supportedThinkingLevels(
+	reasoning: boolean,
+	map: Partial<ThinkingLevelMap> | undefined,
+): Array<keyof ThinkingLevelMap> {
+	if (!reasoning) return ["off"];
+	return (["off", "minimal", "low", "medium", "high", "xhigh"] as const).filter((level) => {
+		const mapped = map?.[level];
+		if (mapped === null) return false;
+		return true;
+	});
+}
+
 /** Serializable model entry cached on OAuth credentials. */
 export interface CatalogModel {
 	id: string;

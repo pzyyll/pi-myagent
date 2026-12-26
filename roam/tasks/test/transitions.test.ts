@@ -573,13 +573,68 @@ describe("applyCommand: control requests", () => {
 		h.commit({ kind: "update", task: a.id, stage: "in_progress" }, { now: 1000 });
 		h.commit({ kind: "update", task: b.id, stage: "in_progress" }, { now: 1000 });
 		const treePause = request(h, "pause");
+		assert.equal(Object.hasOwn(h.tree.events.at(-1)!, "task"), false, "whole-plan request omits task");
 		h.commit({ kind: "decide-control", request: treePause, decision: "acknowledge" }, { actor: AGENT, now: 2000 });
+		assert.equal(Object.hasOwn(h.tree.events.at(-1)!, "task"), false, "whole-plan acknowledge omits task");
 		assert.equal(h.tree.tasks.find((t) => t.id === a.id)!.execution, "paused");
 		assert.equal(h.tree.tasks.find((t) => t.id === b.id)!.execution, "paused");
 		const treeResume = request(h, "resume");
 		h.commit({ kind: "decide-control", request: treeResume, decision: "acknowledge" }, { actor: AGENT, now: 3000 });
+		assert.equal(Object.hasOwn(h.tree.events.at(-1)!, "task"), false, "whole-plan resume acknowledge omits task");
 		assert.equal(h.tree.tasks.find((t) => t.id === a.id)!.execution, "normal");
 		assert.equal(h.tree.tasks.find((t) => t.id === b.id)!.execution, "normal");
+		const treeReject = request(h, "pause");
+		h.commit(
+			{ kind: "decide-control", request: treeReject, decision: "reject", note: "not now" },
+			{ actor: AGENT, now: 4000 },
+		);
+		assert.equal(Object.hasOwn(h.tree.events.at(-1)!, "task"), false, "whole-plan rejection omits task");
+	});
+});
+
+describe("applyCommand: review sign-off and waiting", () => {
+	it("turns on human sign-off when entering or creating in Review, keeps it when leaving, and clears it only outside Review", () => {
+		const h = new Harness(1000);
+		const created = createTask(h, { stage: "review", requiresReview: false });
+		assert.equal(created.requiresReview, true, "creating in Review implies human sign-off");
+		assert.equal(h.refuse({ kind: "update", task: created.id, requiresReview: false }).key, "reviewLocked");
+
+		const moved = createTask(h, { stage: "in_progress" });
+		const into = h.commit({ kind: "move", task: moved.id, stage: "review" });
+		assert.equal(into.tree.tasks.find((task) => task.id === moved.id)!.requiresReview, true);
+		assert.ok(into.tree.events.at(-1)!.fields?.includes("requiresReview"), "the move records the new sign-off");
+		const back = h.commit({ kind: "move", task: moved.id, stage: "in_progress" });
+		assert.equal(
+			back.tree.tasks.find((task) => task.id === moved.id)!.requiresReview,
+			true,
+			"leaving Review keeps the sign-off",
+		);
+
+		const updated = createTask(h, { stage: "todo" });
+		const entered = h.commit({ kind: "update", task: updated.id, stage: "review" });
+		assert.equal(entered.tree.tasks.find((task) => task.id === updated.id)!.requiresReview, true);
+		assert.ok(entered.tree.events.at(-1)!.fields?.includes("requiresReview"));
+		const cleared = h.commit({ kind: "update", task: updated.id, stage: "in_progress", requiresReview: false });
+		assert.equal(cleared.tree.tasks.find((task) => task.id === updated.id)!.requiresReview, false);
+
+		const agentRefused = h.refuse(
+			{ kind: "update", task: created.id, stage: "done", requiresReview: false },
+			{ actor: AGENT },
+		);
+		assert.equal(agentRefused.key, "reviewCannotClear");
+	});
+
+	it("keeps Review and Blocked separate in both directions", () => {
+		const h = new Harness(1000);
+		const review = createTask(h, { stage: "review" });
+		assert.equal(h.refuse({ kind: "update", task: review.id, blockReason: "waiting" }).key, "reviewCannotBlock");
+		const active = createTask(h, { stage: "in_progress" });
+		h.commit({ kind: "update", task: active.id, blockReason: "waiting on API" });
+		assert.equal(h.refuse({ kind: "move", task: active.id, stage: "review" }).key, "reviewCannotBlock");
+		assert.equal(h.refuse({ kind: "update", task: active.id, stage: "review" }).key, "reviewCannotBlock");
+		h.commit({ kind: "update", task: active.id, blockReason: "" });
+		const entered = h.commit({ kind: "move", task: active.id, stage: "review" });
+		assert.equal(entered.tree.tasks.find((task) => task.id === active.id)!.requiresReview, true);
 	});
 });
 

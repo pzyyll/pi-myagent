@@ -24,8 +24,10 @@ import { useEffect, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import { type Command, type CommandId, STAGES, type TaskId, TasksBoard, type TasksSnapshot } from "../contract.ts";
 import { measureTree } from "../domain/progress.ts";
+import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
 import { Kanban } from "./Kanban.tsx";
+import { PlanControl } from "./PlanControl.tsx";
 import { List } from "./List.tsx";
 import {
 	type BoardPlain,
@@ -112,7 +114,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const measure = measureTree(tree);
 	const tasks = filterTasks(tree, filter);
 	const events = filterEvents(tree, filter, numbers);
-	const waiting = tree.tasks.filter((task) => !task.archived && task.stage === "review").length;
+	const waiting = pendingReviewCount(tree.tasks);
 	const activeCount = tree.tasks.filter(
 		(task) => !task.archived && task.stage === "in_progress" && task.execution === "normal",
 	).length;
@@ -182,7 +184,33 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		await controlAction.run((ctx) => plain.execute({ command }, ctx));
 	};
 	const actionError = controlAction.error;
+	const planControlAction: "pause" | "resume" = pendingTreeRequest?.action ?? (hasPaused ? "resume" : "pause");
+	const planControl =
+		pendingTreeRequest === undefined && !hasActive && !hasPaused ? undefined : (
+			<PlanControl
+				action={planControlAction}
+				busy={controlAction.pending}
+				onRequest={(action) => void requestTreeControl(action)}
+				pending={pendingTreeRequest !== undefined}
+			/>
+		);
 	const detailTask = detail?.kind === "task" ? tree.tasks.find((task) => task.id === detail.id) : null;
+	const showingDetail = detail !== null && detailTask !== undefined;
+	if (showingDetail) {
+		return (
+			<div className={`${styles.panel} ${styles.panelDetail}`} data-tasks-panel="">
+				<TaskDetails
+					key={detail.kind === "new" ? "new" : detail.id}
+					measure={measure}
+					numbers={numbers}
+					onClose={() => setDetail(null)}
+					plain={plain}
+					task={detailTask}
+					tree={tree}
+				/>
+			</div>
+		);
+	}
 	const showSummaryBar = !(view === "timeline" && timelineMode === "tree");
 	const summary =
 		view === "timeline"
@@ -218,7 +246,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					{t("newTask")}
 				</Button>
 			</header>
-			<ProgressBar measure={measure} showBar={showSummaryBar} waiting={waiting} />
+			<ProgressBar control={planControl} measure={measure} showBar={showSummaryBar} waiting={waiting} />
 			<div className={styles.tools} data-tasks-toolbar="">
 				<SegmentedControl.Root<View>
 					aria-label={t("viewsLabel")}
@@ -229,12 +257,12 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					}}
 					value={[view]}
 				>
-					<SegmentedControl.Item value="kanban">
+					<SegmentedControl.Item value="timeline">
 						<span className={styles.tabLabel}>
 							<span aria-hidden="true" className={styles.tabIcon}>
-								<ViewColumn2Icon />
+								<HistoryIcon />
 							</span>
-							{t("viewKanban")}
+							{t("viewTimeline")}
 						</span>
 					</SegmentedControl.Item>
 					<SegmentedControl.Item value="list">
@@ -245,12 +273,12 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 							{t("viewList")}
 						</span>
 					</SegmentedControl.Item>
-					<SegmentedControl.Item value="timeline">
+					<SegmentedControl.Item value="kanban">
 						<span className={styles.tabLabel}>
 							<span aria-hidden="true" className={styles.tabIcon}>
-								<HistoryIcon />
+								<ViewColumn2Icon />
 							</span>
-							{t("viewTimeline")}
+							{t("viewKanban")}
 						</span>
 					</SegmentedControl.Item>
 				</SegmentedControl.Root>
@@ -465,59 +493,12 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						value={String(staleMinutes)}
 					/>
 				</span>
-				{pendingTreeRequest === undefined && !hasActive && !hasPaused ? null : (
-					<span className={styles.footerPlan} data-tasks-plan-control="">
-						{pendingTreeRequest === undefined ? (
-							hasPaused ? (
-								<Button
-									density="compact"
-									disabled={controlAction.pending}
-									hierarchy="tertiary"
-									onClick={() => void requestTreeControl("resume")}
-									title={t("pauseHint")}
-									type="button"
-								>
-									{t("resumePlan")}
-								</Button>
-							) : (
-								<Button
-									density="compact"
-									disabled={controlAction.pending}
-									hierarchy="tertiary"
-									onClick={() => void requestTreeControl("pause")}
-									title={t("pauseHint")}
-									type="button"
-								>
-									{t("pausePlan")}
-								</Button>
-							)
-						) : (
-							<span
-								className={styles.pendingRequest}
-								data-control-pending={pendingTreeRequest.action}
-								role="status"
-							>
-								{pendingTreeRequest.action === "pause" ? t("pausePending") : t("resumePending")}
-							</span>
-						)}
-					</span>
-				)}
 				<div className={styles.grow} />
 				<span className={styles.synced} data-tasks-synced="">
 					<span aria-hidden="true" className={styles.syncedDot} />
 					<span>{t("synced")}</span>
 				</span>
 			</footer>
-			{detail === null || detailTask === undefined ? null : (
-				<TaskDetails
-					key={detail.kind === "new" ? "new" : detail.id}
-					numbers={numbers}
-					onClose={() => setDetail(null)}
-					plain={plain}
-					task={detailTask}
-					tree={tree}
-				/>
-			)}
 		</div>
 	);
 }

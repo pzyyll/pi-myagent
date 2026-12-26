@@ -3,4 +3,14 @@
 #MISE dir="{{config_root}}"
 set -euo pipefail
 
-node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/page --test --test-timeout=120000 --test-force-exit "roam/*/test/*.test.tsx"
+# Windows ships Chromium-based Edge; use it when no Chrome/Chromium was named.
+if [ -z "${CHROMIUM_BIN:-}" ]; then
+	for edge in "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "/c/Program Files/Microsoft/Edge/Application/msedge.exe"; do
+		if [ -x "$edge" ]; then
+			export CHROMIUM_BIN="$(cygpath -m "$edge" 2>/dev/null || printf '%s' "$edge")"
+			break
+		fi
+	done
+fi
+
+node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit "test/pages/*.test.tsx"

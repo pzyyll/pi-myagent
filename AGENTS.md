@@ -10,7 +10,7 @@
 
 ## Local patches
 
-- patches/ holds temporary Bun patches for Windows windowsHide fixes in @earendil-works/pi-env, pi-roam, and chord 1.11.0; see patches/README.md. Keep them through bun install until the upstream fixes are released, and remove each one once its package release includes it.
+- patches/ holds temporary Bun patches for the remaining Windows windowsHide fixes in @earendil-works/pi-roam and @earendil-works/chord 1.12.0; see patches/README.md. Keep them through bun install until the upstream fixes are released, and remove each one once its package release includes it.
 
 ## Tools and validation
 

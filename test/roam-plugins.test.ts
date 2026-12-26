@@ -17,9 +17,11 @@ it("discovers every Roam plugin from the repository root", async () => {
 			.map((row) => row.manifest!.name)
 			.sort();
 		assert.deepEqual(names, [
+			"myroam.auto-session-name",
 			"myroam.ext-prompts",
 			"myroam.ext-status",
 			"myroam.ext-theme",
+			"myroam.my-agent-setting",
 			"myroam.newapi",
 			"myroam.supergrok",
 			"myroam.tasks",

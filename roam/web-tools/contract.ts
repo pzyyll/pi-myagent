@@ -5,6 +5,7 @@
 import { bool, editor, type IdOf, method, nul, obj, str, viewer } from "@earendil-works/pi-roam/v1";
 import { AttemptId, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { MyAgent } from "../my-agent-setting/contract.ts";
 import { messages } from "./messages.ts";
 import { webToolsPlugin } from "./plugin.ts";
 
@@ -29,6 +30,7 @@ export const API_KEY_METHOD = "api_key";
  * agents read neither and can neither change the endpoint nor see the key.
  */
 export const WebToolsSettingsKind = webToolsPlugin.thing("settings", {
+	implements: MyAgent,
 	version: 1,
 	state: { baseUrl: str(), signedIn: bool() },
 	methods: {

@@ -262,6 +262,37 @@ it("maps the other version 1 settings values unchanged", () => {
 	});
 });
 
+it("adds the sign-off requirement to Review tasks when migrating a version 3 boards document", () => {
+	const v3 = {
+		active: "main",
+		trees: {
+			main: {
+				id: "main",
+				title: "Plan",
+				revision: 2,
+				tasks: [
+					{ id: "a", title: "Reviewing", stage: "review", requiresReview: false },
+					{ id: "b", title: "Doing", stage: "in_progress", requiresReview: false },
+					{ id: "c", title: "Done", stage: "done", requiresReview: true },
+				],
+				events: [],
+				comments: [],
+				controlRequests: [],
+				receipts: [],
+			},
+		},
+	};
+	const migrated = migrateBoards(v3, 3);
+	assert.deepEqual(
+		migrated.trees.main?.tasks.map((task) => [task.id, task.requiresReview]),
+		[
+			["a", true],
+			["b", false],
+			["c", true],
+		],
+	);
+});
+
 it("drops the old settings from a version 2 boards document too", () => {
 	const v2 = {
 		active: "main",

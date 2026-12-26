@@ -14,7 +14,6 @@ import {
 	HistoryIcon,
 	useAction,
 	useMessages,
-	VisibilityIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { useRef, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
@@ -29,6 +28,7 @@ import {
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
+import { ReviewMark } from "./ReviewMark.tsx";
 import { StageGlyph } from "./StageGlyph.tsx";
 import styles from "./tasks.module.css";
 
@@ -213,28 +213,6 @@ function PriorityDot({ priority }: { readonly priority: Task["priority"] }) {
 			<Tooltip.Portal>
 				<Tooltip.Positioner side="top">
 					<Tooltip.Popup data-tasks-priority-tip="" role="tooltip">
-						{label}
-					</Tooltip.Popup>
-				</Tooltip.Positioner>
-			</Tooltip.Portal>
-		</Tooltip.Root>
-	);
-}
-
-function ReviewMark() {
-	const { t } = useMessages(messages);
-	const label = t("reviewBadge");
-	return (
-		<Tooltip.Root disableHoverablePopup>
-			<Tooltip.Trigger
-				delay={0}
-				render={<span aria-label={label} className={styles.cardReviewMark} data-badge="review" role="img" />}
-			>
-				<VisibilityIcon aria-hidden="true" className={styles.inlineIcon} />
-			</Tooltip.Trigger>
-			<Tooltip.Portal>
-				<Tooltip.Positioner side="top">
-					<Tooltip.Popup data-tasks-review-tip="" role="tooltip">
 						{label}
 					</Tooltip.Popup>
 				</Tooltip.Positioner>

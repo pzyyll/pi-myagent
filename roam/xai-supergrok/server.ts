@@ -49,6 +49,8 @@ import {
 	fetchModelsCatalogDetailed,
 	isCatalogModel,
 	peekJwtUserId,
+	supportedThinkingLevels,
+	thinkingLevelMapForCatalog,
 } from "../../shared/xai-supergrok/catalog.ts";
 import { AccountRowSchema, CatalogSchema, GrokAccountKind, SUPERGROK_PROVIDER } from "./contract.ts";
 import {
@@ -294,6 +296,7 @@ function modelInfo(entry: CatalogModel): ModelInfo {
 		model: entry.id as ModelId,
 		name: entry.name,
 		reasoning: entry.reasoning,
+		thinkingLevels: supportedThinkingLevels(entry.reasoning, thinkingLevelMapForCatalog(entry)),
 		contextWindow: entry.contextWindow,
 		cost: { ...entry.cost },
 	};

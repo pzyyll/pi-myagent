@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.my-agent-setting",
+	"version": "0.1.0",
+	"title": "My Agent Setting",
+	"description": "Groups this suite's settings things under one heading, My Agent Setting, in a place's Settings.",
+	"icon": "shapes"
+}

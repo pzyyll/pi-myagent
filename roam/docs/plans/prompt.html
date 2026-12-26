@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Task Detail (Embedded Pane) — #04 Tasks Mini 进度条</title>
+		<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+		<script id="tailwind-config">
+			/** @type {import('tailwindcss').Config} */
+			globalThis.tailwind = globalThis.tailwind || {};
+			globalThis.tailwind.config = {
+				darkMode: "class",
+				theme: {
+					extend: {
+						colors: {
+							success: "#15803D",
+							"on-success": "#FFFFFF",
+							"success-container": "#DCFCE7",
+							"on-success-container": "#14532D",
+							warning: "#B45309",
+							"on-warning": "#FFFFFF",
+							"warning-container": "#FEF3C7",
+							"on-warning-container": "#78350F",
+							"light-primary": "#004352",
+							"light-on-primary": "#FFFFFF",
+							"light-primary-container": "#0F5C6E",
+							"light-on-primary-container": "#FFFFFF",
+							"light-secondary": "#4B626A",
+							"light-on-secondary": "#FFFFFF",
+							"light-secondary-container": "#CEE7F0",
+							"light-on-secondary-container": "#1D343B",
+							"light-tertiary": "#5C3305",
+							"light-on-tertiary": "#FFFFFF",
+							"light-tertiary-container": "#FFDCC1",
+							"light-on-tertiary-container": "#4C2700",
+							"light-error": "#BA1A1A",
+							"light-on-error": "#FFFFFF",
+							"light-error-container": "#FFDAD6",
+							"light-on-error-container": "#93000A",
+							"light-background": "#F8F9FB",
+							"light-on-background": "#191C1D",
+							"light-surface": "#F8F9FB",
+							"light-surface-dim": "#D8DADC",
+							"light-surface-bright": "#FFFFFF",
+							"light-surface-container-lowest": "#FFFFFF",
+							"light-surface-container-low": "#F2F4F5",
+							"light-surface-container": "#ECEEEF",
+							"light-surface-container-high": "#E7E8EA",
+							"light-surface-container-highest": "#E1E3E4",
+							"light-on-surface": "#191C1D",
+							"light-surface-variant": "#DBE4E8",
+							"light-on-surface-variant": "#40484B",
+							"light-outline": "#70787C",
+							"light-outline-variant": "#D5DCE0",
+							"light-inverse-surface": "#2E3132",
+							"light-inverse-on-surface": "#EFF1F2",
+							"light-inverse-primary": "#90D0E5",
+							"dark-primary": "#90D0E5",
+							"dark-on-primary": "#003642",
+							"dark-primary-container": "#0F5C6E",
+							"dark-on-primary-container": "#DBF5FF",
+							"dark-secondary": "#B2CAD3",
+							"dark-on-secondary": "#1D343B",
+							"dark-secondary-container": "#364C54",
+							"dark-on-secondary-container": "#CEE7F0",
+							"dark-tertiary": "#FAB981",
+							"dark-on-tertiary": "#4C2700",
+							"dark-tertiary-container": "#78491B",
+							"dark-on-tertiary-container": "#FFDCC1",
+							"dark-error": "#FFB4AB",
+							"dark-on-error": "#690005",
+							"dark-error-container": "#93000A",
+							"dark-on-error-container": "#FFDAD6",
+							"dark-background": "#111415",
+							"dark-on-background": "#E1E3E4",
+							"dark-surface": "#111415",
+							"dark-surface-dim": "#111415",
+							"dark-surface-bright": "#363A3B",
+							"dark-surface-container-lowest": "#0B0F10",
+							"dark-surface-container-low": "#191C1D",
+							"dark-surface-container": "#1D2021",
+							"dark-surface-container-high": "#272A2C",
+							"dark-surface-container-highest": "#323536",
+							"dark-on-surface": "#E1E3E4",
+							"dark-surface-variant": "#40484B",
+							"dark-on-surface-variant": "#BFC8CC",
+							"dark-outline": "#899296",
+							"dark-outline-variant": "#40484B",
+							"dark-inverse-surface": "#E1E3E4",
+							"dark-inverse-on-surface": "#2E3132",
+							"dark-inverse-primary": "#206679",
+						},
+						borderRadius: {
+							sm: "6px",
+							DEFAULT: "8px",
+							md: "12px",
+							lg: "16px",
+							full: "9999px",
+						},
+						spacing: {
+							"gutter-xs": "4px",
+							"gutter-sm": "8px",
+							"gutter-md": "12px",
+							"gutter-lg": "16px",
+							"gutter-xl": "24px",
+							section: "32px",
+							"page-margin": "24px",
+						},
+						fontFamily: {
+							headline: ['"Alata"', "sans-serif"],
+							title: ['"Instrument Sans"', "sans-serif"],
+							body: ['"Instrument Sans"', "sans-serif"],
+							label: ['"Instrument Sans"', "sans-serif"],
+							mono: ['"Source Code Pro"', "monospace"],
+						},
+						fontSize: {
+							"headline-lg": ["24px", { lineHeight: "32px", letterSpacing: "-0.25px", fontWeight: "600" }],
+							"headline-md": ["18px", { lineHeight: "26px", letterSpacing: "-0.1px", fontWeight: "600" }],
+							"title-md": ["15px", { lineHeight: "22px", letterSpacing: "0px", fontWeight: "600" }],
+							"title-sm": ["13px", { lineHeight: "18px", letterSpacing: "0.1px", fontWeight: "600" }],
+							"body-md": ["14px", { lineHeight: "22px", letterSpacing: "0px", fontWeight: "400" }],
+							"body-sm": ["13px", { lineHeight: "19px", letterSpacing: "0px", fontWeight: "400" }],
+							"label-lg": ["13px", { lineHeight: "18px", letterSpacing: "0.1px", fontWeight: "500" }],
+							"label-md": ["12px", { lineHeight: "16px", letterSpacing: "0.15px", fontWeight: "500" }],
+							"label-sm": ["12px", { lineHeight: "14px", letterSpacing: "0.25px", fontWeight: "500" }],
+							"mono-md": ["13px", { lineHeight: "19px", letterSpacing: "0px", fontWeight: "500" }],
+							"mono-sm": ["12px", { lineHeight: "16px", letterSpacing: "0px", fontWeight: "400" }],
+						},
+						transitionDuration: {
+							"state-change": "120ms",
+							"surface-enter": "200ms",
+							"surface-exit": "150ms",
+						},
+						transitionDelay: {
+							"state-change": "0ms",
+							"surface-enter": "0ms",
+							"surface-exit": "0ms",
+						},
+						transitionTimingFunction: {
+							"state-change": "ease-out",
+							"surface-enter": "cubic-bezier(0.2, 0, 0, 1)",
+							"surface-exit": "cubic-bezier(0.3, 0, 1, 1)",
+						},
+					},
+				},
+			};
+			if (typeof module !== "undefined") module.exports = globalThis.tailwind.config;
+		</script>
+		<link href="https://fonts.googleapis.com/css2?family=Alata:wght@600&amp;display=swap" rel="stylesheet" />
+		<link
+			href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap"
+			rel="stylesheet"
+		/>
+		<link
+			href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;500&amp;display=swap"
+			rel="stylesheet"
+		/>
+		<link
+			href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block"
+			rel="stylesheet"
+		/>
+		<style>
+			.material-symbols-outlined,
+			.material-symbols-rounded,
+			.material-symbols-sharp,
+			.material-icons {
+				display: inline-block;
+				width: 1em;
+				height: 1em;
+				line-height: 1 !important;
+				box-sizing: content-box;
+				overflow: hidden;
+				white-space: nowrap;
+				direction: ltr;
+				vertical-align: middle;
+			}
+			[hidden] {
+				display: none !important;
+			}
+		</style>
+	</head>
+	<body class="bg-light-surface text-light-on-surface font-body antialiased">
+		<div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+			<!-- Sticky Pane Header (fits inside host tab container) -->
+			<header
+				class="sticky top-0 z-20 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-sm"
+			>
+				<div class="flex items-center gap-gutter-sm min-w-0">
+					<!-- COMPONENT: button-icon -->
+					<button
+						data-component-id="button-icon"
+						data-component-type="button"
+						data-component-variant="icon"
+						type="button"
+						aria-label="Back to task list"
+						class="inline-flex items-center justify-center w-7 h-7 rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change shrink-0"
+					>
+						<span class="material-symbols-outlined text-sm" aria-hidden="true">arrow_back</span>
+					</button>
+
+					<!-- COMPONENT: badge-id -->
+					<span
+						data-component-id="badge-id"
+						data-component-type="badge"
+						data-component-variant="numeric"
+						class="inline-flex items-center px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant font-mono text-mono-sm tabular-nums shrink-0"
+					>
+						<span data-design-text-token="mono-sm">#04</span>
+					</span>
+
+					<h1 class="font-headline text-title-md text-light-on-surface truncate">
+						<span data-design-text-token="title-md">Tasks Mini 进度条</span>
+					</h1>
+				</div>
+
+				<!-- COMPONENT: badge-success -->
+				<span
+					id="header-status-badge"
+					data-component-id="badge-success"
+					data-component-type="badge"
+					data-component-variant="success"
+					role="status"
+					class="inline-flex items-center gap-gutter-xs px-gutter-md py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-md shrink-0"
+				>
+					<span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+					<span data-design-text-token="label-md">Done</span>
+				</span>
+			</header>
+
+			<!-- Single-Column Embedded Pane Body -->
+			<main class="flex-1 px-gutter-lg py-gutter-lg flex flex-col gap-gutter-md">
+				<!-- Notes Section -->
+				<!-- COMPONENT: card-outlined -->
+				<article
+					data-component-id="card-outlined"
+					data-component-type="card"
+					data-component-variant="outlined"
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs"
+				>
+					<header class="flex items-center justify-between gap-gutter-sm">
+						<h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">
+							Notes
+						</h2>
+					</header>
+					<p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface text-pretty">
+						左侧栏方案已撤回。当前设计是 composer below 进度条：标题最多 12 字，超出显示 ...，tooltip
+						为全文；点击打开现有任务详情。计划见
+						<code
+							class="font-mono text-mono-sm bg-light-surface-container-low border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm text-light-on-surface"
+							>roam/docs/plans/2026-12-25-tasks-mini-plan.md</code
+						>。尚未实现。
+					</p>
+				</article>
+
+				<!-- Compact Progress + Configuration Block (2x2 Grid for Narrow Pane) -->
+				<!-- COMPONENT: card-outlined -->
+				<article
+					data-component-id="card-outlined"
+					data-component-type="card"
+					data-component-variant="outlined"
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-md"
+				>
+					<!-- Unified Progress & Weight Row -->
+					<div class="flex items-center justify-between gap-gutter-md">
+						<div class="flex-1 flex flex-col gap-gutter-xs">
+							<div class="flex items-baseline justify-between gap-gutter-sm">
+								<div class="flex items-baseline gap-gutter-sm">
+									<span
+										data-design-text-token="label-md"
+										class="font-label text-label-md text-light-on-surface-variant"
+										>Progress</span
+									>
+									<span
+										id="pane-progress-pct"
+										data-design-text-token="title-md"
+										class="font-title text-title-md text-light-on-surface tabular-nums"
+										>100%</span
+									>
+								</div>
+								<span
+									id="pane-steps-done"
+									data-design-text-token="mono-sm"
+									class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums"
+									>1 / 1 steps</span
+								>
+							</div>
+							<div
+								class="w-full h-1.5 rounded-full bg-light-surface-container overflow-hidden"
+								aria-hidden="true"
+							>
+								<div
+									id="pane-progress-bar"
+									class="h-full bg-success rounded-full transition-all duration-state-change"
+									style="width: 100%"
+								></div>
+							</div>
+						</div>
+
+						<div class="w-20 shrink-0 pl-gutter-md border-l border-light-outline-variant">
+							<!-- COMPONENT: input-field-text -->
+							<label
+								data-component-id="input-field-text"
+								data-component-type="input-field"
+								data-component-variant="text"
+								class="flex flex-col gap-gutter-xs"
+							>
+								<span
+									data-design-text-token="label-sm"
+									class="font-label text-label-sm text-light-on-surface-variant"
+									>Weight</span
+								>
+								<input
+									type="number"
+									min="1"
+									max="10"
+									value="1"
+									class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1 font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change ease-state-change"
+								/>
+							</label>
+						</div>
+					</div>
+
+					<!-- 2x2 Configuration Grid -->
+					<div class="grid grid-cols-2 gap-gutter-md pt-gutter-md border-t border-light-outline-variant">
+						<!-- COMPONENT: select-native (Status) -->
+						<label
+							data-component-id="select-native"
+							data-component-type="select"
+							data-component-variant="native"
+							class="flex flex-col gap-gutter-xs"
+						>
+							<span
+								data-design-text-token="label-sm"
+								class="font-label text-label-sm text-light-on-surface-variant"
+								>Status</span
+							>
+							<select
+								id="status-select"
+								class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1.5 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change ease-state-change"
+							>
+								<option value="done" selected data-design-text-token="body-sm">Done</option>
+								<option value="in_progress" data-design-text-token="body-sm">In progress</option>
+								<option value="todo" data-design-text-token="body-sm">To do</option>
+								<option value="blocked" data-design-text-token="body-sm">Blocked</option>
+							</select>
+						</label>
+
+						<!-- COMPONENT: select-native (Priority) -->
+						<label
+							data-component-id="select-native"
+							data-component-type="select"
+							data-component-variant="native"
+							class="flex flex-col gap-gutter-xs"
+						>
+							<span
+								data-design-text-token="label-sm"
+								class="font-label text-label-sm text-light-on-surface-variant"
+								>Priority</span
+							>
+							<select
+								id="priority-select"
+								class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1.5 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change ease-state-change"
+							>
+								<option value="high" selected data-design-text-token="body-sm">High</option>
+								<option value="medium" data-design-text-token="body-sm">Medium</option>
+								<option value="low" data-design-text-token="body-sm">Low</option>
+							</select>
+						</label>
+
+						<!-- COMPONENT: select-native (Owner) -->
+						<label
+							data-component-id="select-native"
+							data-component-type="select"
+							data-component-variant="native"
+							class="flex flex-col gap-gutter-xs"
+						>
+							<span
+								data-design-text-token="label-sm"
+								class="font-label text-label-sm text-light-on-surface-variant"
+								>Owner</span
+							>
+							<select
+								id="owner-select"
+								class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1.5 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change ease-state-change"
+							>
+								<option value="unassigned" selected data-design-text-token="body-sm">Unassigned</option>
+								<option value="agent" data-design-text-token="body-sm">Coding Agent</option>
+								<option value="reviewer" data-design-text-token="body-sm">Design Lead</option>
+							</select>
+						</label>
+
+						<!-- Human sign-off + Mark blocked -->
+						<div class="flex flex-col justify-end gap-gutter-xs">
+							<!-- COMPONENT: toggle-description -->
+							<div
+								data-component-id="toggle-description"
+								data-component-type="toggle"
+								data-component-variant="with-description"
+								class="flex items-center justify-between gap-gutter-sm py-1.5"
+							>
+								<span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface"
+									>Human sign-off</span
+								>
+								<button
+									id="signoff-toggle"
+									type="button"
+									role="switch"
+									aria-checked="false"
+									aria-label="Human sign-off"
+									class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-light-surface-container-highest transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2"
+								>
+									<span
+										id="signoff-thumb"
+										class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-light-surface-container-lowest shadow-sm transition-transform duration-state-change ease-state-change translate-x-0"
+									></span>
+								</button>
+							</div>
+						</div>
+					</div>
+
+					<div class="flex items-center justify-between pt-gutter-sm border-t border-light-outline-variant">
+						<span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant"
+							>Blocker state</span
+						>
+						<!-- COMPONENT: button-with-icon -->
+						<button
+							id="mark-blocked-btn"
+							data-component-id="button-with-icon"
+							data-component-type="button"
+							data-component-variant="with-icon"
+							type="button"
+							class="inline-flex items-center justify-center gap-gutter-xs px-gutter-sm py-1 rounded border border-light-outline-variant bg-light-surface-container-low text-light-on-surface-variant font-label text-label-md hover:bg-light-error-container hover:text-light-on-error-container hover:border-light-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-error transition-colors duration-state-change ease-state-change"
+						>
+							<span class="material-symbols-outlined text-sm" aria-hidden="true">block</span>
+							<span data-design-text-token="label-md">Mark blocked...</span>
+						</button>
+					</div>
+				</article>
+
+				<!-- Steps Section -->
+				<!-- COMPONENT: card-outlined -->
+				<article
+					data-component-id="card-outlined"
+					data-component-type="card"
+					data-component-variant="outlined"
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+				>
+					<header class="flex items-center justify-between gap-gutter-sm">
+						<div class="flex items-center gap-gutter-sm">
+							<h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">
+								Steps
+							</h2>
+							<span
+								id="steps-counter"
+								data-design-text-token="mono-sm"
+								class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums"
+								>1 / 1</span
+							>
+						</div>
+					</header>
+
+					<ul
+						class="flex flex-col divide-y divide-light-outline-variant border border-light-outline-variant rounded overflow-hidden"
+					>
+						<li
+							class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm bg-light-surface-container-lowest"
+						>
+							<input
+								id="step-1"
+								type="checkbox"
+								checked
+								class="h-4 w-4 rounded-sm border-light-outline-variant text-light-primary focus:ring-light-primary cursor-pointer"
+							/>
+							<label
+								for="step-1"
+								class="flex-1 font-body text-body-sm text-light-on-surface-variant line-through cursor-pointer"
+							>
+								<span data-design-text-token="body-sm">把计划改成 composer below 进度条</span>
+							</label>
+						</li>
+						<li class="bg-light-surface-container-lowest">
+							<!-- COMPONENT: button-with-icon -->
+							<button
+								id="add-step-btn"
+								data-component-id="button-with-icon"
+								data-component-type="button"
+								data-component-variant="with-icon"
+								type="button"
+								class="w-full flex items-center gap-gutter-sm px-gutter-md py-gutter-sm text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container-low hover:text-light-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change text-left"
+							>
+								<span class="material-symbols-outlined text-base" aria-hidden="true">add</span>
+								<span data-design-text-token="label-md">Add step</span>
+							</button>
+						</li>
+					</ul>
+				</article>
+
+				<!-- Evidence Section -->
+				<!-- COMPONENT: card-outlined -->
+				<article
+					data-component-id="card-outlined"
+					data-component-type="card"
+					data-component-variant="outlined"
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+				>
+					<header class="flex items-center justify-between gap-gutter-sm">
+						<div class="flex items-center gap-gutter-sm">
+							<h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">
+								Evidence
+							</h2>
+							<!-- COMPONENT: badge-numeric -->
+							<span
+								data-component-id="badge-numeric"
+								data-component-type="badge"
+								data-component-variant="numeric"
+								role="status"
+								class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm tabular-nums"
+							>
+								<span data-design-text-token="mono-sm">4 items</span>
+							</span>
+						</div>
+
+						<!-- COMPONENT: button-tertiary -->
+						<button
+							data-component-id="button-tertiary"
+							data-component-type="button"
+							data-component-variant="tertiary"
+							type="button"
+							class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded text-light-primary font-label text-label-md hover:bg-light-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change"
+						>
+							<span class="material-symbols-outlined text-sm" aria-hidden="true">edit</span>
+							<span data-design-text-token="label-md">Edit lines</span>
+						</button>
+					</header>
+
+					<ul class="flex flex-col gap-gutter-xs">
+						<li
+							class="flex items-start gap-gutter-sm px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low"
+						>
+							<span class="material-symbols-outlined text-sm text-success mt-0.5 shrink-0" aria-hidden="true"
+								>check</span
+							>
+							<p
+								data-design-text-token="body-sm"
+								class="font-body text-body-sm text-light-on-surface text-pretty"
+							>
+								<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>pi:ui-extension-points</code
+								>
+								的 coding 表：<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>CodingRailSections</code
+								>
+								只有 header/body；<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>RailFootView</code
+								>
+								只有 model。
+							</p>
+						</li>
+						<li
+							class="flex items-start gap-gutter-sm px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low"
+						>
+							<span class="material-symbols-outlined text-sm text-success mt-0.5 shrink-0" aria-hidden="true"
+								>check</span
+							>
+							<p
+								data-design-text-token="body-sm"
+								class="font-body text-body-sm text-light-on-surface text-pretty"
+							>
+								<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>app-frame.tsx</code
+								>
+								桌面侧栏与手机抽屉都是先滚动 rail，再单独渲染 foot。
+							</p>
+						</li>
+						<li
+							class="flex items-start gap-gutter-sm px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low"
+						>
+							<span class="material-symbols-outlined text-sm text-success mt-0.5 shrink-0" aria-hidden="true"
+								>check</span
+							>
+							<p
+								data-design-text-token="body-sm"
+								class="font-body text-body-sm text-light-on-surface text-pretty"
+							>
+								<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>components.ts</code
+								>：replaces 会整份替换 token，不保留内置实现。
+							</p>
+						</li>
+						<li
+							class="flex items-start gap-gutter-sm px-gutter-sm py-gutter-sm rounded bg-light-surface-container-low"
+						>
+							<span class="material-symbols-outlined text-sm text-success mt-0.5 shrink-0" aria-hidden="true"
+								>check</span
+							>
+							<p
+								data-design-text-token="body-sm"
+								class="font-body text-body-sm text-light-on-surface text-pretty"
+							>
+								打开完整面板的地址存在：<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>~side/myroam.tasks.pane</code
+								>。<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>useSessionSide()</code
+								>
+								在 rail 中为
+								<code
+									class="font-mono text-mono-sm bg-light-surface-container-lowest border border-light-outline-variant px-gutter-xs py-0.5 rounded-sm"
+									>undefined</code
+								>。
+							</p>
+						</li>
+					</ul>
+				</article>
+
+				<!-- Result Section -->
+				<!-- COMPONENT: card-filled -->
+				<article
+					data-component-id="card-filled"
+					data-component-type="card"
+					data-component-variant="filled"
+					class="bg-success-container/35 border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs"
+				>
+					<header class="flex items-center gap-gutter-xs">
+						<span class="material-symbols-outlined text-sm text-success" aria-hidden="true">check_circle</span>
+						<h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">
+							Result
+						</h2>
+					</header>
+					<p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface text-pretty">
+						计划已改为输入卡片下方的一条进度。未改插件代码。
+					</p>
+				</article>
+
+				<!-- Discussion Section -->
+				<!-- COMPONENT: card-action -->
+				<article
+					data-component-id="card-action"
+					data-component-type="card"
+					data-component-variant="action"
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+				>
+					<header class="flex items-center justify-between gap-gutter-sm">
+						<div class="flex items-center gap-gutter-sm">
+							<h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">
+								Discussion
+							</h2>
+							<span
+								data-design-text-token="label-sm"
+								class="font-label text-label-sm text-light-on-surface-variant"
+								>0 comments</span
+							>
+						</div>
+					</header>
+
+					<textarea
+						id="discussion-input"
+						rows="2"
+						placeholder="Feedback or question..."
+						class="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change ease-state-change"
+					></textarea>
+
+					<footer class="flex flex-wrap items-center justify-end gap-gutter-sm">
+						<!-- COMPONENT: button-secondary -->
+						<button
+							data-component-id="button-secondary"
+							data-component-type="button"
+							data-component-variant="secondary"
+							type="button"
+							class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-md hover:bg-light-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change"
+						>
+							<span data-design-text-token="label-md">Comment only</span>
+						</button>
+
+						<!-- COMPONENT: button-primary -->
+						<button
+							data-component-id="button-primary"
+							data-component-type="button"
+							data-component-variant="primary"
+							type="button"
+							class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
+						>
+							<span class="material-symbols-outlined text-sm" aria-hidden="true">send</span>
+							<span data-design-text-token="label-md">Comment and send to agent</span>
+						</button>
+					</footer>
+				</article>
+
+				<!-- Collapsible Activity Log -->
+				<section
+					class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden"
+				>
+					<button
+						id="activity-toggle-btn"
+						type="button"
+						aria-expanded="false"
+						aria-controls="activity-panel"
+						class="w-full px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change"
+					>
+						<div class="flex items-center gap-gutter-sm">
+							<span
+								id="activity-chevron"
+								class="material-symbols-outlined text-sm text-light-on-surface-variant transition-transform duration-surface-enter"
+								aria-hidden="true"
+								>chevron_right</span
+							>
+							<span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface"
+								>Activity</span
+							>
+							<!-- COMPONENT: badge-numeric -->
+							<span
+								data-component-id="badge-numeric"
+								data-component-type="badge"
+								data-component-variant="numeric"
+								class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm tabular-nums"
+							>
+								<span data-design-text-token="mono-sm">30</span>
+							</span>
+						</div>
+						<span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant"
+							>Show history</span
+						>
+					</button>
+
+					<div
+						id="activity-panel"
+						hidden
+						class="border-t border-light-outline-variant px-gutter-md py-gutter-sm bg-light-surface-container-low"
+					>
+						<ul class="flex flex-col gap-gutter-xs">
+							<li
+								class="flex items-center justify-between gap-gutter-sm font-body text-body-sm text-light-on-surface-variant"
+							>
+								<span data-design-text-token="body-sm"
+									>Status updated to <strong class="text-light-on-surface font-medium">Done</strong></span
+								>
+								<span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">12:04</span>
+							</li>
+							<li
+								class="flex items-center justify-between gap-gutter-sm font-body text-body-sm text-light-on-surface-variant"
+							>
+								<span data-design-text-token="body-sm">4 evidence items verified</span>
+								<span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">11:58</span>
+							</li>
+							<li
+								class="flex items-center justify-between gap-gutter-sm font-body text-body-sm text-light-on-surface-variant"
+							>
+								<span data-design-text-token="body-sm">Step 1 marked complete</span>
+								<span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">11:52</span>
+							</li>
+						</ul>
+					</div>
+				</section>
+			</main>
+
+			<!-- Sticky Pane Footer Action Bar -->
+			<footer
+				class="sticky bottom-0 z-20 bg-light-surface-container-lowest border-t border-light-outline-variant px-gutter-lg py-gutter-sm flex items-center justify-between gap-gutter-sm"
+			>
+				<!-- COMPONENT: button-destructive -->
+				<button
+					data-component-id="button-destructive"
+					data-component-type="button"
+					data-component-variant="destructive"
+					type="button"
+					class="inline-flex items-center justify-center gap-gutter-xs px-gutter-sm py-1.5 rounded text-light-error font-label text-label-md hover:bg-light-error-container hover:text-light-on-error-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-error transition-colors duration-state-change ease-state-change"
+				>
+					<span data-design-text-token="label-md">Archive</span>
+				</button>
+
+				<div class="flex items-center gap-gutter-sm">
+					<!-- COMPONENT: button-tertiary -->
+					<button
+						data-component-id="button-tertiary"
+						data-component-type="button"
+						data-component-variant="tertiary"
+						type="button"
+						class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-1.5 rounded text-light-on-surface-variant font-label text-label-md hover:bg-light-surface-container-low hover:text-light-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change"
+					>
+						<span data-design-text-token="label-md">Cancel</span>
+					</button>
+
+					<!-- COMPONENT: button-primary -->
+					<button
+						id="save-config-btn"
+						data-component-id="button-primary"
+						data-component-type="button"
+						data-component-variant="primary"
+						type="button"
+						class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-1.5 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
+					>
+						<span data-design-text-token="label-md">Save</span>
+					</button>
+				</div>
+			</footer>
+		</div>
+
+		<script>
+			(function () {
+				const signoffToggle = document.getElementById("signoff-toggle");
+				const signoffThumb = document.getElementById("signoff-thumb");
+				if (signoffToggle && signoffThumb) {
+					signoffToggle.addEventListener("click", function () {
+						const isChecked = signoffToggle.getAttribute("aria-checked") === "true";
+						const next = !isChecked;
+						signoffToggle.setAttribute("aria-checked", String(next));
+						signoffToggle.classList.toggle("bg-light-primary", next);
+						signoffToggle.classList.toggle("bg-light-surface-container-highest", !next);
+						signoffThumb.classList.toggle("translate-x-4", next);
+						signoffThumb.classList.toggle("translate-x-0", !next);
+					});
+				}
+
+				const activityBtn = document.getElementById("activity-toggle-btn");
+				const activityPanel = document.getElementById("activity-panel");
+				const activityChevron = document.getElementById("activity-chevron");
+				if (activityBtn && activityPanel && activityChevron) {
+					activityBtn.addEventListener("click", function () {
+						const expanded = activityBtn.getAttribute("aria-expanded") === "true";
+						activityBtn.setAttribute("aria-expanded", String(!expanded));
+						activityPanel.hidden = expanded;
+						activityChevron.style.transform = expanded ? "rotate(0deg)" : "rotate(90deg)";
+					});
+				}
+
+				const stepCheckbox = document.getElementById("step-1");
+				const progressPct = document.getElementById("pane-progress-pct");
+				const progressBar = document.getElementById("pane-progress-bar");
+				const stepsCounter = document.getElementById("steps-counter");
+				const paneStepsDone = document.getElementById("pane-steps-done");
+				if (stepCheckbox) {
+					stepCheckbox.addEventListener("change", function () {
+						const label = document.querySelector('label[for="step-1"]');
+						const done = stepCheckbox.checked ? 1 : 0;
+						const pct = done * 100;
+						if (label) {
+							label.classList.toggle("line-through", stepCheckbox.checked);
+							label.classList.toggle("text-light-on-surface-variant", stepCheckbox.checked);
+							label.classList.toggle("text-light-on-surface", !stepCheckbox.checked);
+						}
+						if (progressPct) progressPct.textContent = pct + "%";
+						if (progressBar) progressBar.style.width = pct + "%";
+						if (stepsCounter) stepsCounter.textContent = done + " / 1";
+						if (paneStepsDone) paneStepsDone.textContent = done + " / 1 steps";
+					});
+				}
+			})();
+		</script>
+	</body>
+</html>

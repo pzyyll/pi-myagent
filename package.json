@@ -13,15 +13,17 @@
 		"./usage-bar/contract": "./roam/usage-bar/contract.ts",
 		"./web-tools/contract": "./roam/web-tools/contract.ts",
 		"./watchdog/contract": "./roam/watchdog/contract.ts",
-		"./tasks/contract": "./roam/tasks/contract.ts"
+		"./tasks/contract": "./roam/tasks/contract.ts",
+		"./my-agent-setting/contract": "./roam/my-agent-setting/contract.ts",
+		"./auto-session-name/contract": "./roam/auto-session-name/contract.ts"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-agent-core": "1.6.0",
-		"@earendil-works/pi-ai": "1.6.0",
-		"@earendil-works/pi-coding-agent": "1.6.0",
-		"@earendil-works/pi-roam": "1.11.0",
-		"@earendil-works/pi-schema": "1.11.0",
-		"@earendil-works/pi-tui": "1.6.0",
+		"@earendil-works/pi-agent-core": "1.12.0",
+		"@earendil-works/pi-ai": "1.12.0",
+		"@earendil-works/pi-coding-agent": "1.12.0",
+		"@earendil-works/pi-roam": "1.12.0",
+		"@earendil-works/pi-schema": "1.12.0",
+		"@earendil-works/pi-tui": "1.12.0",
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"@types/bun": "^1.4.4",
@@ -45,9 +47,8 @@
 		]
 	},
 	"patchedDependencies": {
-		"@earendil-works/pi-env@1.11.0": "patches/@earendil-works%2Fpi-env@1.11.0.patch",
-		"@earendil-works/pi-roam@1.11.0": "patches/@earendil-works%2Fpi-roam@1.11.0.patch",
-		"@earendil-works/chord@1.11.0": "patches/@earendil-works%2Fchord@1.11.0.patch"
+		"@earendil-works/pi-roam@1.12.0": "patches/@earendil-works%2Fpi-roam@1.12.0.patch",
+		"@earendil-works/chord@1.12.0": "patches/@earendil-works%2Fchord@1.12.0.patch"
 	},
 	"pi": {
 		"themes": [

@@ -4,6 +4,7 @@
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { Task } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { ReviewMark } from "./ReviewMark.tsx";
 import styles from "./tasks.module.css";
 
 /** Draws the task's badges, in a stable order. */
@@ -26,12 +27,7 @@ export function TaskBadges({ task }: { readonly task: Task }) {
 					{t("priorityHigh")}
 				</span>
 			) : null}
-			{task.requiresReview ? (
-				<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="review">
-					<span aria-hidden="true">◇</span>
-					{t("reviewBadge")}
-				</span>
-			) : null}
+			{task.requiresReview ? <ReviewMark /> : null}
 			{task.priority === "low" ? (
 				<span className={`${styles.badge} ${styles.badgeLow}`} data-badge="low">
 					{t("lowBadge")}

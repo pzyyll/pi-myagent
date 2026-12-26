@@ -336,6 +336,17 @@ export function getThinkingFormat(candidates: string[]): ThinkingFormat | undefi
 
 export const PI_THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/** The thinking levels a model offers, matching pi-ai's getSupportedThinkingLevels for its map. */
+export function thinkingLevelsFor(reasoning: boolean, map: ThinkingLevelMap | undefined): ThinkingLevel[] {
+	if (!reasoning) return ["off"];
+	return PI_THINKING_LEVELS.filter((level) => {
+		const mapped = map?.[level];
+		if (mapped === null) return false;
+		if (level === "xhigh" || level === "max") return mapped !== undefined;
+		return true;
+	});
+}
+
 export function getThinkingLevelMap(
 	id: string,
 	metadata: PublicModelMetadata | undefined,

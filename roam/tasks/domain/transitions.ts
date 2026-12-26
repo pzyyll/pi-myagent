@@ -279,7 +279,7 @@ function createOne(working: TaskTree, draft: TaskDraft, keys: Map<string, TaskId
 		stage: draft.stage ?? "todo",
 		execution: "normal",
 		blockReason: null,
-		requiresReview: draft.requiresReview ?? false,
+		requiresReview: draft.stage === "review" ? true : (draft.requiresReview ?? false),
 		steps: normalizeSteps(draft.steps ?? [], [], run),
 		evidence: normalizeEvidence(draft.evidence ?? []),
 		result: draft.result ?? "",
@@ -300,12 +300,15 @@ function update(working: TaskTree, command: UpdateCommand, run: Run): CommandRes
 	if (task.archived) fail("invalid", "taskArchived", `myroam.tasks: task ${task.id} is archived`);
 	const previousStage = task.stage;
 	const wasReviewRequired = task.requiresReview;
+	const nextStage = command.stage ?? task.stage;
 	if (run.actor.kind === "agent" && wasReviewRequired && command.requiresReview === false)
 		fail(
 			"forbidden",
 			"reviewCannotClear",
 			`myroam.tasks: an agent cannot clear task ${task.id}'s review requirement`,
 		);
+	if (command.requiresReview === false && nextStage === "review")
+		fail("invalid", "reviewLocked", `myroam.tasks: task ${task.id} keeps its human sign-off while in review`);
 	if (task.execution === "paused") {
 		const advances =
 			(command.stage !== undefined && command.stage !== task.stage) ||
@@ -370,6 +373,10 @@ function update(working: TaskTree, command: UpdateCommand, run: Run): CommandRes
 		task.stage = command.stage;
 		fields.push("stage");
 	}
+	if (task.stage === "review" && !task.requiresReview) {
+		task.requiresReview = true;
+		if (!fields.includes("requiresReview")) fields.push("requiresReview");
+	}
 	if (command.blockReason !== undefined) {
 		const next =
 			command.blockReason === null || command.blockReason.trim() === "" ? null : command.blockReason.trim();
@@ -382,6 +389,8 @@ function update(working: TaskTree, command: UpdateCommand, run: Run): CommandRes
 		} else {
 			if (next.length > 180) fail("invalid", "invalidCommand", "myroam.tasks: block reason is too long");
 			if (task.stage === "done") fail("invalid", "doneTaskCannotBlock", `myroam.tasks: task ${task.id} is done`);
+			if (task.stage === "review")
+				fail("invalid", "reviewCannotBlock", `myroam.tasks: task ${task.id} is waiting for review`);
 			if (task.execution === "paused" && task.blockReason === null)
 				fail("invalid", "taskPaused", `myroam.tasks: task ${task.id} is paused`);
 			if (task.blockReason !== next || task.execution !== "blocked") {
@@ -391,6 +400,8 @@ function update(working: TaskTree, command: UpdateCommand, run: Run): CommandRes
 			}
 		}
 	}
+	if (task.stage === "review" && (task.execution === "blocked" || task.blockReason !== null))
+		fail("invalid", "reviewCannotBlock", `myroam.tasks: task ${task.id} cannot be blocked while waiting for review`);
 	const stageChanged = task.stage !== previousStage;
 	if (task.stage === "done") assertDoneInvariants(working, task, run.actor, previousStage !== "done");
 	let commented = false;
@@ -438,6 +449,8 @@ function move(working: TaskTree, command: MoveCommand, run: Run): CommandResult 
 	let movedStage = false;
 	let reordered = false;
 	if (command.stage !== undefined && command.stage !== task.stage) {
+		if (command.stage === "review" && (task.execution === "blocked" || task.blockReason !== null))
+			fail("invalid", "reviewCannotBlock", `myroam.tasks: task ${task.id} is blocked and cannot enter review`);
 		task.stage = command.stage;
 		movedStage = true;
 	}
@@ -450,10 +463,13 @@ function move(working: TaskTree, command: MoveCommand, run: Run): CommandResult 
 		}
 	}
 	if (!movedStage && !reordered) fail("invalid", "nothingToChange", "myroam.tasks: the move changes nothing");
+	const reviewLocked = movedStage && task.stage === "review" && !task.requiresReview;
+	if (reviewLocked) task.requiresReview = true;
 	if (task.stage === "done") assertDoneInvariants(working, task, run.actor, previousStage !== "done");
 	task.updatedAt = run.now;
 	syncTimer(task, run.now);
-	if (movedStage)
+	if (movedStage) {
+		const fields = [...(reordered ? ["order"] : []), ...(reviewLocked ? ["requiresReview"] : [])];
 		addEvent(
 			working,
 			{
@@ -461,11 +477,11 @@ function move(working: TaskTree, command: MoveCommand, run: Run): CommandResult 
 				task: task.id,
 				from: previousStage,
 				to: task.stage,
-				...(reordered ? { fields: ["order"] } : {}),
+				...(fields.length > 0 ? { fields } : {}),
 			},
 			run,
 		);
-	else if (reordered) addEvent(working, { kind: "order", task: task.id }, run);
+	} else if (reordered) addEvent(working, { kind: "order", task: task.id }, run);
 	if (movedStage && previousStage === "done") reopenAncestors(working, task, run);
 	return { kind: "moved", task: task.id };
 }

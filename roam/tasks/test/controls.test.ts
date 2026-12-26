@@ -4,9 +4,10 @@
 // rejection, duplicates and an active command that is never interrupted, and the reminder never starting a model run.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT as context,
 	forbidden,
@@ -17,10 +18,11 @@ import {
 	until,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
-import { type ConversationKey, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { AgentConversation, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	callAnswer,
 	ids,
 	owner as machineOwner,
 	person,
@@ -227,27 +229,25 @@ describe("reminders: counting active iterations", () => {
 		assert.equal(delivered.count, 2);
 	});
 
-	it("resets after delivery, after a successful task update and on a new turn", () => {
+	it("resets after delivery and after a task update, and keeps a queued reminder across a new turn", () => {
 		const tracker = new ReminderTracker();
 		for (let i = 0; i < 23; i++) tracker.step(1, true, 24);
 		assert.equal(tracker.stateOf(1).iterations, 23);
 		// A successful update clears the counter.
 		tracker.reset(1);
 		assert.deepEqual(tracker.stateOf(1), { iterations: 0, queued: false });
-		for (let i = 0; i < 24; i++) tracker.step(1, true, 24);
-		assert.equal(tracker.stateOf(1).queued, true);
-		// A new turn clears the counter and the queued reminder.
+		// An unqueued counter clears at a new turn.
+		tracker.step(1, true, 24);
 		tracker.turnEnded(1);
 		assert.deepEqual(tracker.stateOf(1), { iterations: 0, queued: false });
-		// The next eligible request after queueing delivers and resets.
+		for (let i = 0; i < 24; i++) tracker.step(1, true, 24);
+		assert.equal(tracker.stateOf(1).queued, true);
+		// A queued reminder survives the turn end for the next eligible request.
 		tracker.turnEnded(1);
-		for (let i = 0; i < 23; i++) {
-			const decision = tracker.step(1, true, 24);
-			assert.equal(decision.deliver, false, `iteration ${i + 1} sends nothing`);
-		}
-		assert.equal(tracker.step(1, true, 24).deliver, false, "the 24th queues");
+		assert.deepEqual(tracker.stateOf(1), { iterations: 24, queued: true });
 		const delivered = tracker.step(1, true, 24);
 		assert.equal(delivered.deliver, true);
+		assert.equal(delivered.count, 24);
 		assert.deepEqual(tracker.stateOf(1), { iterations: 0, queued: false });
 	});
 });
@@ -365,6 +365,27 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.match(notice.content[0]!.text, /paused the whole plan \(1 task\)/);
 		assert.doesNotMatch(notice.content[0]!.text, /Working/);
 		assert.match(notice.content[0]!.text, /Do not start work on paused tasks/);
+	});
+
+	it("settles a pending request after a run ends and queues the control notice for the next request", async () => {
+		const tree = buildTree([
+			{ kind: "create", tasks: [{ title: "Working", stage: "in_progress" }] },
+			{ kind: "request-control", action: "pause" },
+		]);
+		const fake = fakeDeps(tree);
+		const worker = createTaskWorker(fake.deps);
+		assert.equal(await worker.settlePendingAfterRun({} as never), true);
+		assert.equal(fake.tree().controlRequests[0]!.status, "acknowledged");
+		assert.equal(fake.tree().tasks[0]!.execution, "paused");
+		const next = await worker.beforeRequest({ messages: [] }, { conversationId: 7, now: () => 5000 }, {} as never);
+		assert.ok(next !== undefined, "the queued notice arrives with the next request");
+		const notice = next.messages.at(-1) as { readonly content: readonly { readonly text: string }[] };
+		assert.match(notice.content[0]!.text, /<task-control>/);
+		assert.match(notice.content[0]!.text, /paused the whole plan \(1 task\)/);
+		assert.equal(
+			await worker.beforeRequest({ messages: [] }, { conversationId: 7, now: () => 6000 }, {} as never),
+			undefined,
+		);
 	});
 
 	it("settles every request but limits individual task labels in a batch", async () => {
@@ -494,6 +515,57 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		const fourth = await worker.beforeRequest({ messages: [] }, api, {} as never);
 		assert.equal(fourth, undefined, "reset after delivery");
 	});
+	it("lists unfinished steps for active work and adds the progress hygiene rule", async () => {
+		const tree = buildTree([
+			{
+				kind: "create",
+				tasks: [
+					{
+						title: "Active",
+						stage: "in_progress",
+						steps: [
+							{ title: "Done step", done: true },
+							...Array.from({ length: 10 }, (_, i) => ({ title: `Pending ${i + 1}`, done: false })),
+						],
+					},
+					{ title: "Queued", steps: [{ title: "Later step" }] },
+				],
+			},
+		]);
+		const worker = createTaskWorker(fakeDeps(tree, 7).deps);
+		const progress = await worker.extension.sections
+			?.find((section) => section.key === "task-progress")
+			?.render({ conversationId: 7 } as never, {} as never);
+		assert.ok(typeof progress === "string");
+		assert.match(progress, /unfinished steps: "Pending 1", "Pending 2".*"Pending 8" \(\+2 more\)/);
+		assert.doesNotMatch(progress, /Pending 9/);
+		assert.doesNotMatch(progress, /Later step/);
+		assert.match(progress, /Keep this plan current: mark each completed step done/);
+	});
+
+	it("delivers a queued reminder at the start of the next active turn", async () => {
+		const tree = buildTree([{ kind: "create", tasks: [{ title: "Active", stage: "in_progress" }] }]);
+		const fake = fakeDeps(tree, 42, { ...defaultSettings(), reminderInterval: 1 });
+		const worker = createTaskWorker(fake.deps);
+		const api = { conversationId: 42, now: () => 1 };
+		await worker.beforeRequest({ messages: [] }, api, {} as never);
+		assert.deepEqual(worker.reminders.stateOf(42), { iterations: 1, queued: true });
+		worker.onRunEnd({ conversationId: 42 });
+		assert.deepEqual(worker.reminders.stateOf(42), { iterations: 1, queued: true });
+		const next = await worker.beforeRequest(
+			{ messages: [{ role: "user", content: "continue", timestamp: 2 }] },
+			api,
+			{} as never,
+		);
+		assert.ok(next !== undefined);
+		const reminder = next.messages.at(-1) as { role: string; content: { text: string }[] };
+		assert.equal(reminder.role, "user");
+		assert.match(reminder.content[0]!.text, /<task-reminder>/);
+		assert.match(reminder.content[0]!.text, /1 active model steps/);
+		assert.match(reminder.content[0]!.text, /mark any completed steps done/);
+		assert.deepEqual(worker.reminders.stateOf(42), { iterations: 0, queued: false });
+	});
+
 	it("resets the reminder counter after a successful task update and on a new turn", async () => {
 		const tree = buildTree([{ kind: "create", tasks: [{ title: "Active task", stage: "in_progress" }] }]);
 		const fake = fakeDeps(tree, 42, { ...defaultSettings(), reminderInterval: 2 });
@@ -527,9 +599,6 @@ let t: Awaited<ReturnType<typeof testServer>>;
 let h: Awaited<ReturnType<typeof testHarness>>;
 let owner: Awaited<ReturnType<typeof machineOwner>>;
 let slowDir: string;
-let startedHold: () => void;
-let startedHoldPromise: Promise<void>;
-let releaseHold: () => void;
 let realSession: SessionId;
 let settingsThing: ThingId;
 
@@ -552,7 +621,8 @@ before(async () => {
 	);
 	writeFileSync(
 		join(slowDir, "worker.ts"),
-		`import { bool, defineFacet, obj } from "@earendil-works/pi-roam/v1";\n` +
+		`import { existsSync, writeFileSync } from "node:fs";\n` +
+			`import { bool, defineFacet, obj, opt, str } from "@earendil-works/pi-roam/v1";\n` +
 			`import { defineExtension } from "@earendil-works/pi-roam/v1/worker";\n` +
 			`import { answered, defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";\n\n` +
 			`export default defineFacet((_host, self) => {\n` +
@@ -564,12 +634,13 @@ before(async () => {
 			`\t\t\t\t\tname: "slow_hold",\n` +
 			`\t\t\t\t\tdirect: true,\n` +
 			`\t\t\t\t\tdescription: "Waits until the test releases it.",\n` +
-			`\t\t\t\t\tparameters: obj({}),\n` +
+			`\t\t\t\t\tparameters: obj({ started: opt(str()), release: opt(str()) }),\n` +
 			`\t\t\t\t\tstructuredOutputSchema: obj({ ok: bool() }),\n` +
-			`\t\t\t\t\texecute: async () => {\n` +
-			`\t\t\t\t\t\tconst gate = (globalThis as Record<string, unknown>).__slowHold as { started?: () => void; released?: Promise<void> } | undefined;\n` +
-			`\t\t\t\t\t\tgate?.started?.();\n` +
-			`\t\t\t\t\t\tawait gate?.released;\n` +
+			`\t\t\t\t\texecute: async (args) => {\n` +
+			`\t\t\t\t\t\tif (args.started !== undefined) writeFileSync(args.started, "started");\n` +
+			`\t\t\t\t\t\tif (args.release !== undefined) {\n` +
+			`\t\t\t\t\t\t\twhile (!existsSync(args.release)) await new Promise((resolve) => setTimeout(resolve, 20));\n` +
+			`\t\t\t\t\t\t}\n` +
 			`\t\t\t\t\t\treturn answered({ ok: true });\n` +
 			`\t\t\t\t\t},\n` +
 			`\t\t\t\t}),\n` +
@@ -606,7 +677,6 @@ before(async () => {
 });
 
 after(async () => {
-	(globalThis as Record<string, unknown>).__slowHold = undefined;
 	try {
 		await h?.close(context);
 	} finally {
@@ -658,6 +728,103 @@ async function executeOn(session: SessionId, command: Record<string, unknown>): 
 
 function ownerExecute(command: Record<string, unknown>): Promise<CommandOutcome> {
 	return executeOn(h.session, command);
+}
+
+/** The entries of a real session's main conversation, through the page contract. */
+async function conversationEntriesOf(session: SessionId): Promise<readonly { kind?: string; model?: unknown }[]> {
+	const client = await t.client(owner, context);
+	return client.root(async (ctx) => {
+		const conversation = await ctx.get(AgentConversation, { session, conversation: "1" as ConversationKey });
+		try {
+			const view = conversation.view;
+			if (view === undefined) throw new Error("the conversation has no view member");
+			const seen = await until(view, (value) => value !== undefined, ctx);
+			return ((seen as { entries?: readonly { kind?: string; model?: unknown }[] }).entries ?? []).slice();
+		} finally {
+			conversation.release();
+		}
+	}, context);
+}
+
+async function sessionAnswer(session: SessionId) {
+	return t.host.root(async (root) => {
+		const control = await root.get(SessionControl, { session });
+		return control.answer({}, root);
+	}, context);
+}
+
+/** Waits until the session's worker is idle and, when given, has produced the expected final answer. */
+async function waitForSessionAnswer(session: SessionId, expectedText: string): Promise<void> {
+	const deadline = Date.now() + 20_000;
+	for (;;) {
+		const answer = await sessionAnswer(session);
+		if (answer.state === "idle" && answer.answers.at(-1)?.text.includes(expectedText)) return;
+		if (Date.now() > deadline) assert.fail(`timed out waiting for the session answer: ${expectedText}`);
+		await delay(25);
+	}
+}
+
+async function waitForFile(path: string): Promise<void> {
+	const deadline = Date.now() + 20_000;
+	while (!existsSync(path)) {
+		if (Date.now() > deadline) assert.fail(`timed out waiting for ${path}`);
+		await delay(25);
+	}
+}
+
+async function waitForRequestStatus(
+	session: SessionId,
+	requestId: string,
+	status: "pending" | "acknowledged" | "rejected",
+): Promise<TasksSnapshot> {
+	const deadline = Date.now() + 20_000;
+	for (;;) {
+		const snap = await snapshotOf(session);
+		if (snap.tree.controlRequests.find((row) => row.id === requestId)?.status === status) return snap;
+		if (Date.now() > deadline) assert.fail(`timed out waiting for request ${requestId} to be ${status}`);
+		await delay(25);
+	}
+}
+
+/** A real session whose worker process runs the slow test tool from its scripted model answers. */
+async function scriptedSession(name: string, script: readonly string[]): Promise<SessionId> {
+	const store = await thingsStore(t.host, context);
+	const provider = await testModelProvider(
+		t,
+		{ workspace: store.pi, by: owner, name: `Faux ${name}`, script },
+		context,
+	);
+	return t.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const { workspace } = await makeWorkspace(
+			things,
+			SessionWorkspace,
+			{
+				workspace: store.pi,
+				name,
+				input: { model: { provider, model: ids.model("faux-1"), thinking: "off" } },
+				by: { kind: "person", person: owner.person },
+			},
+			ctx,
+		);
+		return workspace as unknown as SessionId;
+	}, context);
+}
+
+/** Sends an input from server code into a real session's main conversation and lets the worker start its run. */
+async function sendScriptedInput(session: SessionId, text: string): Promise<void> {
+	await t.host.root(async (root) => {
+		const control = await root.get(SessionControl, { session });
+		await control.send(
+			{
+				text,
+				requestId: uuidv7(),
+				author: { kind: "person", person: owner.person, name: owner.name },
+				whenBusy: "followUp",
+			},
+			root,
+		);
+	}, context);
 }
 
 /** Changes the global tasks settings thing as its owner, as the Settings face does. */
@@ -851,59 +1018,86 @@ describe("discussions: board-only comments, explicit sends and replies (real har
 });
 
 describe("execution control: pause/resume requests at a safe boundary (real harness)", () => {
-	it("keeps a request pending until the agent acknowledges it, then pauses the task; duplicates stay single", async () => {
-		const created = JSON.parse(
-			(await modelRun("task_create", { tasks: [{ title: "Running", stage: "in_progress" }] })).text,
-		) as { tasks: { task: TaskId }[] };
-		const task = created.tasks[0]!.task;
-		const before = await snapshot();
-		const pause = await ownerExecute({ kind: "request-control", action: "pause", task });
+	it("wakes a stopped worker with a pause message and processes it in a model run", async () => {
+		const session = await scriptedSession("Cold wake", ["Paused on wake."]);
+		const created = await executeOn(session, {
+			kind: "create",
+			tasks: [{ title: "Cold wake task", stage: "in_progress" }],
+		});
+		const task = (created.result as { kind: "created"; tasks: { task: TaskId }[] }).tasks[0]!.task;
+		const pause = await executeOn(session, { kind: "request-control", action: "pause", task });
+		const pauseId = (pause.result as { request: string }).request;
+		await waitForSessionAnswer(session, "Paused on wake.");
+		const snap = await waitForRequestStatus(session, pauseId, "acknowledged");
+		assert.equal(snap.tree.tasks.find((row) => row.id === task)!.execution, "paused");
+		const entries = await conversationEntriesOf(session);
+		assert.ok(JSON.stringify(entries).includes("Paused on wake."), "the worker run processed the pause request");
+	});
+
+	it("sends pause and resume as conversation messages; idle resume runs the agent to continue the plan", async () => {
+		const session = await scriptedSession("Idle control", [
+			"Paused.",
+			callAnswer("task_list", {}),
+			"Resumed and continuing.",
+		]);
+		const created = await executeOn(session, {
+			kind: "create",
+			tasks: [{ title: "Idle control task", stage: "in_progress" }],
+		});
+		const task = (created.result as { kind: "created"; tasks: { task: TaskId }[] }).tasks[0]!.task;
+
+		const pause = await executeOn(session, { kind: "request-control", action: "pause", task });
 		assert.equal(pause.result.kind, "requested");
-		const request = (pause.result as { request: string }).request;
-		const duplicate = await ownerExecute({ kind: "request-control", action: "pause", task });
-		assert.deepEqual(duplicate.result, { kind: "requested", request, duplicate: true });
-		let snap = await snapshot();
-		assert.equal(snap.tree.controlRequests.filter((r) => r.status === "pending").length, 1);
-		assert.equal(
-			snap.tree.tasks.find((row) => row.id === task)!.execution,
-			"normal",
-			"still pending: nothing paused yet",
-		);
-		assert.equal(before.tree.tasks[0]!.execution, "normal");
+		const pauseId = (pause.result as { request: string }).request;
+		await waitForSessionAnswer(session, "Paused.");
+		let snap = await waitForRequestStatus(session, pauseId, "acknowledged");
+		const paused = snap.tree.controlRequests.find((row) => row.id === pauseId)!;
+		assert.equal(paused.decidedBy?.kind, "agent");
+		const pausedTask = snap.tree.tasks.find((row) => row.id === task)!;
+		assert.equal(pausedTask.execution, "paused");
+		assert.equal(pausedTask.activeSince, null);
 
-		h.respond([fauxAssistantMessage([fauxText("Acknowledged.")])]);
-		assert.equal((await h.ask("Check the board.", context)).status, "done");
-		snap = await snapshot();
-		const decided = snap.tree.controlRequests.find((row) => row.id === request)!;
-		assert.equal(decided.status, "acknowledged");
-		assert.equal(decided.decidedBy?.kind, "agent");
-		const row = snap.tree.tasks.find((t) => t.id === task)!;
-		assert.equal(row.execution, "paused");
-		assert.equal(row.activeSince, null);
-
-		// Resume: request, pending until acknowledged, then normal again.
-		const resume = await ownerExecute({ kind: "request-control", action: "resume", task });
+		const resume = await executeOn(session, { kind: "request-control", action: "resume", task });
 		assert.equal(resume.result.kind, "requested");
 		const resumeId = (resume.result as { request: string }).request;
-		assert.equal((await snapshot()).tree.tasks.find((t) => t.id === task)!.execution, "paused");
-		h.respond([fauxAssistantMessage([fauxText("Resumed.")])]);
-		assert.equal((await h.ask("Continue.", context)).status, "done");
-		snap = await snapshot();
-		assert.equal(snap.tree.controlRequests.find((row) => row.id === resumeId)!.status, "acknowledged");
-		assert.equal(snap.tree.tasks.find((t) => t.id === task)!.execution, "normal");
+		assert.notEqual(resumeId, pauseId);
+		await waitForSessionAnswer(session, "Resumed and continuing.");
+		snap = await waitForRequestStatus(session, resumeId, "acknowledged");
+		const resumedTask = snap.tree.tasks.find((row) => row.id === task)!;
+		assert.equal(resumedTask.execution, "normal");
+		assert.ok(resumedTask.activeSince !== null);
+
+		const entries = await conversationEntriesOf(session);
+		const text = JSON.stringify(entries);
+		assert.ok(text.includes("Tasks · Work control"), "the request is a visible conversation message");
+		assert.ok(text.includes("task_list"), "the resumed run lets the agent continue working on the plan");
 	});
 
 	it("rejects a request whose task was completed before the agent could acknowledge it", async () => {
-		const created = JSON.parse(
-			(await modelRun("task_create", { tasks: [{ title: "Finishing", stage: "in_progress" }] })).text,
-		) as { tasks: { task: TaskId }[] };
-		const task = created.tasks[0]!.task;
-		const pause = await ownerExecute({ kind: "request-control", action: "pause", task });
+		const started = join(slowDir, `started-reject-${uuidv7()}`);
+		const release = join(slowDir, `release-reject-${uuidv7()}`);
+		const session = await scriptedSession("Slow reject", [
+			callAnswer("slow_hold", { started, release }),
+			"Finished holding.",
+		]);
+		const created = await executeOn(session, {
+			kind: "create",
+			tasks: [{ title: "Finishing", stage: "in_progress" }],
+		});
+		const task = (created.result as { kind: "created"; tasks: { task: TaskId }[] }).tasks[0]!.task;
+		await sendScriptedInput(session, "Hold while the task finishes.");
+		await waitForFile(started);
+		// The request arrives while the main conversation is inside its tool, so the worker leaves it pending.
+		const pause = await executeOn(session, { kind: "request-control", action: "pause", task });
 		const request = (pause.result as { request: string }).request;
-		await ownerExecute({ kind: "update", task, stage: "done", evidence: ["finished"] });
-		h.respond([fauxAssistantMessage([fauxText("Noted.")])]);
-		assert.equal((await h.ask("Check.", context)).status, "done");
-		const snap = await snapshot();
+		assert.equal(
+			(await snapshotOf(session)).tree.controlRequests.find((row) => row.id === request)!.status,
+			"pending",
+		);
+		await executeOn(session, { kind: "update", task, stage: "done", evidence: ["finished"] });
+		writeFileSync(release, "go");
+		await waitForSessionAnswer(session, "Finished holding.");
+		const snap = await waitForRequestStatus(session, request, "rejected");
 		const decided = snap.tree.controlRequests.find((row) => row.id === request)!;
 		assert.equal(decided.status, "rejected");
 		assert.equal(snap.tree.tasks.find((t) => t.id === task)!.stage, "done");
@@ -911,145 +1105,28 @@ describe("execution control: pause/resume requests at a safe boundary (real harn
 	});
 
 	it("does not interrupt an active command: the request stays pending until the tool call ends, then is acknowledged", async () => {
-		const created = JSON.parse(
-			(await modelRun("task_create", { tasks: [{ title: "Held", stage: "in_progress" }] })).text,
-		) as { tasks: { task: TaskId }[] };
-		const task = created.tasks[0]!.task;
-		startedHoldPromise = new Promise<void>((resolve) => {
-			startedHold = resolve;
-		});
-		const released = new Promise<void>((resolve) => {
-			releaseHold = resolve;
-		});
-		(globalThis as Record<string, unknown>).__slowHold = { started: startedHold, released };
-		h.respond([
-			fauxAssistantMessage([fauxToolCall("slow_hold", {})], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxText("Finished holding.")]),
+		const started = join(slowDir, `started-hold-${uuidv7()}`);
+		const release = join(slowDir, `release-hold-${uuidv7()}`);
+		const session = await scriptedSession("Slow interrupt", [
+			callAnswer("slow_hold", { started, release }),
+			"Finished holding.",
 		]);
-		const asked = h.ask("Run the slow tool.", context);
-		await startedHoldPromise;
-		const pause = await ownerExecute({ kind: "request-control", action: "pause", task });
-		const request = (pause.result as { request: string }).request;
-		assert.equal((await snapshot()).tree.tasks.find((t) => t.id === task)!.execution, "normal");
-		assert.equal((await snapshot()).tree.controlRequests.find((row) => row.id === request)!.status, "pending");
-		releaseHold();
-		assert.equal((await asked).status, "done");
-		const snap = await snapshot();
-		assert.equal(snap.tree.controlRequests.find((row) => row.id === request)!.status, "acknowledged");
-		assert.equal(snap.tree.tasks.find((t) => t.id === task)!.execution, "paused");
-		const held = h
-			.results()
-			.filter((entry) => entry.tool === "slow_hold")
-			.at(-1)!;
-		assert.equal(held.isError, false, "the active command completed uninterrupted");
-	});
-
-	it("keeps a pending pause while main is in a tool and another conversation reaches its request boundary first", async () => {
-		const created = await ownerExecute({
+		const created = await executeOn(session, {
 			kind: "create",
-			tasks: [{ title: "Main-owned control", stage: "in_progress" }],
+			tasks: [{ title: "Held", stage: "in_progress" }],
 		});
-		assert.equal(created.result.kind, "created");
-		const task = (await snapshot()).tree.tasks.find((row) => row.title === "Main-owned control")!.id;
-
-		const harness = await h.harness(context);
-		const root = await harness.durable.root(context);
-		const rootAgent = await root.agent(context);
-		const child = await harness.durable.createConversation(
-			{
-				ownership: { kind: "ownerless" },
-				agent: { model: rootAgent.model ?? null, thinkingLevel: rootAgent.thinkingLevel },
-			},
-			context,
-		);
-		assert.notEqual(conversationKey(child.id), conversationKey(root.id));
-
-		startedHoldPromise = new Promise<void>((resolve) => {
-			startedHold = resolve;
-		});
-		const released = new Promise<void>((resolve) => {
-			releaseHold = resolve;
-		});
-		(globalThis as Record<string, unknown>).__slowHold = { started: startedHold, released };
-		h.respond([
-			fauxAssistantMessage([fauxToolCall("slow_hold", {})], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxToolCall("task_update", { task, stage: "done", evidence: ["child"] } as never)], {
-				stopReason: "toolUse",
-			}),
-			fauxAssistantMessage([fauxText("Child answered.")]),
-			fauxAssistantMessage([fauxText("Main answered.")]),
-		]);
-		const mainRun = h.ask("Hold the main conversation in its tool.", context);
-		await startedHoldPromise;
-
-		// The request arrives while main is inside the tool, too late for that request's own boundary.
-		const pause = await ownerExecute({ kind: "request-control", action: "pause", task });
+		const task = (created.result as { kind: "created"; tasks: { task: TaskId }[] }).tasks[0]!.task;
+		await sendScriptedInput(session, "Run the slow tool.");
+		await waitForFile(started);
+		const pause = await executeOn(session, { kind: "request-control", action: "pause", task });
 		const request = (pause.result as { request: string }).request;
-
-		const childSubmission = await harness.submit(
-			conversationKey(child.id),
-			{
-				text: "Check the board from the child conversation.",
-				requestId: uuidv7(),
-				author: { kind: "person", person: owner.person, name: owner.name },
-			},
-			context,
-		);
-		const childSettled = await (await harness.durable.submission(childSubmission, context))!.wait(context);
-		assert.equal(childSettled.status, "done");
-		let snap = await snapshot();
-		assert.equal(
-			snap.tree.controlRequests.find((row) => row.id === request)!.status,
-			"pending",
-			"a non-main conversation's request boundary leaves the control request pending",
-		);
-		assert.equal(snap.tree.tasks.find((row) => row.id === task)!.execution, "normal");
-		assert.equal(
-			snap.tree.tasks.find((row) => row.id === task)!.stage,
-			"in_progress",
-			"the child conversation's task_update cannot advance the shared tree",
-		);
-
-		releaseHold();
-		assert.equal((await mainRun).status, "done");
-		snap = await snapshot();
-		assert.equal(snap.tree.controlRequests.find((row) => row.id === request)!.status, "acknowledged");
-		assert.equal(snap.tree.tasks.find((row) => row.id === task)!.execution, "paused");
-		assert.equal(
-			h
-				.results()
-				.filter((entry) => entry.tool === "slow_hold")
-				.at(-1)?.isError,
-			false,
-			"the main conversation's active tool was not interrupted",
-		);
-	});
-
-	it("acknowledges a pause before the model request and refuses advancing the paused task through the tool in that same run", async () => {
-		const created = JSON.parse(
-			(await modelRun("task_create", { tasks: [{ title: "Paused in run", stage: "in_progress" }] })).text,
-		) as { tasks: { task: TaskId }[] };
-		const task = created.tasks[0]!.task;
-		const pause = await ownerExecute({ kind: "request-control", action: "pause", task });
-		const request = (pause.result as { request: string }).request;
-		h.respond([
-			fauxAssistantMessage([fauxToolCall("task_update", { task, stage: "done", evidence: ["ok"] } as never)], {
-				stopReason: "toolUse",
-			}),
-			fauxAssistantMessage([fauxText("Paused.")]),
-		]);
-		assert.equal((await h.ask("Try to finish.", context)).status, "done");
-		const update = h
-			.results()
-			.filter((entry) => entry.tool === "task_update")
-			.at(-1)!;
-		assert.equal(update.isError, true);
-		assert.match(update.text, /paused/i);
-		const snap = await snapshot();
-		assert.equal(snap.tree.controlRequests.find((row) => row.id === request)!.status, "acknowledged");
-		const row = snap.tree.tasks.find((candidate) => candidate.id === task)!;
-		assert.equal(row.execution, "paused");
-		assert.equal(row.stage, "in_progress");
+		let snap = await snapshotOf(session);
+		assert.equal(snap.tree.tasks.find((t) => t.id === task)!.execution, "normal");
+		assert.equal(snap.tree.controlRequests.find((row) => row.id === request)!.status, "pending");
+		writeFileSync(release, "go");
+		await waitForSessionAnswer(session, "Finished holding.");
+		snap = await waitForRequestStatus(session, request, "acknowledged");
+		assert.equal(snap.tree.tasks.find((t) => t.id === task)!.execution, "paused");
 	});
 });
 

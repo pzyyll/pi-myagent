@@ -26,6 +26,7 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 		assert.match(css, /\.statusDot\[data-stage="in_progress"\][^{]*\{[^}]*background-fill-primary/);
 		assert.match(css, /\.branchTitle\s*\{[^}]*var\(--semantic-typography-ui-primary\)/);
 		assert.match(css, /\.panel\s*\{[^}]*min-block-size: 100%/s);
+		assert.match(css, /\.panelDetail\s*\{[^}]*flex:\s*1 0 auto/s);
 		assert.match(css, /\.content\s*\{[^}]*flex: 1 1 auto/s);
 		assert.match(css, /\.boardWrap\s*\{[^}]*flex: 1 1 auto/s);
 		assert.match(css, /\.board\s*\{[^}]*align-items: stretch/s);

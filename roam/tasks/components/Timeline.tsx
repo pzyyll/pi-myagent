@@ -2,7 +2,8 @@
 // folding children) or the Activity log newest first, grouped by day. Filters only choose which tasks and events show.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import { CheckIcon, ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { MouseEvent } from "react";
 import type { Task, TaskEvent, TaskId, TaskTree } from "../contract.ts";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
@@ -69,67 +70,78 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 		const percent = measure.nodes[task.id]?.percent ?? 0;
 		const allStepsCheckedUnfinished =
 			task.stage !== "done" && task.steps.length > 0 && task.steps.every((step) => step.done);
+		const foldFromRow = (event: MouseEvent<HTMLDivElement>) => {
+			if (!hasDetails || !(event.target instanceof Element)) return;
+			if (event.target.closest("[data-tasks-tree-dot], button, a, input, textarea, select") !== null) return;
+			toggle(task.id);
+		};
 		return (
 			<div className={styles.branch} data-tree-task={task.id} key={task.id}>
-				<div className={styles.branchRow}>
+				<div className={styles.branchRow} data-tasks-tree-row="">
 					<StatusDot task={task} />
-					<div className={styles.branchTitleGroup}>
-						<Button
-							className={styles.branchTitle}
-							density="compact"
-							hierarchy="tertiary"
-							onClick={() => onOpen(task.id)}
-							type="button"
+					<div
+						className={styles.branchTarget}
+						data-expandable={hasDetails ? "" : undefined}
+						data-tasks-tree-target=""
+						onClick={foldFromRow}
+					>
+						<div className={styles.branchTitleGroup}>
+							<Button
+								className={styles.branchTitle}
+								density="compact"
+								hierarchy="tertiary"
+								onClick={() => onOpen(task.id)}
+								type="button"
+							>
+								<span className={styles.branchText} data-tasks-tree-title="">
+									{task.title}
+								</span>
+								<TaskBadges task={task} />
+							</Button>
+							{allStepsCheckedUnfinished ? (
+								<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="stage-hint">
+									{stageLabel(task.stage, t)}
+								</span>
+							) : null}
+						</div>
+						<span
+							className={styles.ratio}
+							data-tree-ratio=""
+							title={allStepsCheckedUnfinished ? t("allStepsCheckedHint") : undefined}
 						>
-							<span className={styles.branchText} data-tasks-tree-title="">
-								{task.title}
-							</span>
-							<TaskBadges task={task} />
-						</Button>
-						{allStepsCheckedUnfinished ? (
-							<span className={`${styles.badge} ${styles.badgeInfo}`} data-badge="stage-hint">
-								{stageLabel(task.stage, t)}
-							</span>
+							{`${percent}%`}
+						</span>
+						{hasDetails ? (
+							<IconButton
+								aria-expanded={!collapsed}
+								aria-label={`${t("collapseChildren")}: ${task.title}`}
+								className={styles.foldButton}
+								density="compact"
+								hierarchy="tertiary"
+								onClick={() => toggle(task.id)}
+							>
+								{collapsed ? <ChevronRightIcon /> : <ExpandMoreIcon />}
+							</IconButton>
 						) : null}
 					</div>
-					<span
-						className={styles.ratio}
-						data-tree-ratio=""
-						title={allStepsCheckedUnfinished ? t("allStepsCheckedHint") : undefined}
-					>
-						{`${percent}%`}
-					</span>
-					{hasDetails ? (
-						<IconButton
-							aria-expanded={!collapsed}
-							aria-label={`${t("collapseChildren")}: ${task.title}`}
-							className={styles.foldButton}
-							density="compact"
-							hierarchy="tertiary"
-							onClick={() => toggle(task.id)}
-						>
-							{collapsed ? <ChevronRightIcon /> : <ExpandMoreIcon />}
-						</IconButton>
-					) : null}
 				</div>
 				{hasDetails && !collapsed ? (
 					<div className={styles.branchChildren}>
 						{task.steps.map((step) => (
-							<Button
-								className={styles.stepLeaf}
-								data-step-done={step.done}
-								data-tree-step={step.id}
-								density="compact"
-								hierarchy="tertiary"
-								key={step.id}
-								onClick={() => onOpen(task.id)}
-								type="button"
-							>
+							<div className={styles.stepLeaf} data-step-done={step.done} data-tree-step={step.id} key={step.id}>
 								<span aria-hidden="true" className={styles.stepLeafMark}>
-									{step.done ? <CheckIcon /> : null}
+									{step.done ? "✓" : null}
 								</span>
-								<span className={styles.stepLeafText}>{step.title}</span>
-							</Button>
+								<Button
+									className={styles.stepLeafTarget}
+									density="compact"
+									hierarchy="tertiary"
+									onClick={() => onOpen(task.id)}
+									type="button"
+								>
+									<span className={styles.stepLeafText}>{step.title}</span>
+								</Button>
+							</div>
 						))}
 						{subtasks.map((child) => branch(child))}
 					</div>

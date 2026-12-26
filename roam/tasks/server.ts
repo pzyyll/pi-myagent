@@ -65,7 +65,7 @@ import { tasksPlugin } from "./plugin.ts";
 /** One persisted document per session: its active tree and every plan by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 3,
+	version: 4,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -75,10 +75,12 @@ export const Boards = tasksPlugin.document("boards", {
 
 /**
  * Versions 1 and 2 stored each plan's settings on its tree (`settings`): version 1 had no tool mode. The settings
- * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here.
+ * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here. Version 4 makes
+ * Review imply a person's sign-off, so persisted Review tasks without `requiresReview` get the requirement.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
-	if (from !== 1 && from !== 2) throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
+	if (from !== 1 && from !== 2 && from !== 3)
+		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
 		readonly active: string;
 		readonly trees: Record<string, Record<string, unknown>>;
@@ -86,7 +88,14 @@ export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	const trees = Object.fromEntries(
 		Object.entries(board.trees).map(([id, tree]) => {
 			const copy = { ...tree };
-			delete copy.settings;
+			if (from !== 3) delete copy.settings;
+			if (Array.isArray(copy.tasks)) {
+				copy.tasks = copy.tasks.map((task) => {
+					if (task === null || typeof task !== "object") return task;
+					const row = task as Record<string, unknown>;
+					return row.stage === "review" && row.requiresReview !== true ? { ...row, requiresReview: true } : row;
+				});
+			}
 			return [id, copy];
 		}),
 	);
@@ -293,6 +302,51 @@ async function assertCanWrite(session: SessionId, command: Command, ctx: Ctx<PiR
 	}
 }
 
+/**
+ * Sends an accepted pause/resume request to the main conversation as a plugin input. When a run is active the input is
+ * queued as a steer and handled at its next step; when the session is idle it starts a run at once. The worker's main
+ * boundary hook then acknowledges or rejects the pending request, and the agent pauses or continues the work.
+ */
+async function sendControlRequest(
+	runtime: ServerRuntime,
+	session: SessionId,
+	command: Extract<Command, { kind: "request-control" }>,
+	requestId: string,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const action = command.action === "pause" ? "Pause plan" : "Resume plan";
+	const scope = command.task === undefined ? "whole plan" : `task ${command.task}`;
+	const instruction =
+		command.action === "pause"
+			? "Pause active work in this scope at a safe checkpoint and preserve saved progress. Do not advance paused tasks until a resume request is acknowledged. If other requested work remains, continue it; otherwise end the turn."
+			: "Continue work in this scope from saved progress. Check blocked dependencies first, then continue eligible tasks and update the task board as you work.";
+	const text = [
+		"Tasks · Work control",
+		"",
+		`Request: ${action}`,
+		`Scope: ${scope} (tree ${command.tree})`,
+		"",
+		instruction,
+	].join("\n");
+	try {
+		await runtime.host.root(async (root) => {
+			await (
+				await root.get(SessionControl, { session })
+			).send(
+				{
+					text,
+					author: { kind: "plugin", plugin: tasksPlugin.name, name: "Tasks" },
+					requestId: `myroam.tasks:control:${requestId}`,
+					whenBusy: "steer",
+				},
+				root,
+			);
+		}, ctx);
+	} catch {
+		// The request stays pending and the next main boundary (or run end) settles it when the worker cannot be reached.
+	}
+}
+
 /** The server object the board contract calls: check write permission, apply the command, then deliver an explicit comment if asked. */
 async function executeBoard(
 	runtime: ServerRuntime,
@@ -303,6 +357,9 @@ async function executeBoard(
 ): Promise<CommandOutcome> {
 	await assertCanWrite(session, command, ctx);
 	const outcome = await store.execute({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
+	if (command.kind === "request-control" && outcome.result.kind === "requested" && outcome.duplicate !== true) {
+		await sendControlRequest(runtime, session, command, outcome.result.request, ctx);
+	}
 	if (
 		command.kind !== "comment" ||
 		command.deliver !== true ||

@@ -222,6 +222,7 @@ export function setupWatchdog(
 
 export default defineFacet((host, self) => {
 	let settings: HeldThing<typeof WatchdogSettingsKind> | undefined;
+	// A kind implementing an interface registers on every host (a holder through the interface needs it).
 	thingHarness(self, WatchdogSettingsKind, (things) => {
 		settings = things.at(-1);
 		return {};

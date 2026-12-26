@@ -1,7 +1,9 @@
 // The tasks plugin on a session's worker: one always-installed extension whose four task tools, prompt sections,
 // safe-boundary acknowledgement of pending pause or resume requests and iteration reminder belong to the session's
 // actual main conversation only (`SessionSettings.main`); other conversations cannot acknowledge or advance the shared
-// tree. The reminder is queued at the interval and delivered on the next eligible request, never as a separate model run.
+// tree. The reminder is queued at the interval and delivered on the next eligible request (even after the turn ends if
+// still queued), never as a separate model run. The progress block lists unfinished steps of active work and the
+// rule to update steps and task state before ending a turn, so a new context can resume the plan accurately.
 // The plan's `toolMode` setting offers the four tools directly to the model or behind code mode; when code mode is
 // selected but off for the session, the extension falls back to direct tools instead of dropping them.
 
@@ -89,11 +91,14 @@ export const REMINDER_INTERVAL_DEFAULT = 24;
 export const TASKS_NAMESPACE = "myroam__tasks__agent";
 
 const PROMPT_TASK_LIMIT = 12;
+const PROMPT_STEP_LIMIT = 8;
 const PROGRESS_SECTION = "task-progress";
 const TASK_ID_DESCRIPTION = "Stable ID from task_create or task_list. Display numbers such as #01 are not IDs.";
 const PAUSE_RULE = "Do not start work on paused tasks or advance them until a resume request is acknowledged.";
+const PROGRESS_RULE =
+	"Keep this plan current: mark each completed step done as work finishes, and update the task's stage, result, and evidence before ending your turn.";
 const PROGRESS_GUIDANCE =
-	"Track progress on the task board. Mark work in progress when started, update the plan as work changes, and complete tasks with evidence.";
+	"Track progress on the task board. Mark work in progress when started, update the plan as work changes, and complete tasks with evidence. Check off each completed step as work finishes and review the plan before ending your turn.";
 
 /** What the planner is told about the session's planning mode. English: prompts are never translated. */
 export function planningGuidance(mode: PlanningMode): string {
@@ -184,9 +189,10 @@ export class ReminderTracker {
 		this.#states.delete(conversation);
 	}
 
-	/** A new turn (the previous run ended) resets the counter and drops a queued reminder. */
+	/** A new turn clears an uncounted reminder counter; a queued reminder survives for the next active request. */
 	turnEnded(conversation: ReminderKey): void {
-		this.#states.delete(conversation);
+		const state = this.#states.get(conversation);
+		if (state?.queued !== true) this.#states.delete(conversation);
 	}
 
 	/** The counter for `conversation`, for tests. */
@@ -278,6 +284,8 @@ export type TaskWorker = {
 		context: Context,
 	) => Promise<{ readonly messages: readonly Message[] } | undefined>;
 	readonly onRunEnd: (api: RunEndHookApi) => void;
+	/** Settles pending control requests after a main run ends, as a fallback for a message that could not wake the worker. */
+	readonly settlePendingAfterRun: (context: Context) => Promise<boolean>;
 };
 
 type NewCommand = {
@@ -349,6 +357,7 @@ function progressMessages(messages: readonly Message[]): readonly Message[] {
 /** The tasks worker over `deps`: its four tools, prompt sections, request hook and turn-end hook. */
 export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	const reminders = new ReminderTracker();
+	let queuedControlNotice = "";
 	const NOT_MAIN = "myroam.tasks: the task plan belongs to the session's main conversation";
 
 	function mainOnly(conversationId: ReminderKey): string | undefined {
@@ -643,11 +652,21 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			lines.push(
 				`- ${number} [${task.stage}${hold}] ${JSON.stringify(task.title)}${weight}${owner}${steps}${review}`,
 			);
+			if (task.stage === "in_progress") {
+				const pendingSteps = task.steps.filter((step) => !step.done);
+				if (pendingSteps.length > 0) {
+					const listed = pendingSteps.slice(0, PROMPT_STEP_LIMIT).map((step) => JSON.stringify(step.title));
+					const more =
+						pendingSteps.length > PROMPT_STEP_LIMIT ? ` (+${pendingSteps.length - PROMPT_STEP_LIMIT} more)` : "";
+					lines.push(`  unfinished steps: ${listed.join(", ")}${more}`);
+				}
+			}
 		}
 		if (open.length > shown.length)
 			lines.push(
 				`${open.length - shown.length} more open tasks. Use task_list with scope "open" for the full list.`,
 			);
+		if (hasActiveWork(tree.tasks)) lines.push(PROGRESS_RULE);
 		return lines.join("\n");
 	}
 
@@ -751,6 +770,27 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		return outcomes;
 	}
 
+	/**
+	 * Settles pending control requests as the main agent after a run ends, as a fallback when the server's request
+	 * message could not wake the worker. The resulting notice rides on the next main request's additions.
+	 */
+	async function settlePendingAfterRun(context: Context): Promise<boolean> {
+		const snapshot = await deps.readSnapshot(context);
+		if (!snapshot.tree.controlRequests.some((request) => request.status === "pending")) return false;
+		const outcomes = await settlePending(snapshot, context);
+		if (outcomes.length === 0) return false;
+		let latest = snapshot;
+		try {
+			latest = await deps.readSnapshot(context);
+		} catch {
+			// The decision landed; the pre-decision snapshot still gives the notice its labels.
+		}
+		const notice = controlNoticeText(outcomes, latest);
+		if (notice !== "")
+			queuedControlNotice = queuedControlNotice === "" ? notice : `${queuedControlNotice}\n${notice}`;
+		return true;
+	}
+
 	async function beforeRequest(
 		request: { readonly messages: readonly Message[] },
 		api: RequestHookApi,
@@ -758,11 +798,13 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	): Promise<{ readonly messages: readonly Message[] } | undefined> {
 		if (mainOnly(api.conversationId) !== undefined) return undefined;
 		let snapshot = await deps.readSnapshot(context);
-		let controlNotice = "";
+		let controlNotice = queuedControlNotice;
+		queuedControlNotice = "";
 		if (snapshot.tree.controlRequests.some((request) => request.status === "pending")) {
 			const outcomes = await settlePending(snapshot, context);
 			snapshot = await deps.readSnapshot(context);
-			controlNotice = controlNoticeText(outcomes, snapshot);
+			const fresh = controlNoticeText(outcomes, snapshot);
+			if (fresh !== "") controlNotice = controlNotice === "" ? fresh : `${controlNotice}\n${fresh}`;
 		}
 		const active = hasActiveWork(snapshot.tree.tasks);
 		const decision = reminders.step(api.conversationId, active, deps.readSettings().reminderInterval);
@@ -809,8 +851,11 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest,
-					onRunEnd: (_end, api) => {
+					onRunEnd: (_end, api, context) => {
 						onRunEnd(api);
+						if (mainOnly(api.conversationId) !== undefined) return;
+						// A request can arrive during the last model answer or tool round; after the run ended is the safe boundary.
+						return settlePendingAfterRun(context).then(() => undefined);
 					},
 				}),
 			],
@@ -828,6 +873,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		reminders,
 		beforeRequest,
 		onRunEnd,
+		settlePendingAfterRun,
 	};
 }
 
@@ -842,7 +888,7 @@ function scriptTools(tools: readonly HarnessTool[]): readonly HarnessTool[] {
 
 /** The reminder text: fixed plugin words, no stored task text, delivered only on a request already being sent. */
 export function reminderText(count: number): string {
-	return `<task-reminder>\nNo plan update in ${count} active model steps. Update the plan before continuing.\n</task-reminder>`;
+	return `<task-reminder>\nNo plan update in ${count} active model steps. Review the task plan, mark any completed steps done, and update the task's status or result before finishing.\n</task-reminder>`;
 }
 
 /**
@@ -944,6 +990,7 @@ export default defineFacet((host, self) => {
 			toolMode: read.toolMode.value,
 		};
 	};
+	// A kind implementing an interface registers on every host (a holder through the interface needs it).
 	thingHarness(self, TasksSettingsKind, (things) => {
 		settingsThing = things.at(-1);
 		settingsChanged?.();

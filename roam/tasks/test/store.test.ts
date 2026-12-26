@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT as context,
 	type Ctx,
@@ -90,6 +91,21 @@ async function as<T>(
 
 function snapshot(sessionId: SessionId, who: PagePerson | PiRoamPrincipal = owner): Promise<TasksSnapshot> {
 	return as(who, sessionId, async (_ctx, board) => board.snapshot.value as TasksSnapshot);
+}
+
+/** Waits for the worker run that the request message started to settle the pending request. */
+async function waitForRequest(
+	sessionId: SessionId,
+	requestId: string,
+	status: "acknowledged" | "rejected",
+): Promise<TasksSnapshot> {
+	const deadline = Date.now() + 15_000;
+	for (;;) {
+		const snap = await snapshot(sessionId);
+		if (snap.tree.controlRequests.find((row) => row.id === requestId)?.status === status) return snap;
+		if (Date.now() > deadline) assert.fail(`timed out waiting for request ${requestId} to be ${status}`);
+		await delay(25);
+	}
 }
 
 async function execute(
@@ -273,11 +289,13 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		await execute(second, { kind: "update", task, stage: "in_progress" });
 		const board = await execute(second, { kind: "comment", task, text: "Board only note" });
 		assert.equal(board.result.kind, "commented");
-		await execute(second, { kind: "request-control", action: "pause", task });
-		const beforeRestart = await snapshot(second);
+		const requested = await execute(second, { kind: "request-control", action: "pause", task });
+		const requestId = (requested.result as { request: string }).request;
+		const beforeRestart = await waitForRequest(second, requestId, "acknowledged");
 		assert.equal(beforeRestart.tree.comments.length, 1);
 		assert.equal(beforeRestart.tree.controlRequests.length, 1);
-		assert.equal(beforeRestart.tree.controlRequests[0]!.status, "pending");
+		assert.equal(beforeRestart.tree.controlRequests[0]!.status, "acknowledged");
+		assert.equal(beforeRestart.tree.tasks[0]!.execution, "paused");
 
 		t = await t.restart(context);
 
@@ -288,6 +306,7 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(reopened.tree.tasks[0]!.title, "Stored task");
 		assert.deepEqual(reopened.tree.tasks[0]!.evidence, ["proof line"]);
 		assert.equal(reopened.tree.tasks[0]!.activeMs, beforeRestart.tree.tasks[0]!.activeMs);
+		assert.equal(reopened.tree.tasks[0]!.execution, "paused");
 		assert.equal(reopened.tree.comments[0]!.text, "Board only note");
 		assert.equal(reopened.tree.comments[0]!.delivery, "board");
 		assert.equal(reopened.tree.controlRequests[0]!.id, beforeRestart.tree.controlRequests[0]!.id);
@@ -354,6 +373,32 @@ describe("TasksBoard persistence, isolation and comments", () => {
 			snap.tree.events.slice(-2).map((event) => event.kind),
 			["comment", "delivery"],
 		);
+	});
+
+	it("stores whole-plan pause/resume requests and their acknowledgements as strict JSON", async () => {
+		const whole = await makeSession("Whole plan control");
+		const { task } = await createTask(whole, { title: "Whole plan task", stage: "in_progress" });
+		const pause = await execute(whole, { kind: "request-control", action: "pause" } as never);
+		assert.equal(pause.result.kind, "requested");
+		const pauseId = (pause.result as { request: string }).request;
+		let snap = await waitForRequest(whole, pauseId, "acknowledged");
+		const requested = snap.tree.events.find((event) => event.kind === "request")!;
+		assert.equal(requested.request, pauseId);
+		assert.equal(Object.hasOwn(requested, "task"), false, "whole-plan events omit the optional task field");
+		assert.equal(snap.tree.controlRequests[0]!.scope.task, undefined);
+		// The server sends the request to the conversation; the worker's boundary settles it in the run.
+		assert.equal(snap.tree.tasks.find((row) => row.id === task)!.execution, "paused");
+		const acknowledged = snap.tree.events.find((event) => event.kind === "acknowledge")!;
+		assert.equal(Object.hasOwn(acknowledged, "task"), false);
+
+		const resume = await execute(whole, { kind: "request-control", action: "resume" } as never);
+		assert.equal(resume.result.kind, "requested");
+		const resumeId = (resume.result as { request: string }).request;
+		snap = await waitForRequest(whole, resumeId, "acknowledged");
+		assert.equal(snap.tree.controlRequests.at(-1)!.status, "acknowledged");
+		assert.equal(snap.tree.tasks.find((row) => row.id === task)!.execution, "normal");
+		for (const event of snap.tree.events.filter((row) => row.kind === "request" || row.kind === "acknowledge"))
+			assert.equal(Object.hasOwn(event, "task"), false);
 	});
 
 	it("refuses a viewer's task, review and control changes while keeping read access and comment delivery failure", async () => {

@@ -66,7 +66,7 @@ export type EventMeta = {
 /** The next event of `events` (oldest first), with the next `seq`. */
 export function makeEvent(events: readonly TaskEvent[], input: TaskEventInput, meta: EventMeta): TaskEvent {
 	const last = events[events.length - 1];
-	return {
+	const event: TaskEvent = {
 		...input,
 		id: meta.newId("event") as EventId,
 		seq: (last?.seq ?? 0) + 1,
@@ -74,6 +74,12 @@ export function makeEvent(events: readonly TaskEvent[], input: TaskEventInput, m
 		actor: meta.actor,
 		commandId: meta.commandId,
 	};
+	// The event log is persisted through Chord's strict JSON document; optional fields that are absent must not be
+	// written as explicit `undefined` values (whole-plan control requests have no task, requests no from/to, etc.).
+	for (const field of ["task", "request", "comment", "from", "to", "fields", "text"] as const) {
+		if (event[field] === undefined) delete event[field];
+	}
+	return event;
 }
 
 /** Appends `event`, dropping the oldest past `EVENTS_MAX`. */

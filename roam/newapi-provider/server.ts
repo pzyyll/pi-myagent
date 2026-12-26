@@ -58,6 +58,7 @@ import {
 	normalizeGatewayBaseUrl,
 	parsePublicModelMetadataEntries,
 	settingsFromEnv,
+	thinkingLevelsFor,
 	toPublicModelMetadataMap,
 	withDefaultUserAgent,
 } from "./logic.ts";
@@ -397,6 +398,7 @@ function modelInfo(entry: NewApiModelConfig): ModelInfo {
 		model: entry.id as ModelId,
 		name: entry.name,
 		reasoning: entry.reasoning,
+		thinkingLevels: thinkingLevelsFor(entry.reasoning, entry.thinkingLevelMap),
 		contextWindow: entry.contextWindow,
 		cost: { ...entry.cost },
 	};

@@ -50,6 +50,7 @@ import {
 	TreeId as TreeIdSchema,
 	CommandId as CommandIdSchema,
 } from "./domain/task.ts";
+import { MyAgent } from "../my-agent-setting/contract.ts";
 import { messages } from "./messages.ts";
 import { tasksPlugin } from "./plugin.ts";
 
@@ -296,6 +297,7 @@ export type TasksSettingsChange = Static<typeof TasksSettingsChange>;
  * `toolMode`). People at Editor change the values through `configure`; a session's worker reads them.
  */
 export const TasksSettingsKind = tasksPlugin.thing("settings", {
+	implements: MyAgent,
 	version: 1,
 	state: {
 		planning: PlanningModeSchema,

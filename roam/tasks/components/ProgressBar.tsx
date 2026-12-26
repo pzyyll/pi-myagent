@@ -2,6 +2,7 @@
 // and the segmented bar the Timeline tree card shows. Filters never change it; it measures the whole tree.
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { ReactNode } from "react";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
 import styles from "./tasks.module.css";
@@ -57,14 +58,17 @@ type ProgressBarProps = {
 	readonly waiting: number;
 	/** Whether the summary row also shows the compact bar (board and list; the tree card has its own bar). */
 	readonly showBar: boolean;
+	/** The plan control icon placed before the bar when the plan can pause, resume or has a pending request. */
+	readonly control?: ReactNode;
 };
 
-/** The header's summary row: done count on the left, waiting count on the right, optional compact bar. */
-export function ProgressBar({ measure, waiting, showBar }: ProgressBarProps) {
+/** The header's summary row: plan control, optional compact bar, done count, waiting count. */
+export function ProgressBar({ measure, waiting, showBar, control }: ProgressBarProps) {
 	const { t } = useMessages(messages);
 	const shown = shownPercent(measure);
 	return (
 		<div className={styles.progress} data-tasks-progress="">
+			{control}
 			{showBar ? (
 				<div
 					aria-label={t("progressLabel")}
