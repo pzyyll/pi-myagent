@@ -94,3 +94,77 @@ diff --git a/plugins/ssh/tester.ts b/plugins/ssh/tester.ts
  		let stderr = "";
  		let failure: Error | undefined;
  		child.stderr.on("data", (chunk: Buffer) => {
+diff --git a/plugins/providers/provider-config.ts b/plugins/providers/provider-config.ts
+--- a/plugins/providers/provider-config.ts
++++ b/plugins/providers/provider-config.ts
+@@ -18,6 +18,19 @@
+ 	return { provider, connection: {}, headers: [], models: [], overrides: {}, revision: NO_CONFIG };
+ }
+ 
++/**
++ * Whether stored configuration `config` sets nothing: no connection field, header, custom model or override. It
++ * gives the default route and no header, the same as no configuration at all.
++ */
++export function isEmptyStoredConfig(config: StoredConfig): boolean {
++	return (
++		Object.keys(config.connection).length === 0 &&
++		config.headers.length === 0 &&
++		config.models.length === 0 &&
++		Object.keys(config.overrides).length === 0
++	);
++}
++
+ /** `config` as pi's provider entry, without the key and the provider's headers. */
+ export function entryOf(config: StoredConfig): Json {
+ 	return {
+diff --git a/plugins/providers/model-provider.ts b/plugins/providers/model-provider.ts
+--- a/plugins/providers/model-provider.ts
++++ b/plugins/providers/model-provider.ts
+@@ -62,7 +62,7 @@
+ 	type StoredConfig,
+ } from "./own.server.ts";
+ import { type BuiltInModelProvider, NOT_OFFERED } from "./own.ts";
+-import { entryOf, fileKeyOf, sameRoute, setupConfig, setupRevision, setupRoute } from "./provider-config.ts";
++import { entryOf, fileKeyOf, isEmptyStoredConfig, sameRoute, setupConfig, setupRevision, setupRoute } from "./provider-config.ts";
+ import { refusal } from "./provider-request.ts";
+ 
+ /** Who makes or signs in again: a person (a credential is a person's decision), by their id. */
+@@ -166,10 +166,13 @@
+ 			{ model, revision }: { readonly model?: ModelId; readonly revision?: string },
+ 			ctx: Ctx<PiRoamPrincipal>,
+ 		): Promise<RequestAuth> => {
+-			// A request naming neither is answered while there is no configuration (the store checks it again before and
+-			// after the key is resolved).
++			// A request naming neither is answered while there is no configuration, or only an empty stored one (the store
++			// checks it again before and after the key is resolved).
+ 			if (model === undefined && revision === undefined) {
+-				if (setup.value.kind !== "none") throw refusal("needs-model", provider, messages.message("needsModel"));
++				const now = setup.value;
++				// An empty stored configuration gives the default route and no header: the same as no configuration.
++				if (now.kind !== "none" && !(now.kind === "app" && isEmptyStoredConfig(now.config)))
++					throw refusal("needs-model", provider, messages.message("needsModel"));
+ 				return store.authorize({ provider }, ctx);
+ 			}
+ 			if (model === undefined || revision === undefined) {
+diff --git a/plugins/providers/model-provider-store.ts b/plugins/providers/model-provider-store.ts
+--- a/plugins/providers/model-provider-store.ts
++++ b/plugins/providers/model-provider-store.ts
+@@ -101,6 +101,7 @@
+ 	emptyConfig,
+ 	entryOf,
+ 	fileKeyOf,
++	isEmptyStoredConfig,
+ 	patchedConnection,
+ 	piecesOf,
+ 	sameRoute,
+@@ -598,7 +599,9 @@
+ 				const row = await read(provider, context);
+ 				if (row === undefined) throw noProvider(provider);
+ 				const setup = setupIndex(provider, now);
+-				if (binding.kind === "none" && setup.revision !== NO_CONFIG) {
++				// An empty stored configuration gives the default route and no header: the same as no configuration.
++				const emptyApp = now.kind === "app" && isEmptyStoredConfig(now.config);
++				if (binding.kind === "none" && setup.revision !== NO_CONFIG && !emptyApp) {
+ 					throw refusal("needs-model", provider, messages.message("needsModel"));
+ 				}
+ 				return { row, setup, fileKey: fileKeyOf(now) };
