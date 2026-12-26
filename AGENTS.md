@@ -17,3 +17,7 @@
 - Use Bun. Install with `bun install --frozen-lockfile`. Prefer `bunx` for one-off tools.
 - Run the most relevant test, lint, or type check after edits. See `.mise/tasks/` for task names. Run `mise run check` for all checks.
 - For Roam loader changes, also run `mise run test:roam` and `mise run test:roam:page`.
+
+## Persistent analysis
+
+Save larger analyses in the repository or subproject `docs/` directory under `plans/`, `analysis/`, `specs/`, or `contexts/`. Use lowercase kebab-case `.md` filenames. Add a type prefix when useful.
