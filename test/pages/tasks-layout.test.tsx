@@ -72,6 +72,16 @@ it("shows the same header progress in every view and leaves only the title and C
 		]),
 	);
 	assert.deepEqual(shares, { done: "60%", in_progress: "20%", review: "20%" });
+	const active = bar.querySelector<HTMLElement>('[data-tasks-segment="in_progress"]');
+	assert.ok(active !== null);
+	const shimmer = getComputedStyle(active, "::after");
+	assert.notEqual(shimmer.content, "none", "in-progress draws a shimmer layer");
+	assert.notEqual(shimmer.backgroundImage, "none", "the shimmer layer has a highlight gradient");
+	assert.notEqual(shimmer.animationName, "none", "the shimmer layer animates");
+	assert.equal(shimmer.animationIterationCount, "infinite");
+	const done = bar.querySelector<HTMLElement>('[data-tasks-segment="done"]');
+	assert.ok(done !== null);
+	assert.equal(getComputedStyle(done, "::after").content, "none", "done shares do not shimmer");
 
 	// The Timeline tree card keeps its title, Collapse all and each task's own percent; the total is not repeated there.
 	const card = document.querySelector("[data-tasks-tree-card]");

@@ -11,10 +11,28 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 	it("uses semantic tokens only with no hard-coded colours, sizes or breakpoints", () => {
 		assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "no hex colours");
 		assert.doesNotMatch(css, /\brgba?\(|\bhsla?\(/, "no raw colour functions");
-		assert.doesNotMatch(css, /@media|@container|container-type/, "no fixed breakpoints or container queries");
+		assert.doesNotMatch(
+			css,
+			/@media(?!\s*\(prefers-reduced-motion:\s*reduce\))|@container|container-type/,
+			"no fixed breakpoints, container queries or non-motion media queries",
+		);
 		assert.doesNotMatch(css, /\b[0-9.]+(?:px|rem|em)\b/, "no hard-coded length units");
 		assert.match(css, /--semantic-color-background-fill-primary/);
 		assert.match(css, /--semantic-dimension-space-gap-small/);
+	});
+
+	it("gives in-progress shares a token-only shimmer and stops it for reduced motion", () => {
+		assert.match(css, /\.segInProgress\s*\{[^}]*overflow:\s*hidden/s);
+		assert.match(
+			css,
+			/\.segInProgress::after\s*\{[^}]*linear-gradient\([^;]*var\(--semantic-color-icon-on-primary-fill\)/s,
+		);
+		assert.match(css, /\.segInProgress::after\s*\{[^}]*animation:\s*tasks-in-progress-shimmer\b/s);
+		assert.match(css, /@keyframes tasks-in-progress-shimmer\s*\{[^}]*translateX\(/s);
+		assert.match(
+			css,
+			/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.segInProgress::after\s*\{[^}]*animation:\s*none/s,
+		);
 	});
 
 	it("keeps the intrinsic layout and v5 colour semantics", () => {
