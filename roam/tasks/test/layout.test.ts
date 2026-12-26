@@ -23,10 +23,12 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 
 	it("gives in-progress shares a token-only shimmer and stops it for reduced motion", () => {
 		assert.match(css, /\.segInProgress\s*\{[^}]*overflow:\s*hidden/s);
+		assert.match(css, /\.segInProgress\s*\{[^}]*isolation:\s*isolate/s);
 		assert.match(
 			css,
-			/\.segInProgress::after\s*\{[^}]*linear-gradient\([^;]*var\(--semantic-color-icon-on-primary-fill\)/s,
+			/\.segInProgress::after\s*\{[^}]*linear-gradient\([^;]*\bin oklab\b[^;]*var\(--semantic-color-logo-symbol-4\)[^;]*var\(--semantic-color-icon-on-primary-fill\)/s,
 		);
+		assert.match(css, /\.segInProgress::after\s*\{[^}]*mix-blend-mode:\s*screen/s);
 		assert.match(css, /\.segInProgress::after\s*\{[^}]*animation:\s*tasks-in-progress-shimmer\b/s);
 		assert.match(css, /@keyframes tasks-in-progress-shimmer\s*\{[^}]*translateX\(/s);
 		assert.match(

@@ -194,6 +194,7 @@
 .segInProgress {
 	position: relative;
 	overflow: hidden;
+	isolation: isolate;
 	background: var(--semantic-color-background-fill-primary);
 }
 
@@ -201,22 +202,38 @@
 	position: absolute;
 	inset-block: 0;
 	inset-inline-start: 0;
-	inline-size: 45%;
+	inline-size: 58%;
 	background: linear-gradient(
-		90deg,
-		transparent,
-		color-mix(in oklch, var(--semantic-color-icon-on-primary-fill) 60%, transparent),
-		transparent
+		90deg in oklab,
+		transparent 0%,
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 22%, transparent) 38%,
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 62%, transparent) 72%,
+		color-mix(in oklab, var(--semantic-color-icon-on-primary-fill) 32%, transparent) 86%,
+		transparent 100%
 	);
 	content: "";
+	mix-blend-mode: screen;
+	opacity: 0;
 	pointer-events: none;
-	transform: translateX(-100%);
-	animation: tasks-in-progress-shimmer 2.2s linear infinite;
+	transform: translateX(-110%);
+	animation: tasks-in-progress-shimmer 2.8s cubic-bezier(0.32, 0, 0.22, 1) infinite;
 }
 
 @keyframes tasks-in-progress-shimmer {
-	to {
-		transform: translateX(222.22%);
+	0% {
+		opacity: 0;
+		transform: translateX(-110%);
+	}
+	12% {
+		opacity: 1;
+	}
+	56% {
+		opacity: 1;
+	}
+	68%,
+	100% {
+		opacity: 0;
+		transform: translateX(185%);
 	}
 }
 
