@@ -16,6 +16,7 @@ install once at the repository root.
 | `roam/tasks/`             | `myroam.tasks`             | One task tree per active plan: Kanban, List and Timeline views in a session side pane, a detail drawer, comments and control requests, and four agent task tools. |
 | `roam/watchdog/`          | `myroam.watchdog`          | Execution limits for unattended tools: bounded `bash` timeouts, active code-mode budget, repeated traceback detection, and a per-run recovery limit.              |
 | `roam/auto-session-name/` | `myroam.auto-session-name` | Names a session from its first exchange with a one-shot summary model while its name is still the automatic first-message name.                                   |
+| `roam/notifications/`     | `myroam.notifications`     | Desktop alerts for a session run ending (native worker hook) and for new actionable Inbox requests (browser notifications while a page is open).                  |
 
 Each plugin's README has its settings, environment variables and rules. The model providers (`xai-supergrok`, `newapi-provider`)
 are made under Settings → + New → Model provider and sign in there; `usage-bar` and `ext-status` add to Pi Roam's page with nothing to

@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { it } from "node:test";
+import type { SpawnOptions } from "node:child_process";
+import { deliverNative, type NativeNotice } from "../native.ts";
+
+const SAMPLE: NativeNotice = {
+	title: 'Pi Roam <"probe"> & 中文',
+	body: "Session abc123: Run finished — 'quotes' & <xml> 日本語",
+};
+
+type Captured = { command: string; args: readonly string[]; options: SpawnOptions };
+
+function fakeSpawn(outcome: { code?: number; error?: Error }) {
+	const calls: Captured[] = [];
+	const children: Array<EventEmitter & { unref(): void }> = [];
+	const spawn = ((command: string, args: readonly string[], options: SpawnOptions) => {
+		calls.push({ command, args, options });
+		const child = Object.assign(new EventEmitter(), { unref() {} });
+		children.push(child);
+		queueMicrotask(() => {
+			if (outcome.error !== undefined) child.emit("error", outcome.error);
+			else child.emit("close", outcome.code ?? 0);
+		});
+		return child;
+	}) as unknown as typeof import("node:child_process").spawn;
+	return { spawn, calls };
+}
+
+it("starts hidden Windows PowerShell with an escaped WinRT ToastText02 and the Start app AUMID", async () => {
+	const fake = fakeSpawn({ code: 0 });
+	const delivered = await deliverNative(SAMPLE, { platform: "win32", spawn: fake.spawn });
+	assert.equal(delivered, true);
+	const [{ command, args, options }] = fake.calls;
+	assert.equal(command, "powershell.exe");
+	assert.deepEqual(args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"]);
+	assert.equal(options.windowsHide, true);
+	assert.equal(options.shell, undefined);
+	assert.equal(options.stdio, "ignore");
+	const script = Buffer.from(args[5]!, "base64").toString("utf16le");
+	assert.match(script, /ToastText02/);
+	assert.match(script, /Get-StartApps/);
+	assert.match(script, /WindowsPowerShell/);
+	assert.match(script, /CreateToastNotifier\(\$app\.AppID\)/);
+	assert.match(script, /Pi Roam &lt;&quot;probe&quot;&gt; &amp; 中文/);
+	assert.match(script, /Session abc123: Run finished — &apos;quotes&apos; &amp; &lt;xml&gt; 日本語/);
+	assert.equal(script.includes('<"probe">'), false, "special characters are XML text, never markup");
+});
+
+it("starts osascript with a fixed AppleScript and argv literals on macOS", async () => {
+	const fake = fakeSpawn({ code: 0 });
+	assert.equal(await deliverNative(SAMPLE, { platform: "darwin", spawn: fake.spawn }), true);
+	const [{ command, args, options }] = fake.calls;
+	assert.equal(command, "osascript");
+	assert.equal(args[0], "-e");
+	assert.equal(args[1], "on run argv\n  display notification (item 2 of argv) with title (item 1 of argv)\nend run");
+	assert.deepEqual(args.slice(2), ["--", SAMPLE.title, SAMPLE.body]);
+	assert.equal(options.shell, undefined);
+	assert.equal(options.stdio, "ignore");
+});
+
+it("starts notify-send with -- before literal title and body on Linux", async () => {
+	const fake = fakeSpawn({ code: 0 });
+	assert.equal(await deliverNative(SAMPLE, { platform: "linux", spawn: fake.spawn }), true);
+	const [{ command, args, options }] = fake.calls;
+	assert.equal(command, "notify-send");
+	assert.deepEqual(args, ["--", SAMPLE.title, SAMPLE.body]);
+	assert.equal(options.shell, undefined);
+	assert.equal(options.stdio, "ignore");
+});
+
+it("keeps delivery best effort on missing commands, spawn failures and non-zero exits", async () => {
+	const missing = fakeSpawn({ error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) });
+	assert.equal(await deliverNative(SAMPLE, { platform: "linux", spawn: missing.spawn }), false);
+	const failed = fakeSpawn({ code: 1 });
+	assert.equal(await deliverNative(SAMPLE, { platform: "linux", spawn: failed.spawn }), false);
+	const throwing = (() => {
+		throw new Error("spawn failed");
+	}) as unknown as typeof import("node:child_process").spawn;
+	assert.equal(await deliverNative(SAMPLE, { platform: "linux", spawn: throwing }), false);
+	let called = false;
+	const unsupported = (() => {
+		called = true;
+		throw new Error("must not spawn");
+	}) as unknown as typeof import("node:child_process").spawn;
+	assert.equal(await deliverNative(SAMPLE, { platform: "aix", spawn: unsupported }), false);
+	assert.equal(called, false);
+});

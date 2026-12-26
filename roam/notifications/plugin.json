@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.notifications",
+	"version": "0.1.0",
+	"title": "Notifications",
+	"description": "Desktop alerts when a session run ends and when a new actionable inbox request arrives."
+}
