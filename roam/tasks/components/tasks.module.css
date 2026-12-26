@@ -109,12 +109,11 @@
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
-/* Progress summary and bar */
+/* Progress summary and the full-width bar shown in every view */
 .progress {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
 	margin-block: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-medium);
 	min-inline-size: 0;
 }
@@ -179,8 +178,9 @@
 	background: var(--semantic-color-background-fill-secondary);
 }
 
-.compactBar {
-	inline-size: calc(var(--semantic-dimension-size-max-width-content-small) / 4);
+.progress > .bar {
+	box-sizing: border-box;
+	inline-size: 100%;
 }
 
 .segment {
@@ -213,7 +213,7 @@
 
 .progressMeta {
 	display: flex;
-	flex: 1 1 auto;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
@@ -915,13 +915,6 @@
 	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
 }
 
-.treePercent {
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
-	font-variant-numeric: tabular-nums;
-}
-
 .foldAll {
 	color: var(--semantic-color-text-secondary);
 }
@@ -935,10 +928,6 @@
 .foldButton:hover:not([data-disabled])::before,
 .foldButton:active:not([data-disabled])::before {
 	background: transparent;
-}
-
-.treeCard > .bar {
-	margin-block-end: var(--semantic-dimension-space-padding-small);
 }
 
 .tree {

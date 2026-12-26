@@ -1,5 +1,6 @@
-// The Timeline view: the task tree in a rounded surface card (percent, segmented bar, dots joined by a connector and
+// The Timeline view: the task tree in a rounded surface card (each task's percent, dots joined by a connector and
 // folding children) or the Activity log newest first, grouped by day. Filters only choose which tasks and events show.
+// The plan's total progress lives in the pane header, never in the card.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import { ChevronRightIcon, ExpandMoreIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -8,7 +9,6 @@ import type { Task, TaskEvent, TaskId, TaskTree } from "../contract.ts";
 import type { TreeMeasure } from "../domain/progress.ts";
 import { messages } from "../messages.ts";
 import { eventDetail, numberText, stageLabel } from "./projection.ts";
-import { ProgressSegments, shownPercent } from "./ProgressBar.tsx";
 import { StageGlyph } from "./StageGlyph.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { TaskBadges } from "./TaskBadges.tsx";
@@ -152,11 +152,8 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 
 	return (
 		<div className={styles.treeCard} data-tasks-view="tree" data-tasks-tree-card="">
-			<div className={styles.treeHead}>
+			<div className={styles.treeHead} data-tasks-tree-head="">
 				<b className={styles.treeTitle}>{t("timelineTree")}</b>
-				<output className={styles.treePercent} data-tasks-percent-text="">
-					{`${shownPercent(measure)}%`}
-				</output>
 				<div className={styles.grow} />
 				{expandable.length > 0 ? (
 					<Button
@@ -170,7 +167,6 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 					</Button>
 				) : null}
 			</div>
-			<ProgressSegments measure={measure} />
 			<div className={styles.tree}>{roots.map((task) => branch(task))}</div>
 		</div>
 	);

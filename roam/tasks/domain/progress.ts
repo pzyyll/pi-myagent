@@ -4,7 +4,7 @@
 import type { Task, TaskTree } from "../contract.ts";
 import { indexTasks, STAGES, type TaskId, type TaskStage, weightOf } from "./task.ts";
 
-/** Weighted shares of the whole tree by state: what the Timeline's segment bar draws (each 0–1, summing to 1). */
+/** Weighted shares of the whole tree by state: what the header's segmented progress bar draws (each 0–1, summing to 1). */
 export type WeightedSegments = {
 	readonly done: number;
 	readonly todo: number;

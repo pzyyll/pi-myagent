@@ -1,5 +1,5 @@
-// The plan's weighted progress: a compact summary row (done count, waiting count, and for board/list a compact bar)
-// and the segmented bar the Timeline tree card shows. Filters never change it; it measures the whole tree.
+// The plan's weighted progress in the pane header: a summary row (plan control, percent and done count on the left,
+// waiting count on the right) above one full-width segmented bar. Every view shows it; filters never change it.
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ReactNode } from "react";
@@ -21,7 +21,7 @@ export function shownPercent(measure: TreeMeasure): number {
 	return Math.round(measure.percent * 10) / 10;
 }
 
-/** The segmented progress bar alone, for the Timeline tree card. */
+/** The full-width segmented total-progress bar under the header summary. */
 export function ProgressSegments({ measure }: { readonly measure: TreeMeasure }) {
 	const { t } = useMessages(messages);
 	const shown = shownPercent(measure);
@@ -33,7 +33,7 @@ export function ProgressSegments({ measure }: { readonly measure: TreeMeasure })
 			aria-valuenow={shown}
 			className={styles.bar}
 			data-tasks-percent={shown}
-			data-tasks-tree-bar=""
+			data-tasks-progress-bar=""
 			role="progressbar"
 		>
 			{SEGMENTS.map(({ key, className, label }) => {
@@ -56,34 +56,21 @@ export function ProgressSegments({ measure }: { readonly measure: TreeMeasure })
 type ProgressBarProps = {
 	readonly measure: TreeMeasure;
 	readonly waiting: number;
-	/** Whether the summary row also shows the compact bar (board and list; the tree card has its own bar). */
-	readonly showBar: boolean;
-	/** The plan control icon placed before the bar when the plan can pause, resume or has a pending request. */
+	/** The plan control icon placed before the percent when the plan can pause, resume or has a pending request. */
 	readonly control?: ReactNode;
 };
 
-/** The header's summary row: plan control, optional compact bar, done count, waiting count. */
-export function ProgressBar({ measure, waiting, showBar, control }: ProgressBarProps) {
+/** The header's unified progress: summary row (plan control, percent, done count, waiting count) and the full-width bar. */
+export function ProgressBar({ measure, waiting, control }: ProgressBarProps) {
 	const { t } = useMessages(messages);
 	const shown = shownPercent(measure);
 	return (
 		<div className={styles.progress} data-tasks-progress="">
-			{control}
-			{showBar ? (
-				<div
-					aria-label={t("progressLabel")}
-					aria-valuemax={100}
-					aria-valuemin={0}
-					aria-valuenow={shown}
-					className={`${styles.bar} ${styles.compactBar}`}
-					data-tasks-percent={shown}
-					role="progressbar"
-				>
-					<span className={`${styles.segment} ${styles.segDone}`} style={{ inlineSize: `${shown}%` }} />
-				</div>
-			) : null}
-			<div className={styles.progressMeta}>
-				<span className={styles.summaryPercent}>{`${shown}%`}</span>
+			<div className={styles.progressMeta} data-tasks-progress-meta="">
+				{control}
+				<span className={styles.summaryPercent} data-tasks-summary-percent="">
+					{`${shown}%`}
+				</span>
 				<span aria-hidden="true" className={styles.summaryDot}>
 					·
 				</span>
@@ -100,6 +87,7 @@ export function ProgressBar({ measure, waiting, showBar, control }: ProgressBarP
 					<span>{t("waitingForYou", waiting)}</span>
 				</span>
 			</div>
+			<ProgressSegments measure={measure} />
 		</div>
 	);
 }

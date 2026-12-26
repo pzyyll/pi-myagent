@@ -1,0 +1,201 @@
+// roam-test: server test/pages/server-tasks.ts
+// The Tasks header's unified progress on a real page: one summary row and a full-width segmented bar in every view,
+// aligned with the title row at desktop and phone widths, and a Timeline tree card without the repeated total.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { DESKTOP, PHONE } from "@earendil-works/pi-roam/v1/testing";
+import { waitFor } from "@testing-library/dom";
+import { TasksPanel } from "../../roam/tasks/components/TasksPanel.tsx";
+import type { TaskDraft } from "../../roam/tasks/contract.ts";
+import tasksWeb from "../../roam/tasks/web.tsx";
+import { makeTasksSession, seedTasks } from "./tasks-layout.node.ts";
+
+const route = { value: undefined, inner: [], go: () => {}, replace: () => {} };
+const conversation = "main" as never;
+
+// One done task (weight 3), one active task (weight 1) and one task waiting for a person (weight 1): 60% done.
+const drafts: readonly TaskDraft[] = [
+	{ key: "build", title: "Build", weight: 3, stage: "done", evidence: ["Tests pass"] },
+	{ key: "ship", title: "Ship", weight: 1, stage: "in_progress", steps: [{ title: "Pack" }] },
+	{ key: "wait", title: "Wait for review", weight: 1, stage: "review", requiresReview: true },
+];
+
+async function openPanel(viewport = DESKTOP) {
+	const page = await componentPage({
+		as: "owner",
+		viewport,
+		facets: [{ name: "tasks", facet: tasksWeb }],
+		builtIns: ["things", "transcript", "preferences"],
+	});
+	const session = await makeTasksSession(page.team, page.person, "Layout session");
+	await seedTasks(session, page.person, page.name, drafts);
+	page.render(<TasksPanel conversation={conversation} route={route} session={session} />);
+	await page.loaded();
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 15_000 });
+	await page.screen.findByText("Build");
+	return { page, session };
+}
+
+function rect(selector: string): DOMRect {
+	const found = document.querySelector(selector);
+	assert.ok(found !== null, `element ${selector}`);
+	return found.getBoundingClientRect();
+}
+
+function assertHeaderProgress(progress: Element): void {
+	assert.equal(progress.querySelector("[data-tasks-summary-percent]")?.textContent, "60%");
+	assert.equal(progress.querySelector("[data-tasks-count]")?.textContent, "1 / 3 done");
+	assert.match(progress.querySelector("[data-tasks-waiting]")?.textContent ?? "", /1 waiting for you/);
+	const bar = progress.querySelector('[role="progressbar"]');
+	assert.ok(bar !== null, "the header keeps its segmented bar");
+	assert.equal(bar.getAttribute("aria-valuenow"), "60");
+	assert.ok(bar.getClientRects().length > 0, "the header bar stays visible");
+}
+
+it("shows the same header progress in every view and leaves only the title and Collapse all in the tree card", async () => {
+	const { page } = await openPanel();
+	const progress = document.querySelector("[data-tasks-progress]");
+	assert.ok(progress !== null, "the header progress area exists");
+	const bar = progress.querySelector<HTMLElement>('[role="progressbar"]');
+	assert.ok(bar !== null, "the header summary has a segmented bar");
+	assertHeaderProgress(progress);
+	assert.equal(progress.querySelector("[data-tasks-plan-control]")?.getAttribute("data-action"), "pause");
+	assert.equal(document.querySelectorAll('[role="progressbar"]').length, 1, "one total progress bar in the panel");
+
+	// The header bar uses the measured segments and their existing colours: done 3/5, in progress 1/5, review 1/5.
+	const shares = Object.fromEntries(
+		[...bar.querySelectorAll<HTMLElement>("[data-tasks-segment]")].map((segment) => [
+			segment.getAttribute("data-tasks-segment"),
+			segment.style.inlineSize,
+		]),
+	);
+	assert.deepEqual(shares, { done: "60%", in_progress: "20%", review: "20%" });
+
+	// The Timeline tree card keeps its title, Collapse all and each task's own percent; the total is not repeated there.
+	const card = document.querySelector("[data-tasks-tree-card]");
+	assert.ok(card !== null, "Timeline starts on the task tree");
+	assert.equal(card.querySelector('[role="progressbar"]'), null, "the tree card has no total bar");
+	assert.equal(card.querySelector("[data-tasks-summary-percent]"), null, "the tree card has no total percent");
+	assert.equal(card.querySelector("[data-tasks-percent-text]"), null, "the old tree total percent is gone");
+	assert.equal(card.textContent?.includes("60%"), false, "the tree card does not repeat the total percent");
+	assert.deepEqual(
+		[...card.querySelectorAll("[data-tree-ratio]")].map((ratio) => ratio.textContent),
+		["100%", "0%", "0%"],
+		"each task row keeps its own percent",
+	);
+	assert.deepEqual(
+		[...card.querySelectorAll("[data-tasks-tree-dot]")].map((dot) => dot.getAttribute("data-stage")),
+		["done", "in_progress", "review"],
+		"each task row keeps its stage dot",
+	);
+	const firstBranch = card.querySelector("[data-tree-task]");
+	assert.ok(firstBranch !== null);
+	assert.notEqual(
+		getComputedStyle(firstBranch, "::before").content,
+		"none",
+		"sibling dots keep their connector",
+	);
+	assert.ok(card.querySelector("[data-tree-step]") !== null, "task steps stay in the tree");
+	await page.user.click(page.screen.getByRole("button", { name: "Collapse all" }));
+	await waitFor(() => assert.equal(card.querySelector("[data-tree-step]"), null, "Collapse all still folds the tree"));
+	await page.user.click(page.screen.getByRole("button", { name: "Expand all" }));
+	await waitFor(() => assert.ok(card.querySelector("[data-tree-step]") !== null, "Expand all still opens the tree"));
+
+	const expectView = async (selector: string) => {
+		await waitFor(() => assert.ok(document.querySelector(selector) !== null, selector));
+		const current = document.querySelector("[data-tasks-progress]");
+		assert.equal(current, progress, "the header progress is not remounted by a view switch");
+		assert.equal(current?.querySelector('[role="progressbar"]'), bar, "the same header bar stays in place");
+		assertHeaderProgress(current!);
+		assert.equal(document.querySelectorAll('[role="progressbar"]').length, 1, "no view adds a second total bar");
+	};
+
+	await page.user.click(page.screen.getByRole("button", { name: "Kanban" }));
+	await expectView('[data-tasks-view="kanban"]');
+
+	await page.user.click(page.screen.getByRole("button", { name: "List" }));
+	await expectView('[data-tasks-view="list"]');
+
+	await page.user.click(page.screen.getByRole("button", { name: "Timeline" }));
+	await expectView('[data-tasks-view="tree"]');
+
+	await page.user.click(page.screen.getByLabelText("Timeline view"));
+	await page.user.click(await page.screen.findByRole("option", { name: "Activity" }));
+	await expectView('[data-tasks-view="activity"]');
+
+	await page.user.click(page.screen.getByLabelText("Timeline view"));
+	await page.user.click(await page.screen.findByRole("option", { name: "Task tree" }));
+	await expectView('[data-tasks-view="tree"]');
+	assert.deepEqual(page.errors, []);
+});
+
+for (const [name, viewport] of [
+	["desktop", DESKTOP],
+	["phone", PHONE],
+] as const) {
+	it(`puts the summary row and the full-width bar between the title row and the toolbar at ${name} width`, async () => {
+		const { page } = await openPanel(viewport);
+		const head = rect("[data-tasks-panel] > header");
+		const progress = rect("[data-tasks-progress]");
+		const meta = rect("[data-tasks-progress-meta]");
+		const bar = rect("[data-tasks-progress-bar]");
+		const toolbar = rect("[data-tasks-toolbar]");
+
+		// Vertical order: title row, summary row, full-width bar, then the view tabs and filters.
+		assert.ok(head.top < meta.top, "the summary row sits below the title row");
+		assert.ok(meta.bottom <= bar.top + 1, "the bar is a separate row below the summary");
+		assert.ok(bar.bottom <= toolbar.top + 1, "the view tabs come below the bar");
+		assert.ok(bar.height <= meta.height, "the bar is a thin row");
+
+		// The summary area and the bar align with both sides of the title row.
+		assert.ok(Math.abs(progress.left - head.left) <= 1, "the summary starts with the title row");
+		assert.ok(Math.abs(progress.right - head.right) <= 1, "the summary ends with the title row");
+		assert.ok(Math.abs(bar.left - head.left) <= 1, "the bar starts with the title row");
+		assert.ok(Math.abs(bar.right - head.right) <= 1, "the bar ends with the title row");
+		assert.ok(bar.width >= head.width - 1, "the bar spans the whole header width");
+
+		// Summary left: plan control, percent, done count. Summary right: waiting count, flush with the title row.
+		const control = rect("[data-tasks-plan-control]");
+		const percent = rect("[data-tasks-summary-percent]");
+		const count = rect("[data-tasks-count]");
+		const waiting = rect("[data-tasks-waiting]");
+		const center = (box: DOMRect) => box.top + box.height / 2;
+		assert.ok(control.right <= percent.left + 1, "the plan control comes before the percent");
+		assert.ok(Math.abs(center(control) - center(percent)) <= 2, "the control and percent share the summary row");
+		assert.ok(percent.right <= count.left + 1, "the done count follows the percent");
+		assert.ok(Math.abs(center(percent) - center(waiting)) <= 2, "waiting stays on the summary row");
+		assert.ok(Math.abs(waiting.right - head.right) <= 1, "waiting is flush right with the title row");
+		assert.ok(waiting.left > count.right, "waiting is on the right side of the summary");
+
+		assert.ok(
+			document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+			"the header does not overflow horizontally",
+		);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it(`shows the unified 0% header progress on an empty plan at ${name} width`, async () => {
+		const page = await componentPage({
+			as: "owner",
+			viewport,
+			facets: [{ name: "tasks", facet: tasksWeb }],
+			builtIns: ["things", "transcript", "preferences"],
+		});
+		const session = await makeTasksSession(page.team, page.person, "Empty session");
+		page.render(<TasksPanel conversation={conversation} route={route} session={session} />);
+		await page.loaded();
+		await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 15_000 });
+		const progress = document.querySelector("[data-tasks-progress]");
+		assert.ok(progress !== null);
+		assert.equal(progress.querySelector("[data-tasks-summary-percent]")?.textContent, "0%");
+		assert.equal(progress.querySelector("[data-tasks-count]")?.textContent, "0 / 0 done");
+		assert.equal(progress.querySelector("[data-tasks-waiting]")?.textContent, "◇0 waiting for you");
+		assert.equal(progress.querySelector("[data-tasks-plan-control]"), null, "nothing is active, paused or pending");
+		const bar = progress.querySelector('[role="progressbar"]');
+		assert.ok(bar !== null);
+		assert.equal(bar.querySelectorAll("[data-tasks-segment]").length, 0, "an empty plan has no filled segment");
+		assert.deepEqual(page.errors, []);
+	});
+}

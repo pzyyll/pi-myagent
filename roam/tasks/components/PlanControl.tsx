@@ -1,6 +1,6 @@
-// The whole-plan work control: one icon toggle before the progress bar, showing Pause for active work, Resume for
-// paused work, and a neutral pending glyph while the agent is reaching its next safe boundary. Its accessible name
-// and title say the action or pending state; it starts no direct write and never interrupts an active run.
+// The whole-plan work control: one icon toggle before the header summary counts, showing Pause for active work,
+// Resume for paused work, and a neutral pending glyph while the agent is reaching its next safe boundary. Its
+// accessible name and title say the action or pending state; it starts no direct write and never interrupts an active run.
 
 import { IconButton } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";

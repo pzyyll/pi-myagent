@@ -1,7 +1,8 @@
-// The session's Tasks pane: one active plan read through `TasksBoard`'s live snapshot, with the local view choice
-// (Timeline by default), filters behind a compact toolbar and popover, folded nodes, the three views, the detail
-// drawer and the plan settings in a secondary footer popover. All writes go through the shared `execute` command;
-// filters never change the stored tree or the progress measure.
+// The session's Tasks pane: one active plan read through `TasksBoard`'s live snapshot, with the header's unified
+// progress (summary row and full-width segmented bar) above the view tabs, the local view choice (Timeline by
+// default), filters behind a compact toolbar and popover, folded nodes, the three views, the detail drawer and the
+// plan settings in a secondary footer popover. All writes go through the shared `execute` command; filters never
+// change the stored tree or the progress measure and never hide the header progress.
 
 import { Button, IconButton, Input, SegmentedControl } from "@earendil-works/elanor-react";
 import {
@@ -211,7 +212,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 			</div>
 		);
 	}
-	const showSummaryBar = !(view === "timeline" && timelineMode === "tree");
 	const summary =
 		view === "timeline"
 			? timelineMode === "tree"
@@ -246,7 +246,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					{t("newTask")}
 				</Button>
 			</header>
-			<ProgressBar control={planControl} measure={measure} showBar={showSummaryBar} waiting={waiting} />
+			<ProgressBar control={planControl} measure={measure} waiting={waiting} />
 			<div className={styles.tools} data-tasks-toolbar="">
 				<SegmentedControl.Root<View>
 					aria-label={t("viewsLabel")}
