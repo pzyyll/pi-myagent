@@ -54,7 +54,7 @@ function assertHeaderProgress(progress: Element): void {
 	assert.ok(bar.getClientRects().length > 0, "the header bar stays visible");
 }
 
-it("shows the same header progress in every view and leaves only the title and Collapse all in the tree card", async () => {
+it("shows the same header progress in every view and leaves only the title and fold-all icon in the tree card", async () => {
 	const { page } = await openPanel();
 	const progress = document.querySelector("[data-tasks-progress]");
 	assert.ok(progress !== null, "the header progress area exists");
@@ -83,7 +83,7 @@ it("shows the same header progress in every view and leaves only the title and C
 	assert.ok(done !== null);
 	assert.equal(getComputedStyle(done, "::after").content, "none", "done shares do not shimmer");
 
-	// The Timeline tree card keeps its title, Collapse all and each task's own percent; the total is not repeated there.
+	// The Timeline tree card keeps its title, collapse-all icon and each task's own percent; the total is not repeated there.
 	const card = document.querySelector("[data-tasks-tree-card]");
 	assert.ok(card !== null, "Timeline starts on the task tree");
 	assert.equal(card.querySelector('[role="progressbar"]'), null, "the tree card has no total bar");
@@ -108,9 +108,20 @@ it("shows the same header progress in every view and leaves only the title and C
 		"sibling dots keep their connector",
 	);
 	assert.ok(card.querySelector("[data-tree-step]") !== null, "task steps stay in the tree");
-	await page.user.click(page.screen.getByRole("button", { name: "Collapse all" }));
+	const collapseAll = page.screen.getByRole("button", { name: "Collapse all" });
+	assert.equal(collapseAll.textContent, "", "the collapse-all control is icon-only");
+	assert.equal(collapseAll.getAttribute("title"), "Collapse all");
+	const collapsePath = collapseAll.querySelector("svg path")?.getAttribute("d");
+	assert.ok(typeof collapsePath === "string" && collapsePath.length > 0, "collapse-all draws an icon");
+	await page.user.click(collapseAll);
 	await waitFor(() => assert.equal(card.querySelector("[data-tree-step]"), null, "Collapse all still folds the tree"));
-	await page.user.click(page.screen.getByRole("button", { name: "Expand all" }));
+	const expandAll = page.screen.getByRole("button", { name: "Expand all" });
+	assert.equal(expandAll.textContent, "", "the expand-all control is icon-only");
+	assert.equal(expandAll.getAttribute("title"), "Expand all");
+	const expandPath = expandAll.querySelector("svg path")?.getAttribute("d");
+	assert.ok(typeof expandPath === "string" && expandPath.length > 0, "expand-all draws an icon");
+	assert.notEqual(expandPath, collapsePath, "the glyph switches between collapse-all and expand-all");
+	await page.user.click(expandAll);
 	await waitFor(() => assert.ok(card.querySelector("[data-tree-step]") !== null, "Expand all still opens the tree"));
 
 	const expectView = async (selector: string) => {

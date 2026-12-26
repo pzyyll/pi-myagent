@@ -15,6 +15,27 @@ import { TaskBadges } from "./TaskBadges.tsx";
 import { TasksEmpty } from "./TasksEmpty.tsx";
 import styles from "./tasks.module.css";
 
+// MDI `expand-all` and `collapse-all` (Pictogrammers, Apache-2.0), inlined because the framework's web icon set
+// does not export them to plugins.
+const EXPAND_ALL_PATH =
+	"M18 8H8v10H6V8a2 2 0 0 1 2-2h10zm-4-6H4a2 2 0 0 0-2 2v10h2V4h10zm8 10v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2m-2 3h-3v-3h-2v3h-3v2h3v3h2v-3h3z";
+const COLLAPSE_ALL_PATH =
+	"M14 4H4v10H2V4a2 2 0 0 1 2-2h10zm4 2H8a2 2 0 0 0-2 2v10h2V8h10zm4 6v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2m-2 3h-8v2h8z";
+
+function FoldAllGlyph({ expanded }: { readonly expanded: boolean }) {
+	return (
+		<svg
+			aria-hidden="true"
+			fill="currentColor"
+			focusable="false"
+			viewBox="0 0 24 24"
+			xmlns="http://www.w3.org/2000/svg"
+		>
+			<path d={expanded ? EXPAND_ALL_PATH : COLLAPSE_ALL_PATH} />
+		</svg>
+	);
+}
+
 export type TimelineProps = {
 	readonly tree: TaskTree;
 	/** The tasks after the panel's local filters. */
@@ -156,15 +177,16 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 				<b className={styles.treeTitle}>{t("timelineTree")}</b>
 				<div className={styles.grow} />
 				{expandable.length > 0 ? (
-					<Button
+					<IconButton
+						aria-label={allCollapsed ? t("expandAll") : t("collapseAll")}
 						className={styles.foldAll}
 						density="compact"
 						hierarchy="tertiary"
 						onClick={toggleAll}
-						type="button"
+						title={allCollapsed ? t("expandAll") : t("collapseAll")}
 					>
-						{allCollapsed ? t("expandAll") : t("collapseAll")}
-					</Button>
+						<FoldAllGlyph expanded={allCollapsed} />
+					</IconButton>
 				) : null}
 			</div>
 			<div className={styles.tree}>{roots.map((task) => branch(task))}</div>
