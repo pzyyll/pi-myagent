@@ -5,8 +5,10 @@ Desktop alerts for Pi Roam, in two separate channels:
 - **Session run ended** (native, no page open): the session worker sends one best-effort desktop alert when its main
   conversation's run finishes, fails, or is interrupted. It shows on the Pi's machine for the signed-in desktop user:
   Windows toast (Windows PowerShell), macOS notification (`osascript`), or Linux `notify-send`. Manual stops, resets,
-  nothing-to-answer runs and subagent runs stay silent. Terminated runs use neutral wording; a cut after-answer phase
-  reports interrupted. The alert contains only a short session ID, never the prompt or session name.
+  nothing-to-answer runs and subagent runs stay silent. The alert title is the session name (short session ID until
+  the session has a name); the body is a one-line summary of the last assistant message text, at most 120 code points.
+  If that message has no text, the body falls back to neutral run status (finished, ended, interrupted or failed).
+  Prompt text, tool arguments and results are not part of the summary.
 - **New actionable Inbox request** (browser, only while a page is open): a page hold watches the signed-in person's
   actionable request IDs. Existing requests at page load are silent; each new request gets one browser notification,
   tagged by request ID. Same-origin tabs coordinate through local storage so only one alerts. No server polling, private

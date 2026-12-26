@@ -1,45 +1,128 @@
 // The notifications plugin on a session's worker: when the main conversation's run ends, one best-effort native
-// desktop alert reports a final answer or failure. Manual stops, resets, nothing-to-answer runs and subagent results
-// stay silent. The OS child is never awaited by the hook; notification text is generic, with only a short session ID.
+// desktop alert shows the session's name and a concise summary of its last message, falling back to the run status.
+// Manual stops, resets, nothing-to-answer runs and subagent results stay silent. The OS child is never awaited.
 
-import { contribute, defineFacet, type SessionId } from "@earendil-works/pi-roam/v1";
+import { type Context, contribute, defineFacet, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
+	AssistantEntry,
+	chord,
 	type ConversationId,
 	defineExtension,
+	type EntryRecord,
 	type Extension,
 	GenerationTask,
 	hook,
 	type RunEnd,
+	type RunEndApi,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { deliverNative, type NativeNotice } from "./native.ts";
 import { notificationsPlugin } from "./plugin.ts";
 
-/** The short session ID shown in a notification; never the prompt or session name. */
+/** The short session ID used only as a title fallback while a session has no name yet. */
 export function shortSessionId(session: SessionId): string {
 	return session.slice(0, 8);
 }
 
-/** The generic alert for a run end, or undefined when that ending must stay silent. */
-export function noticeForRunEnd(session: SessionId, end: RunEnd): NativeNotice | undefined {
-	const id = shortSessionId(session);
+const SUMMARY_MAX = 120;
+
+/** A one-line, bounded summary of message text: whitespace collapsed, at most 120 code points. */
+export function summarizeMessage(text: string, max = SUMMARY_MAX): string {
+	const clean = text.replace(/\s+/g, " ").trim();
+	if (clean === "") return "";
+	const points = Array.from(clean);
+	return points.length <= max ? clean : `${points.slice(0, max).join("")}…`;
+}
+
+export type RunNoticeInfo = { readonly sessionName?: string; readonly summary?: string };
+
+/** The alert for a run end, or undefined when that ending must stay silent. */
+export function noticeForRunEnd(session: SessionId, end: RunEnd, info: RunNoticeInfo = {}): NativeNotice | undefined {
+	let fallback: string;
 	if (end.kind === "answered") {
-		if (end.cut !== undefined) return { title: "Pi Roam", body: `Session ${id}: Run interrupted.` };
-		if (end.reason === "terminate") return { title: "Pi Roam", body: `Session ${id}: Run ended.` };
-		return { title: "Pi Roam", body: `Session ${id}: Run finished.` };
+		if (end.cut !== undefined) fallback = "Run interrupted.";
+		else if (end.reason === "terminate") fallback = "Run ended.";
+		else fallback = "Run finished.";
+	} else {
+		switch (end.reason) {
+			case "nothing_to_answer":
+			case "reset":
+			case "aborted":
+				return undefined;
+			case "interrupted":
+				fallback = "Run interrupted.";
+				break;
+			default:
+				fallback = "Run failed.";
+				break;
+		}
 	}
-	switch (end.reason) {
-		case "nothing_to_answer":
-		case "reset":
-		case "aborted":
-			return undefined;
-		case "interrupted":
-			return { title: "Pi Roam", body: `Session ${id}: Run interrupted.` };
-		default:
-			return { title: "Pi Roam", body: `Session ${id}: Run failed.` };
+	const title = info.sessionName?.trim() || `Session ${shortSessionId(session)}`;
+	const summary = info.summary === undefined ? "" : summarizeMessage(info.summary);
+	return { title, body: summary === "" ? fallback : summary };
+}
+
+/** The session workspace's name, read as the session's own agents; undefined when unavailable. */
+async function currentName(session: SessionId, context: Context): Promise<string | undefined> {
+	try {
+		return await chord(async (ctx) => {
+			const ref = await ctx.get(Workspace, { workspace: session });
+			try {
+				const name = ref.info.value.name.trim();
+				return name === "" ? undefined : name;
+			} finally {
+				ref.release();
+			}
+		}, context);
+	} catch {
+		return undefined;
 	}
+}
+
+function assistantText(entry: EntryRecord | undefined): string {
+	const message = entry?.model?.[0];
+	if (message === undefined || message.role !== "assistant") return "";
+	const content = message.content;
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const part of content) {
+		if (part !== null && typeof part === "object" && (part as { type?: unknown }).type === "text") {
+			const text = (part as { text?: unknown }).text;
+			if (typeof text === "string" && text.trim() !== "") parts.push(text);
+		}
+	}
+	return parts.join(" ");
+}
+
+/** The last assistant message's text in the ended run, for a concise notification summary. */
+async function runSummary(end: RunEnd, api: RunEndApi, context: Context): Promise<string | undefined> {
+	try {
+		const candidates = end.kind === "answered" ? [end.answer, end.last] : end.last === undefined ? [] : [end.last];
+		for (const id of new Set(candidates)) {
+			if (id === undefined) continue;
+			const text = assistantText(await api.entry(id, context));
+			if (text.trim() !== "") return text;
+		}
+		if (end.first !== undefined && end.last !== undefined) {
+			const page = await api.entries(
+				{ minEntryId: end.first, maxEntryId: end.last, order: "descending" },
+				20,
+				undefined,
+				context,
+			);
+			for (const entry of page.items) {
+				if (entry.kind !== AssistantEntry.kind) continue;
+				const text = assistantText(entry);
+				if (text.trim() !== "") return text;
+			}
+		}
+	} catch {
+		// A summary is optional; the status fallback still reports the ending.
+	}
+	return undefined;
 }
 
 export type NotificationWorkerOptions = {
@@ -56,15 +139,26 @@ export function notificationExtension(options: NotificationWorkerOptions): Exten
 		name: notificationsPlugin.id("agent"),
 		hooks: [
 			hook(GenerationTask, {
-				onRunEnd: (end, api) => {
+				onRunEnd: (end, api, context) => {
 					if (!isMain(api.conversationId)) return;
-					const notice = noticeForRunEnd(session, end);
-					if (notice === undefined) return;
-					try {
-						void deliver(notice);
-					} catch {
-						// Delivery is best effort; a broken notifier never affects the run.
-					}
+					if (noticeForRunEnd(session, end) === undefined) return;
+					return (async () => {
+						const [sessionName, summary] = await Promise.all([
+							currentName(session, context),
+							runSummary(end, api, context),
+						]);
+						const notice = noticeForRunEnd(session, end, {
+							...(sessionName === undefined ? {} : { sessionName }),
+							...(summary === undefined ? {} : { summary }),
+						});
+						if (notice === undefined) return;
+						try {
+							const sent = deliver(notice);
+							if (sent instanceof Promise) void sent.catch(() => {});
+						} catch {
+							// Delivery is best effort; a broken notifier never affects the run.
+						}
+					})();
 				},
 			}),
 		],

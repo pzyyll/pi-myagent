@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { after, before, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, uuidv7, Workspace } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	owner as machineOwner,
@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type RunEnd } from "@earendil-works/pi-roam/v1/worker";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
-import { noticeForRunEnd, shortSessionId } from "../worker.ts";
+import { noticeForRunEnd, shortSessionId, summarizeMessage } from "../worker.ts";
 
 const SESSION = "01a2d3e4-1111-7000-8000-abcdef123456" as SessionId;
 
@@ -24,16 +24,34 @@ function end(value: Partial<RunEnd> & Pick<RunEnd, "kind">): RunEnd {
 	return { taskId: 1 as never, ...(value as object) } as unknown as RunEnd;
 }
 
-it("words a final answer as finished", () => {
+it("uses the session name as title and the last message summary as body", () => {
+	assert.deepEqual(
+		noticeForRunEnd(SESSION, end({ kind: "answered", reason: "answer" }), {
+			sessionName: "开启 SQLite 存储",
+			summary: "已完成迁移并验证数据。",
+		}),
+		{ title: "开启 SQLite 存储", body: "已完成迁移并验证数据。" },
+	);
+});
+
+it("collapses whitespace and bounds the summary to 120 code points", () => {
+	assert.equal(summarizeMessage("  First line\n\nsecond   line  "), "First line second line");
+	const long = "开".repeat(130);
+	const bounded = summarizeMessage(long);
+	assert.equal(Array.from(bounded).length, 121);
+	assert.equal(bounded.endsWith("…"), true);
+});
+
+it("falls back to a neutral status when a final answer has no text", () => {
 	assert.deepEqual(noticeForRunEnd(SESSION, end({ kind: "answered", reason: "answer" })), {
-		title: "Pi Roam",
-		body: `Session ${shortSessionId(SESSION)}: Run finished.`,
+		title: `Session ${shortSessionId(SESSION)}`,
+		body: "Run finished.",
 	});
 });
 
 it("uses neutral wording for a terminated run, never claiming success", () => {
 	const terminated = noticeForRunEnd(SESSION, end({ kind: "answered", reason: "terminate" }));
-	assert.equal(terminated?.body, `Session ${shortSessionId(SESSION)}: Run ended.`);
+	assert.equal(terminated?.body, "Run ended.");
 	assert.doesNotMatch(terminated?.body ?? "", /finished/i);
 });
 
@@ -50,18 +68,15 @@ it("reports interrupted after-answer work separately from a final answer", () =>
 				last: 1 as never,
 			}),
 		),
-		{ title: "Pi Roam", body: `Session ${shortSessionId(SESSION)}: Run interrupted.` },
+		{ title: `Session ${shortSessionId(SESSION)}`, body: "Run interrupted." },
 	);
-	assert.equal(
-		noticeForRunEnd(SESSION, end({ kind: "unanswered", reason: "interrupted" }))?.body,
-		`Session ${shortSessionId(SESSION)}: Run interrupted.`,
-	);
+	assert.equal(noticeForRunEnd(SESSION, end({ kind: "unanswered", reason: "interrupted" }))?.body, "Run interrupted.");
 });
 
 it("reports failure wording for a failed run", () => {
 	assert.deepEqual(noticeForRunEnd(SESSION, end({ kind: "unanswered", reason: "model_error" })), {
-		title: "Pi Roam",
-		body: `Session ${shortSessionId(SESSION)}: Run failed.`,
+		title: `Session ${shortSessionId(SESSION)}`,
+		body: "Run failed.",
 	});
 });
 
@@ -127,7 +142,7 @@ after(async () => {
 	}
 });
 
-it("emits one main-run alert after tool steps without a web client, naming only the short session ID", async () => {
+it("emits one main-run alert after tool steps with the session name and final-answer summary", async () => {
 	harness.respond([
 		fauxAssistantMessage([fauxToolCall("probe_tool", {})], { stopReason: "toolUse" }),
 		fauxAssistantMessage([fauxText("Private answer text.")]),
@@ -138,11 +153,18 @@ it("emits one main-run alert after tool steps without a web client, naming only 
 	await delay(50);
 	assert.equal(notices.length, 1, "one alert for the main run, none for the tool step");
 	const [notice] = notices;
-	assert.equal(notice.title, "Pi Roam");
-	assert.equal(notice.body, `Session ${shortSessionId(harness.session)}: Run finished.`);
-	assert.equal(notice.body.includes("Confidential"), false, "prompt text never leaves the session");
-	assert.equal(notice.body.includes("Private"), false, "answer text never leaves the session");
-	assert.equal(notice.body.includes("probe"), false, "tool or command text never leaves the session");
+	const name = await server.host.root(async (ctx) => {
+		const ref = await ctx.get(Workspace, { workspace: harness.session });
+		try {
+			return ref.info.value.name;
+		} finally {
+			ref.release();
+		}
+	}, context);
+	assert.equal(notice.title, name, "the title is the session name, not an internal id");
+	assert.equal(notice.body, "Private answer text.", "the body is the last assistant message summary");
+	assert.equal(notice.body.includes("Confidential"), false, "prompt text is not the summary");
+	assert.equal(notice.body.includes("probe"), false, "tool or command text is not the summary");
 });
 
 it("stays silent for another conversation's run in the same session", async () => {
