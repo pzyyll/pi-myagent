@@ -38,6 +38,13 @@ async function openPanel(viewport = DESKTOP) {
 	return { page, session };
 }
 
+it("keeps the reminder selector without claiming that tasks are synced", async () => {
+	await openPanel();
+	const footer = document.querySelector("[data-tasks-settings]");
+	assert.ok(footer?.querySelector("[data-tasks-stale-select]"));
+	assert.doesNotMatch(footer?.textContent ?? "", /Synced|已同步/);
+});
+
 function rect(selector: string): DOMRect {
 	const found = document.querySelector(selector);
 	assert.ok(found !== null, `element ${selector}`);

@@ -493,11 +493,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 						value={String(staleMinutes)}
 					/>
 				</span>
-				<div className={styles.grow} />
-				<span className={styles.synced} data-tasks-synced="">
-					<span aria-hidden="true" className={styles.syncedDot} />
-					<span>{t("synced")}</span>
-				</span>
 			</footer>
 		</div>
 	);
