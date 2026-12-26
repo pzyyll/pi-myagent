@@ -21,11 +21,6 @@ import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/work
 import { deliverNative, type NativeNotice } from "./native.ts";
 import { notificationsPlugin } from "./plugin.ts";
 
-/** The short session ID used only as a title fallback while a session has no name yet. */
-export function shortSessionId(session: SessionId): string {
-	return session.slice(0, 8);
-}
-
 const SUMMARY_MAX = 120;
 
 /** A one-line, bounded summary of message text: whitespace collapsed, at most 120 code points. */
@@ -59,7 +54,8 @@ export function noticeForRunEnd(session: SessionId, end: RunEnd, info: RunNotice
 				break;
 		}
 	}
-	const title = info.sessionName?.trim() || `Session ${shortSessionId(session)}`;
+	const sessionName = info.sessionName?.trim();
+	const title = sessionName === undefined || sessionName === "" ? "Pi Roam" : `Pi Roam - ${sessionName}`;
 	const summary = info.summary === undefined ? "" : summarizeMessage(info.summary);
 	return { title, body: summary === "" ? fallback : summary };
 }

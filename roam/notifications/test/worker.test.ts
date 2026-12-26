@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type RunEnd } from "@earendil-works/pi-roam/v1/worker";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
-import { noticeForRunEnd, shortSessionId, summarizeMessage } from "../worker.ts";
+import { noticeForRunEnd, summarizeMessage } from "../worker.ts";
 
 const SESSION = "01a2d3e4-1111-7000-8000-abcdef123456" as SessionId;
 
@@ -30,7 +30,7 @@ it("uses the session name as title and the last message summary as body", () => 
 			sessionName: "开启 SQLite 存储",
 			summary: "已完成迁移并验证数据。",
 		}),
-		{ title: "开启 SQLite 存储", body: "已完成迁移并验证数据。" },
+		{ title: "Pi Roam - 开启 SQLite 存储", body: "已完成迁移并验证数据。" },
 	);
 });
 
@@ -44,7 +44,7 @@ it("collapses whitespace and bounds the summary to 120 code points", () => {
 
 it("falls back to a neutral status when a final answer has no text", () => {
 	assert.deepEqual(noticeForRunEnd(SESSION, end({ kind: "answered", reason: "answer" })), {
-		title: `Session ${shortSessionId(SESSION)}`,
+		title: "Pi Roam",
 		body: "Run finished.",
 	});
 });
@@ -68,14 +68,14 @@ it("reports interrupted after-answer work separately from a final answer", () =>
 				last: 1 as never,
 			}),
 		),
-		{ title: `Session ${shortSessionId(SESSION)}`, body: "Run interrupted." },
+		{ title: "Pi Roam", body: "Run interrupted." },
 	);
 	assert.equal(noticeForRunEnd(SESSION, end({ kind: "unanswered", reason: "interrupted" }))?.body, "Run interrupted.");
 });
 
 it("reports failure wording for a failed run", () => {
 	assert.deepEqual(noticeForRunEnd(SESSION, end({ kind: "unanswered", reason: "model_error" })), {
-		title: `Session ${shortSessionId(SESSION)}`,
+		title: "Pi Roam",
 		body: "Run failed.",
 	});
 });
@@ -161,7 +161,7 @@ it("emits one main-run alert after tool steps with the session name and final-an
 			ref.release();
 		}
 	}, context);
-	assert.equal(notice.title, name, "the title is the session name, not an internal id");
+	assert.equal(notice.title, `Pi Roam - ${name}`, "the title names Pi Roam and the session, not an internal id");
 	assert.equal(notice.body, "Private answer text.", "the body is the last assistant message summary");
 	assert.equal(notice.body.includes("Confidential"), false, "prompt text is not the summary");
 	assert.equal(notice.body.includes("probe"), false, "tool or command text is not the summary");
