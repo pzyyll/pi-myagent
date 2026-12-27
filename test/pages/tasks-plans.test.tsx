@@ -176,7 +176,7 @@ it("scopes every view to the viewed history, keeps its edits disabled, surfaces 
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 15_000 });
 	await page.screen.findByText("Beta one");
 	assert.equal(document.querySelector("[data-tasks-history-banner]"), null);
-	assert.equal(document.querySelector("[data-tasks-waiting]")?.textContent, "◇0 waiting for you");
+	assert.equal(document.querySelector("[data-tasks-waiting]"), null, "zero waiting reviews are hidden");
 	assert.equal(document.querySelector("[data-plan-other-waiting]")?.getAttribute("data-plan-other-waiting"), "1");
 
 	await openPlanMenu(page);
@@ -277,7 +277,7 @@ it("scopes every view to the viewed history, keeps its edits disabled, surfaces 
 	await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="tree"]') !== null));
 	assert.ok(page.screen.queryByText("Beta one") !== null);
 	assert.equal(page.screen.queryByText("Alpha work"), null);
-	assert.equal(document.querySelector("[data-tasks-waiting]")?.textContent, "◇0 waiting for you");
+	assert.equal(document.querySelector("[data-tasks-waiting]"), null, "zero waiting reviews are hidden");
 	const snap = await boardSnapshot(session, page.person, page.name);
 	assert.equal(snap.active, planB);
 	assert.equal(snap.tree.tasks.length, 2);

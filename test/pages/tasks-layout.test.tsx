@@ -219,7 +219,7 @@ for (const [name, viewport] of [
 		assert.ok(progress !== null);
 		assert.equal(progress.querySelector("[data-tasks-summary-percent]")?.textContent, "0%");
 		assert.equal(progress.querySelector("[data-tasks-count]")?.textContent, "0 / 0 done");
-		assert.equal(progress.querySelector("[data-tasks-waiting]")?.textContent, "◇0 waiting for you");
+		assert.equal(progress.querySelector("[data-tasks-waiting]"), null, "zero waiting reviews are hidden");
 		assert.equal(progress.querySelector("[data-tasks-plan-control]"), null, "nothing is active, paused or pending");
 		const bar = progress.querySelector('[role="progressbar"]');
 		assert.ok(bar !== null);

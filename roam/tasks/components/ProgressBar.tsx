@@ -1,5 +1,5 @@
 // The plan's weighted progress in the pane header: a summary row (plan control, percent and done count on the left,
-// waiting count on the right) above one full-width segmented bar. Every view shows it; filters never change it.
+// waiting count on the right while non-zero) above one full-width segmented bar. Every view shows it; filters never change it.
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ReactNode } from "react";
@@ -77,15 +77,17 @@ export function ProgressBar({ measure, waiting, control }: ProgressBarProps) {
 				<span className={styles.count} data-tasks-count="">
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
-				<span
-					className={waiting > 0 ? `${styles.waiting} ${styles.waitingActive}` : styles.waiting}
-					data-tasks-pending-reviews={waiting}
-					data-tasks-waiting={waiting}
-					data-waiting-active={waiting > 0 ? "true" : "false"}
-				>
-					<span aria-hidden="true">◇</span>
-					<span>{t("waitingForYou", waiting)}</span>
-				</span>
+				{waiting > 0 ? (
+					<span
+						className={`${styles.waiting} ${styles.waitingActive}`}
+						data-tasks-pending-reviews={waiting}
+						data-tasks-waiting={waiting}
+						data-waiting-active="true"
+					>
+						<span aria-hidden="true">◇</span>
+						<span>{t("waitingForYou", waiting)}</span>
+					</span>
+				) : null}
 			</div>
 			<ProgressSegments measure={measure} />
 		</div>
