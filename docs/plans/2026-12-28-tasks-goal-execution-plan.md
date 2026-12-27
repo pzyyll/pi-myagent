@@ -1,17 +1,17 @@
 # Implementation Plan
 
-**Goal:** Let a person start autonomous work from Tasks or the session composer and select how the agent verifies completion.
+**Goal:** Start autonomous execution from the Tasks panel for an existing goal or through `goal_create(autonomous: true)` for a new goal. Use the same global verification policy for both.
 
-**Inputs:** Julian's Goal prototype, revision 6, including the revision 5 copy change; `roam/tasks/`; Pi Roam 1.12.0; the installed Pi Durable generation hooks.
+**Inputs:** Julian's approved option A (explicit natural-language request, no second confirmation), superseding the entry points in prototype revision 6; `roam/tasks/`; Pi Roam 1.12.0; the installed Pi Durable generation hooks.
 
 **Assumptions:**
 
-- Start only in an existing session's main agent conversation. Keep ordinary goals in tracking mode. A person must authorize each start or resume. One session can run one goal at a time.
+- Start only in an existing session's main agent conversation. Keep ordinary goals in tracking mode. A person starts an existing goal or resumes an execution in Tasks. For a new goal, an explicit natural-language request to create and run a long-running task is sufficient. Never ask for a second click. One session can run one goal at a time.
 - The global default is agent self-check. Apply changes at the next evaluation. An independent evaluation uses a separate, tool-free call to the selected provider and model, not a change to the working model.
 - Pause and Stop affect automatic continuation at a safe boundary. Neither kills a command. Native Stop remains the immediate interruption control. Never restart after a native Stop without a new explicit action.
-- No iteration cap, token budget, deadline, slash command, separate settings dialog, or new plugin. Do not add the removed send hint. Prevent repeated **no progress**, not long runs that make progress.
+- No iteration cap, token budget, deadline, Composer change, `/goal` parser, command menu entry, separate settings dialog, host patch or new plugin. Prevent repeated **no progress**, not long runs that make progress.
 
-**Architecture:** Keep execution separate from the task tree's weighted progress. The server authorizes and persists a goal-bound execution; the worker evaluates final answers through `GenerationTask.onYield`. Only a matching live execution may continue. Project its state into the existing Tasks panel and composer.
+**Architecture:** Keep execution separate from the task tree's weighted progress. The panel starts one new run through `SessionControl.send`. The tool creates the goal and binds it to the **current** run in a single board transaction without sending another message. Both paths use the same persisted execution, `GenerationTask.onYield` checks and panel controls.
 
 **Tech Stack:** TypeScript, React, Elanor, Pi Roam v1 extensions, Pi Durable, Chord, Bun, Node test runner, Chromium and mise.
 
@@ -23,38 +23,39 @@
 - Create `roam/tasks/domain/execution.ts`: execution transitions and progress checks. Keep task transitions in `roam/tasks/domain/transitions.ts`.
 - Modify `roam/tasks/worker.ts`; create `roam/tasks/evaluation.ts`: main-run binding, continuation, evidence checks and one-shot model evaluation.
 - Modify `roam/tasks/settings.tsx` and `roam/tasks/messages.ts`: global settings rows and localized labels. Use `roam/auto-session-name/web.tsx` and `roam/auto-session-name/worker.ts` as references, not plugin dependencies.
-- Modify `roam/tasks/components/TasksPanel.tsx`, `roam/tasks/components/ProgressBar.tsx`, `roam/tasks/components/tasks.module.css` and `roam/tasks/web.tsx`. Create `roam/tasks/components/GoalControl.tsx` and, only after the composer gate passes, `roam/tasks/components/GoalComposer.tsx`.
-- Tests: extend `roam/tasks/test/migration.test.ts`, `roam/tasks/test/controls.test.ts`, `test/pages/tasks-settings.test.tsx`, `test/pages/tasks-plans.test.tsx`. Create `roam/tasks/test/execution.test.ts`, `roam/tasks/test/evaluation.test.ts` and `test/pages/tasks-goal-composer.test.tsx`.
+- Modify `roam/tasks/components/TasksPanel.tsx`, `roam/tasks/components/ProgressBar.tsx`, `roam/tasks/components/tasks.module.css`. Create `roam/tasks/components/GoalControl.tsx` for panel controls. Keep existing `roam/tasks/web.tsx` registrations.
+- Tests: extend `roam/tasks/test/migration.test.ts`, `roam/tasks/test/controls.test.ts`, `test/pages/tasks-settings.test.tsx`, `test/pages/tasks-plans.test.tsx`. Create `roam/tasks/test/execution.test.ts`, `roam/tasks/test/evaluation.test.ts`. Extend `roam/tasks/test/tools.test.ts` and `roam/tasks/test/store.test.ts` for atomic creation and replay.
 - Update `roam/tasks/README.md` for usage, permissions, model cost and recovery. Do not change the loader, CLI, host packages or Watchdog.
 
 ## Seams
 
-1. **Composer submission:** an armed send and a normal send through the real session composer.
+1. **Goal creation:** `goal_create` in direct and Code Mode, its `plan-create` transaction and the current run's execution binding.
 2. **Settings:** `TasksSettingsKind.configure` and its existing `thingPage` settings face.
 3. **Execution:** proposed `TasksBoard.execution` command and observable board snapshot. Existing `execute`, `plan` and `readTree` retain their responsibilities.
 4. **Delivery:** authorized main-conversation input via `SessionControl.send`, with a stable request ID.
 5. **Generation:** final answers, tool results, queued inputs and run settlement through the real worker harness.
 6. **Evaluation:** selected provider/model request, structured verdict and recorded usage through the session's model interface.
-7. **Tasks UI:** existing progress row, active goal selector, history and composer controls.
+7. **Tasks UI:** existing progress row, active goal selector, history and shared execution controls.
 
-Confirm these seams before writing implementation tests. Proposed names below describe new code, not host APIs.
+Proposed names below describe new code, not host APIs.
+
+## Option A: execution intent
+
+| Request                                                | Tool or action                        | Result                                           |
+| ------------------------------------------------------ | ------------------------------------- | ------------------------------------------------ |
+| Create a long-running task to fix the login tests      | `goal_create` with `autonomous: true` | Create and run now, without confirmation         |
+| Create a task to refactor this large module            | Omit `autonomous` or use `false`      | Track only; no automatic continuation            |
+| Draft a plan for a long-running task, but do not start | No autonomous creation                | Respect the planning-only request                |
+| Run the existing goal to completion                    | Use the Tasks panel action            | Reuse the active tree; do not create a duplicate |
+| Resume a paused goal                                   | Use Resume in Tasks                   | Reuse the execution with a new epoch             |
+
+The model selects the flag from the person's intent, not a keyword match. A task's complexity, a tool result, a quoted example or a request to explain this feature is not authorization. If the objective is missing, ask what to do before creating anything. Keep existing rules for switching away from unfinished work. Never treat prior approval as standing permission for a later goal.
 
 ## Tasks
 
 Run from the repository root. Use the TDD skill. For **each** scenario, run the indicated command once after adding a failing assertion and again after the smallest fix. The first run must fail for the stated behavior, not import, browser or fixture setup. The second must pass. Keep each slice independently reviewable. Use `bun install --frozen-lockfile` only if dependencies are missing.
 
-### 1. Prove the native send boundary first
-
-**Seam:** Composer submission. **Files:** `test/pages/tasks-goal-composer.test.tsx`, `roam/tasks/web.tsx`, `roam/tasks/components/GoalComposer.tsx`.
-
-- [ ] Red: mount a real session composer in the page harness. Arm Goal, type a unique phrase, press Enter, and observe the submitted intent and number of agent inputs. Repeat with Send. Today there is no Goal control or intent.
-- [ ] Green gate: register `composerPart` in `controls`. Prove a **supported** way to bind this pane's explicit intent to that exact submitted message before dispatch, preserving the native draft and rejection path. Exercise a second pane, chat-to-people, an upload waiting to land, a rejected send and a normal follow-up. Only the armed main-agent send may carry execution intent. Use a test-local receiver until task 9.
-- [ ] Inspect `node_modules/@earendil-works/pi-roam/plugins/transcript/contract.web.ts` (`ComposerButtonProps`, `ComposerProps.send`) and `node_modules/@earendil-works/pi-roam/plugins/transcript/composer.tsx`. The button props expose insertion and focus, not a submit interceptor. `Composer.useActions().getValue()` alone does not capture submission. A token replacement is not a wrapper around the native component.
-- [ ] If no public seam passes, keep the failing experiment out of shipped changes. Record the missing hook. Continue tasks 2–8. **Block task 9** and ask for approval for a host submit extension or a revised explicit action. Do not intercept DOM events, replace the composer, parse a text prefix, or arm the next unrelated message on the server.
-
-**Red → green:** `mise run test:roam:page` — missing or double submission → exactly one intent, no accidental send. A blocked gate is not a pass.
-
-### 2. Persist the global verification policy
+### 1. Persist the global verification policy
 
 **Seam:** Settings. **Files:** `roam/tasks/contract.ts`, `roam/tasks/server.ts`, `roam/tasks/test/migration.test.ts`.
 
@@ -63,7 +64,7 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam` — missing policy or lost fields → migrated values round-trip; viewers cannot configure.
 
-### 3. Select an actual reviewer in Global Settings
+### 2. Select an actual reviewer in Global Settings
 
 **Seam:** Settings. **Files:** `roam/tasks/settings.tsx`, `roam/tasks/messages.ts`, `test/pages/tasks-settings.test.tsx`, `test/pages/tasks.node.ts` if the existing configure helper needs extension.
 
@@ -73,18 +74,18 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam:page` — no reviewer row → keyboard selection, persistence and read-only behavior pass.
 
-### 4. Bind execution to a goal, not its percentage
+### 3. Bind execution to a goal, not its percentage
 
 **Seam:** Execution. **Files:** `roam/tasks/contract.ts`, `roam/tasks/server.ts`, `roam/tasks/domain/execution.ts`, `roam/tasks/test/migration.test.ts`, `roam/tasks/test/execution.test.ts`.
 
 - [ ] Red: reopen a v7 board with history and a 100% active tree. Neither starts nor completes an execution. Start once as an authorized person, retry the same command, then submit a stale command after a goal change.
 - [ ] Green: migrate `Boards` v7 → v8 with a per-tree execution record, absent meaning tracking. Preserve IDs, receipts, comments, revisions, tasks and history. Expose the active execution in the snapshot. Update affected local and remote contract versions and migration fixtures. Use the existing board transaction and receipt pattern.
-- [ ] Add person commands `start`, `pause`, `resume`, `stop`. Check session edit and send permissions and expected active tree/revision. Reject agents, viewers, other sessions, empty goals, conflicting starts and stale requests. Require a nonempty objective from `expectedOutcome`, description or meaningful title. Freeze the objective and constraints for that execution.
-- [ ] Record execution ID, tree ID, epoch, initiating person, delivery ID, phase, bound run identity, last decision key, progress fingerprint, consecutive stalls and short reason. Keep the counters separate from task edits. Start → starting → running ↔ evaluating → completed. Pause, blocked and interrupted require explicit resume with a new epoch. Stop invalidates the epoch and retains progress. A fresh start creates a new execution ID. Reject activation, replacement and objective edits while live; allow normal task updates. Ignore late results for old epochs.
+- [ ] Add person commands `start`, `pause`, `resume`, `stop`. Check session edit and send permissions and expected active tree/revision. Reject agent calls to these person-only controls. The separate creation path in task 8 is the only agent start path. Reject viewers, other sessions, empty goals, conflicting starts and stale requests. Require a nonempty objective from `expectedOutcome`, description or meaningful title. Freeze the objective and constraints for that execution.
+- [ ] Record execution ID, tree ID, epoch, initiating person, source (`panel` or `goal_create`), source-specific binding (panel delivery ID or original person entry and tool call ID), phase, bound run identity, last decision key, progress fingerprint, consecutive stalls and short reason. Keep the counters separate from task edits. Start → starting → running ↔ evaluating → completed. Pause, blocked and interrupted require explicit resume with a new epoch. Stop invalidates the epoch and retains progress. A fresh start creates a new execution ID. Reject activation, replacement and objective edits while live; allow normal task updates. Ignore late results for old epochs.
 
 **Red → green:** `mise run test:roam` — no execution state → migration, replay, action permissions and stale results pass.
 
-### 5. Deliver one explicit start and bind only its run
+### 4. Deliver one panel start or resume and bind only its run
 
 **Seam:** Delivery. **Files:** `roam/tasks/server.ts`, `roam/tasks/contract.ts`, `roam/tasks/worker.ts`, `roam/tasks/test/controls.test.ts`.
 
@@ -95,7 +96,7 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam` — no matching run → one bound input; retries never start a second run.
 
-### 6. Continue unfinished work and verify self-checks
+### 5. Continue unfinished work and verify self-checks
 
 **Seam:** Generation. **Files:** `roam/tasks/worker.ts`, `roam/tasks/evaluation.ts`, `roam/tasks/domain/execution.ts`, `roam/tasks/test/execution.test.ts`.
 
@@ -106,7 +107,7 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam` — premature exit → continuation, verified completion and safe blocking. Verify both direct and Code Mode tool paths.
 
-### 7. Evaluate with the selected model
+### 6. Evaluate with the selected model
 
 **Seam:** Evaluation. **Files:** `roam/tasks/evaluation.ts`, `roam/tasks/worker.ts`, `roam/tasks/test/evaluation.test.ts`.
 
@@ -116,7 +117,7 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam` — missing reviewer request → correct route, verdicts, abort and replay behavior. Use the test harness provider; no paid model calls.
 
-### 8. Expose safe controls on the existing panel
+### 7. Expose safe controls on the existing panel
 
 **Seams:** Generation and Tasks UI. **Files:** `roam/tasks/worker.ts`, `roam/tasks/server.ts`, `roam/tasks/components/TasksPanel.tsx`, `roam/tasks/components/ProgressBar.tsx`, `roam/tasks/components/GoalControl.tsx`, `roam/tasks/components/tasks.module.css`, `roam/tasks/messages.ts`, `roam/tasks/test/controls.test.ts`, `test/pages/tasks-plans.test.tsx`.
 
@@ -126,21 +127,34 @@ Run from the repository root. Use the TDD skill. For **each** scenario, run the 
 
 **Red → green:** `mise run test:roam` — stale continuation → none. `mise run test:roam:page` — missing controls → functional controls and unchanged history.
 
-### 9. Connect one-shot Goal mode to submission
+### 8. Create an autonomous goal in the current run
 
-**Seams:** Composer submission and Delivery. **Files:** `roam/tasks/components/GoalComposer.tsx`, `roam/tasks/web.tsx`, `roam/tasks/server.ts`, `roam/tasks/contract.ts`, `roam/tasks/messages.ts`, `test/pages/tasks-goal-composer.test.tsx`, `roam/tasks/test/controls.test.ts`.
+**Seams:** Goal creation and Execution. **Files:** `roam/tasks/contract.ts`, `roam/tasks/server.ts`, `roam/tasks/worker.ts`, `roam/tasks/domain/execution.ts`, `roam/tasks/test/store.test.ts`, `roam/tasks/test/tools.test.ts`.
 
-- [ ] **Requires task 1 to pass.** Red: arm Goal, send by keyboard and by button in separate cases. Expect one new active tree with the submitted objective, one initial actionable task and exactly one main-run input. A second normal message must not create a goal.
-- [ ] Green: bind the pressed state to the mounted main composer only. Preserve the draft on toggle. Do not prefill example text or add a send hint. Keep native attachment, quote, chat, IME and Stop behavior. No mode on start screens, subagents or people-only sends. Explicitly refuse unsupported input before consuming the draft.
-- [ ] Create the tree, initial task and starting receipt in one transaction using the existing atomic goal creation rules. Use the submitted objective as the first actionable task and retain the full text as the outcome. Reuse task 5's binding and exactly one delivery path; do not also invoke a second send. Reject a conflicting live goal. Clear the toggle on acceptance. On failure restore the draft; retry with the original receipt if already created. Verify simultaneous panes cannot cross-arm or duplicate goals.
+- [ ] Red: call `goal_create` from the main agent with a title, expected outcome, one initial task and `autonomous: true`. Expect a single board revision with a new active tree, its initial tasks and a running execution bound to that run. Omission and explicit `false` must keep existing tracking behavior. Reject non-booleans and an empty task batch.
+- [ ] Green: add the optional boolean to the tool parameters and `CreatePlanCommand`, not shared `GoalDetails`. Extend `GOAL_CREATE_ANSWER` and the creation receipt with the autonomous mode and, when started, execution ID and initial phase. Preserve all existing result fields. Do not let `goal_update`, `goal_activate` or `task_create` enable this mode. Apply the same schema in both tool modes.
+- [ ] Use `mainOnly` and the authenticated session worker. Derive the initiating person and input identity from the current run's committed main-conversation input. Do not accept actor, run or receipt IDs from model arguments. Reject ambiguous or missing attribution, non-person origins, denied edit/send access, stale revisions and a live execution. Reject the entire request without a partial goal or silent downgrade. Keep the worker as the recorded actor and the person as the request source.
+- [ ] In `changeGoal`, reuse a Durable tool memo for the command UUID across retries of the same call, including nested Code Mode calls. Include the call identity in the memo key. In `initialTaskDigest`, preserve the legacy digest for omitted/false; distinguish true. Compare the run binding on replay. In `applyPlanCommand`, atomically write the active goal, seed, execution and receipt. Do not create a panel delivery or enter the panel's starting phase.
+- [ ] Replay a successful call after a lost response: return its original receipt without another execution, even after Stop. Changed intent with the same command ID must conflict. Race panel Start against autonomous creation: at most one live execution, no orphan tree. Test a rejected batch, permission revocation, subagents and non-main conversations.
 
-**Red → green:** `mise run test:roam:page` and `mise run test:roam` — ordinary or duplicate input → exactly one goal and run, intact native behavior.
+**Red → green:** `mise run test:roam` — unsupported flag or tracking-only creation → atomic creation, correct scope, compatible retries and no duplicate start.
+
+### 9. Continue the creating run without another input
+
+**Seams:** Goal creation, Generation and Tasks UI. **Files:** `roam/tasks/worker.ts`, `roam/tasks/evaluation.ts`, `roam/tasks/test/execution.test.ts`, `roam/tasks/test/controls.test.ts`, `test/pages/tasks-plans.test.tsx`.
+
+- [ ] Red: in a scripted main conversation, submit one explicit long-running request. The model calls the tool with true and then answers early. Expect the new goal running in Tasks, zero calls to `SessionControl.send` for this start, no second person input, no confirmation and one continuation for the missing work. Repeat with false: the answer ends normally.
+- [ ] Green: add the option A examples and exclusions to the main-only task prompt and tool description. Use the current run binding from task 8 in the same execution lookup as panel starts. Refresh the objective and progress for the next request. Use the existing tool result to tell the model that work is running. Never queue a synthetic start, arm the next user turn or wait for another send.
+- [ ] In both tool modes verify self-check and independent verification, pause during work, Stop during review, manual resume and native interruption. Resume via the panel delivery path only. After a failed or aborted run a later ordinary message must not restart it. Confirm that controls act on the same tree and execution shown by the tool result.
+- [ ] Scripted calls prove routing, not model intent recognition. Review the prompt against the option A table. If a live model trial is separately approved, compare the actual flag on explicit, ordinary, quoted and planning-only requests. Report any false starts; do not claim deterministic intent detection.
+
+**Red → green:** `mise run test:roam` and `mise run test:roam:page` — unbound or duplicate run → one continuing run, shared controls, no confirmation and unchanged ordinary behavior.
 
 ## Final Validation
 
-- [ ] Update `roam/tasks/README.md` with the actual delivered entrances, global settings, authority, stop semantics, model use and recovery. Do not claim a blocked entrance works.
+- [ ] Update `roam/tasks/README.md` with both entry points, the optional flag and default, example requests, global verification settings, authority, stop semantics, model use and recovery.
 - [ ] Run `mise run test:roam`, `mise run test:roam:page`, `mise run check` and `git diff --check`. Expect all to exit 0. The page task uses Chromium or Edge. Check native light/dark themes, narrow panes, keyboard operation and focus restoration.
-- [ ] In the isolated test host, start from each supported entrance. Observe incomplete → continuing → evaluating → complete. Repeat with review pending, a rejected verdict, a stale reply and native Stop. Verify a plain tracking goal never starts itself. Record test names, results and any blocked gate.
+- [ ] In the isolated test host, start from each entrance. Count one new delivery for panel Start and zero additional deliveries for tool creation. Observe incomplete → continuing → evaluating → complete. Repeat with review pending, a rejected verdict, a stale reply and native Stop. Verify a plain tracking goal never starts itself. Record test names, results and any blocked gate.
 - [ ] Review scoped changes and commit locally. Do not push, install into the live Pi, restart it or perform a paid smoke test without approval.
 
 ## Failure Behavior
@@ -149,7 +163,7 @@ Unknown main identity, stale scope, missing settings, revoked access or uncertai
 
 ## Privacy and Security
 
-Require the same session authorization as a person sending work. A model cannot authorize its own start or change the global policy. Do not expose a raw model catalog to unauthorized readers. A different provider can receive evaluation data: show that provider before selection, honor session restrictions and minimize evidence. Never send secrets, hidden reasoning or an entire transcript by default. Do not log reviewer prompts or raw provider responses.
+Require the same session authorization as a person sending work. Option A delegates interpretation of a person's request to the main model. The server enforces identity, scope, permissions and replay checks, **not** the meaning of a sentence. A mistaken true flag can start extra model calls without a second prompt. Show running state and Stop immediately. The flag does not grant tool permissions, waive required approvals or change the global policy. Do not expose a raw model catalog to unauthorized readers. A different provider can receive evaluation data: show that provider before selection, honor session restrictions and minimize evidence. Never send secrets, hidden reasoning or an entire transcript by default. Do not log reviewer prompts or raw provider responses.
 
 ## Rollout Notes
 
@@ -163,4 +177,4 @@ Default all upgraded goals to tracking. Test migrations against isolated prior-v
 
 ## Open Questions
 
-The native send seam is unproven. Task 1 makes this a release gate, not an assumed API. If it fails, present the smallest supported integration change for approval before implementing the composer path. The panel and global settings do not depend on that decision.
+No product decision is pending. Verify current-run attribution in both tool modes before enabling autonomous creation. If a stable origin cannot be established, fail closed and report the missing capability. Never fall back to the most recent person message in history.
