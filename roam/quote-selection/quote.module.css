@@ -1,0 +1,5 @@
+/* Layout the kit cannot supply: the action floats above the page near the browser selection. */
+.action {
+	position: fixed;
+	z-index: 1000;
+}

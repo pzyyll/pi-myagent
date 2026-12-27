@@ -24,6 +24,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 			"myroam.my-agent-setting",
 			"myroam.newapi",
 			"myroam.notifications",
+			"myroam.quote-selection",
 			"myroam.supergrok",
 			"myroam.tasks",
 			"myroam.usage-bar",

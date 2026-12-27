@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.quote-selection",
+	"version": "0.1.0",
+	"title": "Quote Selection",
+	"description": "Shows a local Quote text action below a selection inside an assistant answer and quotes only that selection into the same pane's composer."
+}
