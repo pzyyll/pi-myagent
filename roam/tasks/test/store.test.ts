@@ -832,4 +832,107 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		assert.equal(after.tree.events.length, before.tree.events.length);
 		assert.equal(messages.message("taskNotFound").key, "taskNotFound");
 	});
+
+	it("atomically creates an autonomous goal and running execution in one board revision, preserves legacy digests, and rejects conflicts/missing attribution", () => {
+		const base = emptyBoard();
+		const cmdBase = {
+			kind: "plan-create" as const,
+			commandId: "auto-1" as CommandId,
+			expectedBoardRevision: 0,
+			title: "Autonomous auth fix",
+			expectedOutcome: "Auth tests pass",
+			tasks: [{ title: "Fix auth", stage: "in_progress" as const }],
+		};
+		// Missing autonomousStart fails closed with zero partial tree.
+		assert.throws(() =>
+			applyPlanCommand(
+				base,
+				{ ...cmdBase, autonomous: true } as PlanCommand,
+				{ actor: { kind: "agent", name: "Agent" }, now: 1000 as never, newId: () => "g-fail" },
+			),
+		);
+		// Atomic autonomous creation writes active tree, seed, running execution (source: goal_create) and receipt together.
+		const created = (applyPlanCommand as unknown as (
+			b: typeof base,
+			c: PlanCommand,
+			m: Record<string, unknown>,
+		) => ReturnType<typeof applyPlanCommand>)(
+			base,
+			{ ...cmdBase, autonomous: true } as PlanCommand,
+			{
+				actor: { kind: "agent", name: "Agent" },
+				now: 1000 as never,
+				newId: () => "g-auto",
+				newExecutionId: () => "exec-auto",
+				autonomousStart: {
+					initiator: { person: "p-1", name: "Julian" },
+					entryId: "12",
+					callId: "call-1",
+					conversationKey: "1",
+				},
+			},
+		);
+		assert.equal(created.board.revision, 1);
+		assert.equal(created.board.active, "g-auto");
+		assert.equal(created.board.executions?.["g-auto"]?.phase, "running");
+		assert.equal(created.board.executions?.["g-auto"]?.source, "goal_create");
+		assert.equal(created.board.executions?.["g-auto"]?.initiatedBy.person, "p-1");
+		assert.deepEqual(created.board.executions?.["g-auto"]?.origin, {
+			kind: "goal_create",
+			entryId: "12",
+			callId: "call-1",
+		});
+		assert.equal((created.outcome.result as Record<string, unknown>).autonomous, true);
+		assert.equal((created.outcome.result as Record<string, unknown>).executionId, "exec-auto");
+		assert.equal((created.outcome.result as Record<string, unknown>).executionPhase, "running");
+
+		// Replay returns the original receipt even after Stop.
+		const stoppedBoard = {
+			...created.board,
+			executions: {
+				...created.board.executions,
+				"g-auto": { ...created.board.executions!["g-auto"]!, phase: "stopped" as const, epoch: 2 },
+			},
+		};
+		const replay = (applyPlanCommand as unknown as (
+			b: typeof base,
+			c: PlanCommand,
+			m: Record<string, unknown>,
+		) => ReturnType<typeof applyPlanCommand>)(
+			stoppedBoard,
+			{ ...cmdBase, autonomous: true } as PlanCommand,
+			{
+				actor: { kind: "agent", name: "Agent" },
+				now: 2000 as never,
+				newId: () => "g-dup",
+				newExecutionId: () => "exec-dup",
+				autonomousStart: {
+					initiator: { person: "p-1", name: "Julian" },
+					entryId: "12",
+					callId: "call-1",
+					conversationKey: "1",
+				},
+			},
+		);
+		assert.equal(replay.outcome.duplicate, true);
+		assert.equal(replay.board.executions?.["g-auto"]?.phase, "stopped", "replay must not restart after Stop");
+		assert.equal((replay.outcome.result as Record<string, unknown>).executionId, "exec-auto");
+
+		// Changing autonomous: true -> false with the same commandId must conflict.
+		assert.throws(() =>
+			applyPlanCommand(
+				created.board,
+				{ ...cmdBase, autonomous: false } as PlanCommand,
+				{ actor: { kind: "agent", name: "Agent" }, now: 2000 as never, newId: () => "g-conflict" },
+			),
+		);
+
+		// Tracking-only replay matches omitted vs omitted cleanly without creating an execution.
+		const tracking = applyPlanCommand(
+			base,
+			{ ...cmdBase, commandId: "track-1" as CommandId },
+			{ actor: { kind: "agent", name: "Agent" }, now: 1000 as never, newId: () => "g-track" },
+		);
+		assert.equal(tracking.board.executions?.["g-track"], undefined);
+	});
 });

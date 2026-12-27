@@ -30,7 +30,10 @@ import {
 	activeExecutionOf,
 	EXECUTION_RECEIPTS_MAX,
 	ExecutionCommand,
+	ExecutionId,
+	ExecutionInitiator,
 	ExecutionOutcome,
+	ExecutionPhase,
 	ExecutionReceipt,
 	ExecutionTransition,
 	GoalExecution,
@@ -143,6 +146,15 @@ const GoalSeed = obj({
 /** How many plan-command receipts one session board keeps (oldest dropped first). */
 export const PLAN_RECEIPTS_MAX = 200;
 
+/** Server-verified attribution for an atomic `goal_create(autonomous: true)` call (never taken from model args). */
+export const AutonomousStart = obj({
+	initiator: ExecutionInitiator,
+	entryId: str({ min: 1, max: 160 }),
+	callId: str({ min: 1, max: 200 }),
+	conversationKey: opt(str({ min: 1, max: 64 })),
+});
+export type AutonomousStart = Static<typeof AutonomousStart>;
+
 /** One plan command's idempotency receipt: what it asked and the board revision it answered with. */
 export const PlanCommandReceipt = obj({
 	command: CommandIdSchema,
@@ -154,6 +166,11 @@ export const PlanCommandReceipt = obj({
 	seedDigest: opt(str({ max: 64 })),
 	tree: TreeIdSchema,
 	title: opt(str({ max: 200 })),
+	autonomous: opt(bool()),
+	executionId: opt(ExecutionId),
+	executionPhase: opt(ExecutionPhase),
+	entryId: opt(str({ min: 1, max: 160 })),
+	callId: opt(str({ min: 1, max: 200 })),
 });
 export type PlanCommandReceipt = Static<typeof PlanCommandReceipt>;
 
@@ -322,11 +339,12 @@ export const Command = union([
 ]);
 export type Command = Static<typeof Command>;
 
-/** People may start empty. Agent commands must include an initial task batch. */
+/** People may start empty. Agent commands must include an initial task batch. Only `goal_create` may set `autonomous`. */
 export const CreatePlanCommand = obj({
 	kind: lit("plan-create"),
 	...GoalDetails,
 	tasks: opt(TaskBatch),
+	autonomous: opt(bool()),
 	commandId: CommandIdSchema,
 	expectedBoardRevision: int({ min: 0 }),
 	title: str({ min: 1, max: 200 }),
@@ -356,7 +374,15 @@ export type PlanCommand = Static<typeof PlanCommand>;
 /** What a plan command did. */
 export const PlanCommandResult = union([
 	obj({ kind: lit("updated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
-	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }), seed: opt(GoalSeed) }),
+	obj({
+		kind: lit("created"),
+		tree: TreeIdSchema,
+		title: str({ max: 200 }),
+		seed: opt(GoalSeed),
+		autonomous: opt(bool()),
+		executionId: opt(ExecutionId),
+		executionPhase: opt(ExecutionPhase),
+	}),
 	obj({ kind: lit("activated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 ]);
 export type PlanCommandResult = Static<typeof PlanCommandResult>;
@@ -491,7 +517,7 @@ export const TasksBoard = tasksPlugin.remote("board", {
 		/** Applies one command; answers its outcome (a repeated command id answers the receipt without a new event). */
 		execute: method(obj({ command: Command }), CommandOutcome),
 		/** Applies one plan command; answers the active plan and resulting board revision. */
-		plan: method(obj({ command: PlanCommand }), PlanCommandOutcome),
+		plan: method(obj({ command: PlanCommand, autonomousStart: opt(AutonomousStart) }), PlanCommandOutcome),
 		/** Applies one person-only goal execution command (start, pause, resume, stop). */
 		execution: method(obj({ command: ExecutionCommand }), ExecutionOutcome),
 		/** Applies one worker-only execution state transition guarded by (executionId, epoch). */

@@ -389,4 +389,71 @@ describe("task tools", () => {
 			false,
 		);
 	});
+
+	it("goal_create(autonomous: true) creates an active goal and binds a running execution to the current run; false stays tracking", async () => {
+		// Faux repeats "Done." across the automatic continuations triggered by the incomplete task until stall-blocking.
+		h.respond([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("goal_create", {
+						title: "Autonomous fix",
+						expectedOutcome: "Tests pass cleanly",
+						autonomous: true,
+						tasks: [{ title: "Run fix", stage: "in_progress" }],
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Done.")]),
+			fauxAssistantMessage([fauxText("Done.")]),
+			fauxAssistantMessage([fauxText("Done.")]),
+		]);
+		const settled = await h.ask("Create a long-running task to fix tests.", context);
+		assert.equal(settled.status, "done");
+		const created = h
+			.results()
+			.filter((entry) => entry.tool === "goal_create")
+			.at(-1);
+		assert.ok(created !== undefined);
+		assert.equal(created.isError, false, created.text);
+		const parsed = jsonOf(created);
+		assert.equal(parsed.autonomous, true);
+		assert.equal(parsed.executionPhase, "running");
+		assert.equal(typeof parsed.executionId, "string");
+
+		const snap = await snapshot();
+		assert.equal(snap.execution?.source, "goal_create");
+		assert.equal(snap.execution?.tree, parsed.active);
+		assert.equal(snap.execution?.phase, "blocked");
+
+		// Non-boolean autonomous fails without mutating board.
+		const beforeBad = await snapshot();
+		const bad = await tool("goal_create", {
+			title: "Bad flag",
+			autonomous: "yes" as unknown as boolean,
+			tasks: [{ title: "Bad task" }],
+		});
+		assert.equal(bad.isError, true, bad.text);
+		assert.deepEqual(await snapshot(), beforeBad);
+
+		// goal_update must not accept autonomous execution enablement.
+		const badUpdate = await tool("goal_update", {
+			goal: snap.active,
+			title: "Try toggle",
+			autonomous: true,
+		});
+		assert.equal(badUpdate.isError, true, badUpdate.text);
+
+		// Tracking-only goal_create(autonomous: false) ends normally with no execution created.
+		const tracking = await tool("goal_create", {
+			title: "Tracking only",
+			autonomous: false,
+			tasks: [{ title: "Track me", stage: "in_progress" }],
+		});
+		assert.equal(tracking.isError, false, tracking.text);
+		const trackingParsed = jsonOf(tracking);
+		assert.equal(trackingParsed.autonomous, undefined);
+		assert.equal(trackingParsed.executionId, undefined);
+		assert.equal((await snapshot()).execution, undefined);
+	});
 });

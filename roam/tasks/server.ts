@@ -25,6 +25,7 @@ import {
 	method,
 	nul,
 	obj,
+	opt,
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
@@ -40,6 +41,8 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Actor,
 	Actor as ActorSchema,
+	type AutonomousStart,
+	AutonomousStart as AutonomousStartSchema,
 	type Command,
 	Command as CommandSchema,
 	type CommandId,
@@ -93,6 +96,7 @@ import { applyCommand } from "./domain/transitions.ts";
 import {
 	applyExecutionCommand,
 	applyExecutionTransition,
+	createRunningExecution,
 	hasLiveExecution,
 } from "./domain/execution.ts";
 import { fail, TaskError } from "./domain/task.ts";
@@ -246,6 +250,7 @@ const TasksStore = tasksPlugin.local("store", {
 				actor: ActorSchema,
 				now: EpochMsSchema,
 				command: PlanCommandSchema,
+				autonomousStart: opt(AutonomousStartSchema),
 			}),
 			PlanCommandOutcomeSchema,
 		),
@@ -291,10 +296,12 @@ function requireAgentGoal(board: SessionBoard, tree: TreeId, actor: Actor) {
 }
 
 function initialTaskDigest(command: Extract<PlanCommand, { kind: "plan-create" }>) {
-	const { description, expectedOutcome, tasks } = command;
-	if (tasks === undefined && description === undefined && expectedOutcome === undefined) return undefined;
-	// Ignore object key order on retry. Keep array order because it sets the order of tasks and steps.
-	const input = JSON.stringify([description, expectedOutcome, tasks], (_key, value: unknown) => {
+	const { description, expectedOutcome, tasks, autonomous } = command;
+	if (tasks === undefined && description === undefined && expectedOutcome === undefined && autonomous !== true)
+		return undefined;
+	// Preserve legacy digests verbatim when autonomous is omitted or false; distinguish true.
+	const payload = autonomous === true ? [description, expectedOutcome, tasks, "autonomous:true"] : [description, expectedOutcome, tasks];
+	const input = JSON.stringify(payload, (_key, value: unknown) => {
 		if (!value || typeof value !== "object" || Array.isArray(value)) return value;
 		return Object.fromEntries(
 			Object.keys(value)
@@ -309,7 +316,13 @@ function initialTaskDigest(command: Extract<PlanCommand, { kind: "plan-create" }
 export function applyPlanCommand(
 	board: SessionBoard,
 	command: PlanCommand,
-	meta: { readonly actor: Actor; readonly now: EpochMs; readonly newId: () => string },
+	meta: {
+		readonly actor: Actor;
+		readonly now: EpochMs;
+		readonly newId: () => string;
+		readonly newExecutionId?: () => ExecutionId;
+		readonly autonomousStart?: AutonomousStart;
+	},
 ): { readonly board: SessionBoard; readonly outcome: PlanCommandOutcome } {
 	const title = command.kind === "plan-create" ? command.title.trim() : undefined;
 	if (command.kind === "plan-create" && meta.actor.kind === "agent" && !command.tasks?.length)
@@ -326,7 +339,13 @@ export function applyPlanCommand(
 					existing.changes?.description === command.changes.description &&
 					existing.changes?.expectedOutcome === command.changes.expectedOutcome
 				: existing.action === "create"
-					? command.kind === "plan-create" && existing.title === title && existing.seedDigest === seedDigest
+					? command.kind === "plan-create" &&
+						existing.title === title &&
+						existing.seedDigest === seedDigest &&
+						(existing.autonomous === true) === (command.autonomous === true) &&
+						(command.autonomous !== true ||
+							(existing.entryId === meta.autonomousStart?.entryId &&
+								existing.callId === meta.autonomousStart?.callId))
 					: command.kind === "plan-activate" && existing.tree === command.tree;
 		if (!same)
 			fail("invalid", "planCommandConflict", "myroam.tasks: this goal command id was used for another request");
@@ -340,6 +359,9 @@ export function applyPlanCommand(
 					tree: existing.tree,
 					title: existing.title ?? board.trees[existing.tree]?.title ?? DEFAULT_TREE_TITLE,
 					...(existing.seed ? { seed: existing.seed } : {}),
+					...(existing.autonomous === undefined ? {} : { autonomous: existing.autonomous }),
+					...(existing.executionId === undefined ? {} : { executionId: existing.executionId }),
+					...(existing.executionPhase === undefined ? {} : { executionPhase: existing.executionPhase }),
 				},
 				duplicate: true,
 			},
@@ -387,6 +409,18 @@ export function applyPlanCommand(
 		if (hasLiveExecution(board.executions)) {
 			fail("invalid", "executionLive", "myroam.tasks: cannot replace the active goal while autonomous execution is live");
 		}
+		if (command.autonomous === true) {
+			if (meta.actor.kind !== "agent" || meta.autonomousStart === undefined) {
+				fail(
+					"forbidden",
+					"executionOnlyPerson",
+					"myroam.tasks: autonomous goal_create requires verified main-run person attribution",
+				);
+			}
+			if (!command.tasks?.length) {
+				fail("invalid", "emptyBatch", "myroam.tasks: goal_create requires at least one initial task");
+			}
+		}
 		if (title === undefined || title === "")
 			fail("invalid", "planTitleRequired", "myroam.tasks: a goal needs a title");
 		if (title.length > 200) fail("invalid", "invalidCommand", "myroam.tasks: a goal title is too long");
@@ -418,6 +452,29 @@ export function applyPlanCommand(
 				tasks: applied.result.tasks,
 			};
 		}
+		let execution: GoalExecution | undefined;
+		if (command.autonomous === true && meta.autonomousStart !== undefined) {
+			const execId = (meta.newExecutionId ? meta.newExecutionId() : (meta.newId() as ExecutionId));
+			execution = createRunningExecution({
+				id: execId,
+				tree: created,
+				initiatedBy: meta.autonomousStart.initiator,
+				source: "goal_create",
+				origin: {
+					kind: "goal_create",
+					entryId: meta.autonomousStart.entryId,
+					callId: meta.autonomousStart.callId,
+				},
+				binding: {
+					...(meta.autonomousStart.conversationKey === undefined
+						? {}
+						: { conversationKey: meta.autonomousStart.conversationKey }),
+					entryId: meta.autonomousStart.entryId,
+				},
+				phase: "running",
+				now: meta.now,
+			});
+		}
 		const revision = board.revision + 1;
 
 		const receipt: PlanCommandReceipt = {
@@ -429,6 +486,15 @@ export function applyPlanCommand(
 			...(seedDigest ? { seedDigest } : {}),
 			tree: id,
 			title,
+			...(execution === undefined
+				? {}
+				: {
+						autonomous: true,
+						executionId: execution.id,
+						executionPhase: execution.phase,
+						entryId: meta.autonomousStart!.entryId,
+						callId: meta.autonomousStart!.callId,
+					}),
 		};
 		const next: SessionBoard = {
 			...board,
@@ -437,10 +503,23 @@ export function applyPlanCommand(
 			revision,
 			usedAt,
 			planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
+			...(execution === undefined ? {} : { executions: { ...(board.executions ?? {}), [id]: execution } }),
 		};
 		return {
 			board: next,
-			outcome: { tree: id, revision, result: { kind: "created", tree: id, title, ...(seed ? { seed } : {}) } },
+			outcome: {
+				tree: id,
+				revision,
+				result: {
+					kind: "created",
+					tree: id,
+					title,
+					...(seed ? { seed } : {}),
+					...(execution === undefined
+						? {}
+						: { autonomous: true, executionId: execution.id, executionPhase: execution.phase }),
+				},
+			},
 		};
 	}
 	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown goal command");
@@ -591,14 +670,20 @@ export default defineFacet((host) => {
 				);
 				return outcome;
 			},
-			plan: async ({ session, actor, now, command }, ctx): Promise<PlanCommandOutcome> => {
+			plan: async ({ session, actor, now, command, autonomousStart }, ctx): Promise<PlanCommandOutcome> => {
 				return boards.change(
 					session,
 					(draft) => {
 						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
 						let applied;
 						try {
-							applied = applyPlanCommand(current, command, { actor, now, newId: () => uuidv7() });
+							applied = applyPlanCommand(current, command, {
+								actor,
+								now,
+								newId: () => uuidv7(),
+								newExecutionId: () => uuidv7() as ExecutionId,
+								...(autonomousStart === undefined ? {} : { autonomousStart }),
+							});
 						} catch (error) {
 							throw toChordError(error);
 						}
@@ -608,6 +693,7 @@ export default defineFacet((host) => {
 							draft.revision = applied.board.revision;
 							draft.usedAt = applied.board.usedAt;
 							draft.planReceipts = applied.board.planReceipts;
+							if (applied.board.executions !== undefined) draft.executions = applied.board.executions;
 						}
 						return applied.outcome;
 					},
@@ -694,7 +780,7 @@ export default defineFacet((host) => {
 			return {
 				snapshot: self.derive([board], ([value]) => snapshotOf(session, value as SessionBoard)),
 				execute: (args, ctx) => executeBoard(runtime.value, session, store, args.command, ctx),
-				plan: (args, ctx) => executePlan(session, store, args.command, ctx),
+				plan: (args, ctx) => executePlan(session, store, args.command, args.autonomousStart, ctx),
 				execution: (args, ctx) => executeGoalExecution(runtime.value, session, store, args.command, ctx),
 				transitionExecution: (args, ctx) => transitionGoalExecution(session, store, args.tree, args.transition, ctx),
 				readTree: (args, ctx) => store.readTree({ session, tree: args.tree }, ctx) as Promise<TaskTree>,
@@ -872,8 +958,40 @@ async function executePlan(
 	session: SessionId,
 	store: Reference<typeof TasksStore>,
 	command: PlanCommand,
+	autonomousStart: AutonomousStart | undefined,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<PlanCommandOutcome> {
+	if (command.kind === "plan-create" && command.autonomous === true) {
+		const principal = ctx.principal;
+		if (principal?.kind !== "worker" || principal.session !== session || autonomousStart === undefined) {
+			throw forbidden("myroam.tasks: autonomous goal_create requires this session's verified main worker", {
+				message: errorMessage("executionOnlyPerson"),
+			});
+		}
+		const initiatorPerson = autonomousStart.initiator.person.trim();
+		if (initiatorPerson === "") {
+			throw forbidden("myroam.tasks: autonomous goal_create requires a verified initiating person", {
+				message: errorMessage("executionOnlyPerson"),
+			});
+		}
+		const access = await ctx.get(SessionAccess, {
+			session,
+			callerKey: callerKey({ kind: "person", person: initiatorPerson as never, name: autonomousStart.initiator.name }),
+		});
+		try {
+			const answer = await until(access.answer, (now) => now !== undefined, ctx);
+			const canEdit = answer !== null && answer.ticks.some((tick) => WRITE_TICKS.has(tick));
+			const canSend = answer !== null && answer.ticks.includes("send");
+			if (!canEdit || !canSend) {
+				throw forbidden("myroam.tasks: initiating person lacks edit and send access on this session", {
+					message: errorMessage("readOnly"),
+				});
+			}
+		} finally {
+			access.release();
+		}
+		return store.plan({ session, actor: actorOf(principal), now: epochNow(), command, autonomousStart }, ctx);
+	}
 	await assertCanWrite(session, command, ctx);
 	return store.plan({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
 }

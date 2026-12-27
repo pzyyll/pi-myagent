@@ -66,11 +66,14 @@ import {
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	type AutonomousStart,
 	type Command,
 	type CommandId,
 	type CommandOutcome,
 	ControlRequest,
 	defaultSettings,
+	ExecutionId,
+	ExecutionPhase,
 	ExecutionState,
 	type ExecutionTransition,
 	type GoalExecution,
@@ -295,6 +298,9 @@ const GOAL_CREATE_ANSWER = obj({
 	treeRevision: int({ min: 1 }),
 	progress: TASK_PROGRESS_ANSWER,
 	tasks: arr(obj({ task: TaskId, key: opt(str()), title: str(), stage: TaskStageSchema }), { min: 1, max: 100 }),
+	autonomous: opt(bool()),
+	executionId: opt(ExecutionId),
+	executionPhase: opt(ExecutionPhase),
 });
 
 const TASK_CREATE_ANSWER = obj({
@@ -336,12 +342,22 @@ export type TaskWorkerDeps = {
 	readonly readSnapshot: (context: Context) => Promise<TasksSnapshot>;
 	readonly readTree?: (tree: TreeId, context: Context) => Promise<TaskTree>;
 	readonly execute: (command: Command, context: Context) => Promise<CommandOutcome>;
-	readonly executePlan?: (command: PlanCommand, context: Context) => Promise<PlanCommandOutcome>;
+	readonly executePlan?: (
+		command: PlanCommand,
+		context: Context,
+		autonomousStart?: AutonomousStart,
+	) => Promise<PlanCommandOutcome>;
 	readonly transitionExecution?: (
 		tree: TreeId,
 		transition: ExecutionTransition,
 		context: Context,
 	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
+	/** Reads a committed conversation entry (used for strict `goal_create(autonomous: true)` origin verification). */
+	readonly readEntry?: (
+		conversationId: ConversationId,
+		entryId: EntryId,
+		context: Context,
+	) => Promise<{ readonly kind: string; readonly data?: unknown } | undefined>;
 	/** The global tasks settings thing's values now (defaults when none applies). */
 	readonly readSettings: () => TaskSettings;
 	/** Strict verification policy read for autonomous evaluation (never coerces unavailable to `self`). */
@@ -767,6 +783,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		revision: number | undefined,
 		conversation: ReminderKey,
 		context: Context,
+		opts?: {
+			readonly commandId?: CommandId;
+			readonly autonomousStart?: AutonomousStart;
+		},
 	) {
 		const denied = mainOnly(conversation);
 		if (denied !== undefined) return failure(denied);
@@ -774,8 +794,13 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		try {
 			const snapshot = await deps.readSnapshot(context);
 			const outcome = await deps.executePlan(
-				{ ...change, commandId: uuidv7() as CommandId, expectedBoardRevision: revision ?? snapshot.boardRevision },
+				{
+					...change,
+					commandId: opts?.commandId ?? (uuidv7() as CommandId),
+					expectedBoardRevision: revision ?? snapshot.boardRevision,
+				},
 				context,
+				opts?.autonomousStart,
 			);
 			if (change.kind === "plan-create") {
 				const seed = outcome.result.kind === "created" ? outcome.result.seed : undefined;
@@ -796,6 +821,15 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 						title: drafts[i]!.title.trim(),
 						stage: drafts[i]!.stage ?? "todo",
 					})),
+					...(outcome.result.kind === "created" && outcome.result.autonomous !== undefined
+						? { autonomous: outcome.result.autonomous }
+						: {}),
+					...(outcome.result.kind === "created" && outcome.result.executionId !== undefined
+						? { executionId: outcome.result.executionId }
+						: {}),
+					...(outcome.result.kind === "created" && outcome.result.executionPhase !== undefined
+						? { executionPhase: outcome.result.executionPhase }
+						: {}),
 					...(outcome.duplicate ? { duplicate: true } : {}),
 				});
 			}
@@ -837,16 +871,60 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 				TaskBatch,
 				"Initial tasks. Use steps where useful and parentKey to refer to an earlier draft.",
 			),
+			autonomous: opt(
+				described(
+					bool(),
+					"Set true only when the person explicitly asked to create and run a long-running goal now. Omit or false for tracking only.",
+				),
+			),
 			...revisionFields,
 		}),
 		structuredOutputSchema: GOAL_CREATE_ANSWER,
-		execute: ({ expectedBoardRevision, expectedRevision, ...input }, api, context) =>
-			changeGoal(
+		execute: async ({ expectedBoardRevision, expectedRevision, ...input }, api, context) => {
+			const denied = mainOnly(api.conversationId);
+			if (denied !== undefined) return failure(denied);
+			const memoKey = `goal_create:${api.callId}`;
+			const commandId =
+				typeof api.memo === "function"
+					? await api.memo<CommandId>(memoKey, uuidv7() as CommandId, context)
+					: (uuidv7() as CommandId);
+			let autonomousStart: AutonomousStart | undefined;
+			if (input.autonomous === true) {
+				const live = await api.snapshot(LiveDoc, api.conversationId, context);
+				const run = live?.run;
+				if (run === undefined || run.first === undefined) {
+					return failure("myroam.tasks: cannot start autonomous execution without a committed current run input");
+				}
+				if (live?.runFailure?.first !== undefined && live.runFailure.first === run.first) {
+					return failure("myroam.tasks: cannot start autonomous execution from a continued failed run");
+				}
+				if (run.inputs.length !== 1) {
+					return failure("myroam.tasks: cannot start autonomous execution from a multi-origin or steered run");
+				}
+				const firstEntry =
+					deps.readEntry !== undefined ? await deps.readEntry(api.conversationId, run.first, context) : undefined;
+				if (firstEntry === undefined || drawnInput(firstEntry) !== undefined) {
+					return failure("myroam.tasks: autonomous goal_create requires a direct person message");
+				}
+				const author = inputAuthor(firstEntry);
+				if (author?.kind !== "person") {
+					return failure("myroam.tasks: autonomous goal_create requires verified person attribution");
+				}
+				autonomousStart = {
+					initiator: { person: author.person, name: author.name },
+					entryId: String(run.first),
+					callId: api.callId,
+					conversationKey: conversationKey(api.conversationId),
+				};
+			}
+			return changeGoal(
 				{ kind: "plan-create", ...input },
 				expectedBoardRevision ?? expectedRevision,
 				api.conversationId,
 				context,
-			),
+				{ commandId, ...(autonomousStart === undefined ? {} : { autonomousStart }) },
+			);
+		},
 	});
 	const goalActivateTool = defineTool({
 		name: "goal_activate",
@@ -1452,11 +1530,14 @@ function runtimeDeps(
 					board.release();
 				}
 			}, context),
-		executePlan: (command, context) =>
+		executePlan: (command, context, autonomousStart) =>
 			chord(async (ctx) => {
 				const board = await ctx.get(TasksBoard, { session });
 				try {
-					return await board.plan({ command }, ctx);
+					return await board.plan(
+						{ command, ...(autonomousStart === undefined ? {} : { autonomousStart }) },
+						ctx,
+					);
 				} finally {
 					board.release();
 				}
@@ -1580,8 +1661,17 @@ export default defineFacet((host, self) => {
 		};
 		const readVerificationPolicy = (): VerificationPolicyRead => readVerificationPolicyFromThing(settingsThing);
 		const deps = runtimeDeps(session, isMainConversation);
+		const readEntry = async (convId: ConversationId, entryId: EntryId, ctx: Context) => {
+			const opened = await until(harness, (value) => value !== undefined, ctx);
+			if (opened === undefined) return undefined;
+			const conv = await opened.durable.conversation(convId, ctx);
+			if (conv === undefined) return undefined;
+			const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, ctx);
+			return page.items[0];
+		};
 		const worker = createTaskWorker({
 			...deps,
+			readEntry,
 			readSettings,
 			readVerificationPolicy,
 		});
