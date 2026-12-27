@@ -14,6 +14,8 @@ import {
 	SessionId as SessionIdSchema,
 	type Static,
 	union,
+	type WorkspaceId,
+	WorkspaceId as WorkspaceIdSchema,
 } from "@earendil-works/pi-roam/v1";
 import { type ProviderId, ProviderId as ProviderIdSchema } from "@earendil-works/pi-roam/v1/providers";
 import { usagePlugin } from "./plugin.ts";
@@ -39,11 +41,17 @@ export const UsageWallet = obj({
 	granted: num(),
 });
 
+/** Where the read was scoped: a session, or a place before a session exists. Exactly one is set. */
+const UsageScope = {
+	session: opt(SessionIdSchema),
+	workspace: opt(WorkspaceIdSchema),
+	provider: ProviderIdSchema,
+};
+
 /** A supported channel's numbers for one provider instance. No credential and no upstream body. */
 export const UsageSnapshot = obj({
 	kind: lit("usage"),
-	session: SessionIdSchema,
-	provider: ProviderIdSchema,
+	...UsageScope,
 	channel: oneOf("codex", "go", "grok", "deepseek"),
 	windows: arr(UsageWindow),
 	balance: opt(UsageBalance),
@@ -54,22 +62,19 @@ export const UsageSnapshot = obj({
 /** The provider has no billing channel this plugin knows. No usage numbers. */
 export const UnsupportedUsage = obj({
 	kind: lit("unsupported"),
-	session: SessionIdSchema,
-	provider: ProviderIdSchema,
+	...UsageScope,
 });
 
 /** The channel could not be read. The previous numbers, if any, are not replaced with a zero. */
 export const UnavailableUsage = obj({
 	kind: lit("unavailable"),
-	session: SessionIdSchema,
-	provider: ProviderIdSchema,
+	...UsageScope,
 });
 
 /** The account needs a sign-in. This is not a usage percent. */
 export const SignInUsage = obj({
 	kind: lit("sign-in"),
-	session: SessionIdSchema,
-	provider: ProviderIdSchema,
+	...UsageScope,
 });
 
 /** A scoped read of one provider instance. */
@@ -89,16 +94,29 @@ export const UsageReader = usagePlugin.remote("reader", {
 	admission: obj({}),
 	methods: {
 		/**
-		 * The caller's usage of provider `provider` in session `session`. `refresh` asks for a new read of a supported
-		 * channel. A provider the session may not use is refused before any request.
+		 * The caller's usage of provider `provider` in session `session`, or at `workspace` before a session exists.
+		 * `refresh` asks for a new read of a supported channel. A provider that place may not use is refused before any
+		 * request. Send `session` or `workspace`, not both.
 		 */
-		readUsage: method(obj({ session: SessionIdSchema, provider: ProviderIdSchema, refresh: bool() }), UsageRead),
+		readUsage: method(
+			union([
+				obj({ session: SessionIdSchema, provider: ProviderIdSchema, refresh: bool() }),
+				obj({ workspace: WorkspaceIdSchema, provider: ProviderIdSchema, refresh: bool() }),
+			]),
+			UsageRead,
+		),
 		/**
-		 * Which of `providers` have a usage channel this plugin reads. Local account configuration only. No credential
-		 * and no upstream request.
+		 * Which of `providers` have a usage channel this plugin reads, in `session` or at `workspace`. Local account
+		 * configuration only. No credential and no upstream request. Send `session` or `workspace`, not both.
 		 */
-		supported: method(obj({ session: SessionIdSchema, providers: arr(ProviderIdSchema) }), arr(ProviderIdSchema)),
+		supported: method(
+			union([
+				obj({ session: SessionIdSchema, providers: arr(ProviderIdSchema) }),
+				obj({ workspace: WorkspaceIdSchema, providers: arr(ProviderIdSchema) }),
+			]),
+			arr(ProviderIdSchema),
+		),
 	},
 });
 
-export type { ProviderId, SessionId };
+export type { ProviderId, SessionId, WorkspaceId };

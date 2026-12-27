@@ -1,3 +1,6 @@
+.probe {
+	display: contents;
+}
 .trigger {
 	order: -1;
 	position: relative;

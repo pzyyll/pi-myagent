@@ -4,16 +4,19 @@ import {
 	Translations,
 	withAbortSignal,
 	type SessionId,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { type ListedProvider, SessionModels, type ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { type Held, Popover, useHeld, useMessages, usePopup } from "@earendil-works/pi-roam/v1/web";
 import { composerPart, type ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { UsageReader, type UsageRead } from "./contract.ts";
 import { shownMinor } from "./snapshot.ts";
 import { messages } from "./messages.ts";
 import { usagePlugin } from "./plugin.ts";
+import { providerShown, shownAccount, type ShownAccount } from "./start-picker.ts";
 import { usageLevel } from "../../shared/usage-bar/types.ts";
 import styles from "./usage.module.css";
 
@@ -30,17 +33,36 @@ const DEEPSEEK_TOP_UP_URL = "https://platform.deepseek.com/top_up";
 const MODEL = ["model"] as const,
 	LIST = ["listed"] as const,
 	NONE = [] as const;
-export function UsageBar({ where: { session, conversation } }: ComposerButtonProps) {
-	const choice = useHeld(ConversationChoice, session && conversation ? { session, conversation } : undefined, MODEL);
-	const offers = useHeld(SessionModels, session ? { workspace: session, agents: "own" } : undefined, LIST);
-	const reader = useHeld(UsageReader, session ? {} : undefined, NONE);
-	if (!session || choice.kind !== "ready" || offers.kind !== "ready" || reader.kind !== "ready") return null;
+
+/** A session's own account, or the account a new session at a place would use. */
+type Place =
+	| { readonly kind: "session"; readonly id: SessionId }
+	| { readonly kind: "place"; readonly id: WorkspaceId };
+
+export function UsageBar({ where }: ComposerButtonProps) {
+	const { session, conversation } = where;
+	if (session === undefined) return <StartBar workspace={where.workspace} />;
+	return <SessionBar session={session} conversation={conversation} />;
+}
+
+function SessionBar({
+	session,
+	conversation,
+}: {
+	readonly session: SessionId;
+	readonly conversation: ComposerButtonProps["where"]["conversation"];
+}) {
+	const place = useMemo<Place>(() => ({ kind: "session", id: session }), [session]);
+	const choice = useHeld(ConversationChoice, conversation ? { session, conversation } : undefined, MODEL);
+	const offers = useHeld(SessionModels, { workspace: session, agents: "own" }, LIST);
+	const reader = useHeld(UsageReader, {}, NONE);
+	if (choice.kind !== "ready" || offers.kind !== "ready" || reader.kind !== "ready") return null;
 	const rows = offers.held.data.listed.rows;
 	const active = rows.find((row) => row.provider === choice.held.data.model?.provider);
 	return active ? (
 		<Footer
 			key={JSON.stringify([session, active.provider, rows.map((row) => row.provider)])}
-			session={session}
+			place={place}
 			active={active}
 			rows={rows}
 			reader={reader.held.plain}
@@ -48,15 +70,81 @@ export function UsageBar({ where: { session, conversation } }: ComposerButtonPro
 	) : null;
 }
 
+/**
+ * The start composer has no session, and it does not publish the model it will send. The ring follows the model trigger
+ * in this composer's footer: the name people see, matched to one offered account. No match draws nothing.
+ */
+function StartBar({ workspace }: { readonly workspace: WorkspaceId }) {
+	const probe = useRef<HTMLSpanElement>(null);
+	const place = useMemo<Place>(() => ({ kind: "place", id: workspace }), [workspace]);
+	const offers = useSessionModels(workspace, "new");
+	const shown = useShownAccount(probe);
+	const reader = useHeld(UsageReader, {}, NONE);
+	const rows = offers.kind === "ready" ? offers.rows : undefined;
+	const listed = useMemo(
+		() => (rows ?? []).map((row, at) => ({ provider: row.provider, name: row.name, at })),
+		[rows],
+	);
+	const provider = rows === undefined || shown === undefined ? undefined : providerShown(rows, shown);
+	const active = listed.find((row) => row.provider === provider);
+	return (
+		<>
+			<span aria-hidden="true" className={styles.probe} ref={probe} />
+			{active !== undefined && reader.kind === "ready" ? (
+				<Footer
+					key={JSON.stringify([workspace, active.provider, listed.map((row) => row.provider)])}
+					place={place}
+					active={active}
+					rows={listed}
+					reader={reader.held.plain}
+				/>
+			) : null}
+		</>
+	);
+}
+
+/** The account named by the model trigger in the same footer as `probe`. */
+function useShownAccount(probe: RefObject<HTMLSpanElement | null>): ShownAccount | undefined {
+	const [shown, setShown] = useState<ShownAccount>();
+	useLayoutEffect(() => {
+		const footer = probe.current?.closest("[data-composer-footer]");
+		if (footer === null || footer === undefined) return;
+		let current: ShownAccount | undefined;
+		const read = () => {
+			const name = footer.querySelector("[data-providers-model-trigger] [data-providers-name]");
+			const next = shownAccount(name?.textContent, name?.nextElementSibling?.textContent);
+			if (current?.model === next?.model && current?.account === next?.account) return;
+			current = next;
+			setShown(next);
+		};
+		read();
+		const observer = new MutationObserver(read);
+		observer.observe(footer, { subtree: true, childList: true, characterData: true });
+		return () => observer.disconnect();
+	}, [probe]);
+	return shown;
+}
+
+function usageRequest(place: Place, provider: ProviderId, refresh: boolean) {
+	return place.kind === "session"
+		? { session: place.id, provider, refresh }
+		: { workspace: place.id, provider, refresh };
+}
+
+function supportRequest(place: Place, providers: readonly ProviderId[]) {
+	const ids = [...providers];
+	return place.kind === "session" ? { session: place.id, providers: ids } : { workspace: place.id, providers: ids };
+}
+
 type Snapshot = Extract<UsageRead, { kind: "usage" }>;
 type Reader = Held<typeof UsageReader>["plain"];
 function Footer({
-	session,
+	place,
 	active,
 	rows,
 	reader,
 }: {
-	session: SessionId;
+	place: Place;
 	active: ListedProvider;
 	rows: readonly ListedProvider[];
 	reader: Reader;
@@ -82,7 +170,7 @@ function Footer({
 			let result: UsageRead | undefined;
 			try {
 				result = await ref.current.readUsage(
-					{ session, provider, refresh },
+					usageRequest(place, provider, refresh),
 					withAbortSignal(abort.signal, BACKGROUND_CONTEXT),
 				);
 			} catch {
@@ -95,7 +183,7 @@ function Footer({
 				}
 			}
 		},
-		[session],
+		[place],
 	);
 	useEffect(() => {
 		const inflight = requests.current;
@@ -124,7 +212,10 @@ function Footer({
 		const abort = new AbortController();
 		void ref.current
 			.supported(
-				{ session, providers: rows.map((row) => row.provider) },
+				supportRequest(
+					place,
+					rows.map((row) => row.provider),
+				),
 				withAbortSignal(abort.signal, BACKGROUND_CONTEXT),
 			)
 			.then((ids) => setSupported(ids))
@@ -133,7 +224,7 @@ function Footer({
 			clearInterval(timer);
 			abort.abort();
 		};
-	}, [popup.open, session, rows]);
+	}, [popup.open, place, rows]);
 	useEffect(() => {
 		if (!popup.open || !expanded) return;
 		for (const row of rows) if (row.provider !== active.provider) void load(row.provider);

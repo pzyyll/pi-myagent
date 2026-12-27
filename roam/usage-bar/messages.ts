@@ -29,6 +29,7 @@ export const messages = usagePlugin.messages({
 		remaining: (n: number) => `${n}% remaining`,
 		peopleOnly: "Sign in to see subscription usage.",
 		notInSession: "This subscription is not available in this session.",
+		notHere: "This subscription is not available here.",
 		noBilling: "You cannot see this account's usage.",
 	},
 	zh: {
@@ -57,6 +58,7 @@ export const messages = usagePlugin.messages({
 		remaining: (n: number) => `剩余 ${n}%`,
 		peopleOnly: "登录后才能查看订阅用量。",
 		notInSession: "此订阅在这个会话中不可用。",
+		notHere: "此订阅在这里不可用。",
 		noBilling: "你不能查看此账户的用量。",
 	},
 });

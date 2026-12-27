@@ -211,6 +211,70 @@ describe("readUsage", () => {
 		await assert.rejects(readUsage(viewer, session, provider), (error: unknown) => isChordError(error, "forbidden"));
 		assert.equal(fetches.length, before);
 	});
+
+	it("reads an account at the place where a session would be made, and not for someone let in only elsewhere", async () => {
+		const place = store.pi;
+		const kind = builtInKindOf("opencode-go")!;
+		const id = await asServer(async (ctx) => {
+			const signIns = await ctx.get(CredentialSignIns, { person: owner.person });
+			const attempt = await signIns.hold(
+				{ flow: flowOf(kind), credential: { type: "api_key", key: "place-key" } },
+				ctx,
+			);
+			return (await store.make(
+				{ workspace: place, kind: kind.name, name: "OpenCode Go place", input: { attempt }, by: by(owner) },
+				ctx,
+			)) as ProviderId;
+		});
+		const previous = globalThis.fetch;
+		let calls = 0;
+		globalThis.fetch = async (url, init) => {
+			calls++;
+			assert.equal(String(url), "https://opencode.ai/zen/go/v1/usage");
+			assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer place-key");
+			return Response.json({
+				usage: { rolling: { percent: 7, resetsAt: "2026-08-12T15:00:00.000Z" } },
+				privateField: "private",
+			});
+		};
+		try {
+			const result = await readAt(owner, place, id);
+			assert.equal(result.kind, "usage");
+			if (result.kind !== "usage") return;
+			assert.equal(calls, 1);
+			assert.equal(result.workspace, place);
+			assert.equal(result.session, undefined);
+			assert.equal(result.provider, id);
+			assert.equal(result.channel, "go");
+			assert.deepEqual(result.windows, [
+				{ id: "five-hour", usedPercent: 7, resetsAt: Date.parse("2026-08-12T15:00:00.000Z") },
+			]);
+			assert.equal("privateField" in result, false);
+			const again = await readAt(owner, place, id);
+			assert.equal(again.kind, "usage");
+			if (again.kind !== "usage") return;
+			assert.equal(again.workspace, place);
+			assert.equal(again.session, undefined);
+			assert.deepEqual(again.windows, result.windows);
+			const billed = calls;
+			const found = await as(owner, async (ctx) =>
+				(await ctx.get(UsageReader, {})).supported({ workspace: place, providers: [id] }, ctx),
+			);
+			assert.deepEqual(found, [id]);
+			assert.equal(calls, billed);
+			const guest = await person(t, { name: "Guest", in: [other], role: "participant" }, context);
+			await assert.rejects(readAt(guest, place, id), (error: unknown) => isChordError(error, "forbidden"));
+			assert.equal(calls, billed);
+		} finally {
+			globalThis.fetch = previous;
+		}
+	});
+
+	it("refuses a session-only provider at the place before any request", async () => {
+		const before = fetches.length;
+		await assert.rejects(readAt(owner, store.pi, provider), (error: unknown) => isChordError(error, "forbidden"));
+		assert.equal(fetches.length, before);
+	});
 });
 
 function by(who: PagePerson) {
@@ -243,5 +307,12 @@ function readUsage(who: PagePerson, sessionId: SessionId, providerId: ProviderId
 	return as(who, async (ctx) => {
 		const reader = await ctx.get(UsageReader, {});
 		return reader.readUsage({ session: sessionId, provider: providerId, refresh }, ctx);
+	});
+}
+
+function readAt(who: PagePerson, workspace: WorkspaceId, providerId: ProviderId, refresh = false) {
+	return as(who, async (ctx) => {
+		const reader = await ctx.get(UsageReader, {});
+		return reader.readUsage({ workspace, provider: providerId, refresh }, ctx);
 	});
 }
