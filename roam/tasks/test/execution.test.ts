@@ -56,6 +56,8 @@ import {
 	STALL_LIMIT,
 } from "../domain/execution.ts";
 import { evaluateDeterministic, readVerificationPolicyFromThing } from "../evaluation.ts";
+import { TaskExecutionEntry } from "../contract.ts";
+import { createTaskWorker, planningGuidance } from "../worker.ts";
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
 let holdDir: string;
@@ -899,6 +901,234 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			"Done.",
 		);
 		assert.equal(det.kind, "pause");
+	});
+
+	it("continues goal_create(autonomous: true) in the creating run with zero TaskExecutionEntry deliveries (direct & codemode), while autonomous: false ends normally", async () => {
+		// Verify Option A intent guidance & exclusions are present in the main prompt.
+		const guidance = planningGuidance("auto");
+		assert.match(guidance, /autonomous:\s*true/);
+		assert.match(guidance, /planning-only|do not start/i);
+		assert.match(guidance, /quoted example/i);
+
+		// Code Mode: one person message -> goal_create(autonomous: true) -> early "Done." -> continues -> updates task -> completes!
+		await configureTaskSettings({ toolMode: "codemode", verification: "self" });
+		const codeSession = await scriptedSession("Auto create codemode", [
+			callAnswer("codemode", {
+				code: `return await tools.goal_create({ title: "Fix auth", expectedOutcome: "Auth tests pass and evidence summarized", autonomous: true, tasks: [{ title: "Patch auth", stage: "in_progress" }] });`,
+			}),
+			"Done.",
+			callAnswer("codemode", {
+				code: `const list = await tools.task_list({ scope: "open" }); return await tools.task_update({ task: list.tasks[0].id, stage: "done", evidence: ["auth tests passed"] });`,
+			}),
+			"Completed: auth tests passed and expected outcome is verified.",
+		]);
+		await t.host.root(async (root) => {
+			await (await root.get(SessionControl, { session: codeSession })).send(
+				{
+					text: "Create a long-running task to fix the auth tests.",
+					author: { kind: "person", person: owner.person, name: owner.name },
+					requestId: `auto-create-code:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				root,
+			);
+		}, context);
+		const doneCode = await waitForPhase(codeSession, ["completed", "blocked"]);
+		assert.equal(doneCode.execution?.phase, "completed", JSON.stringify(doneCode.execution));
+		assert.equal(doneCode.execution?.source, "goal_create");
+		assert.equal(
+			(await entriesOf(codeSession)).filter((e) => e.kind === TaskExecutionEntry.kind).length,
+			0,
+			"goal_create(autonomous: true) must NOT send a synthetic TaskExecutionEntry",
+		);
+
+		// Direct mode: one person message -> goal_create(autonomous: true) -> early "Done." -> continues (no TaskExecutionEntry).
+		await configureTaskSettings({ toolMode: "direct", verification: "self" });
+		const directSession = await scriptedSession("Auto create direct", [
+			callAnswer("goal_create", {
+				title: "Fix login",
+				expectedOutcome: "Login tests pass",
+				autonomous: true,
+				tasks: [{ title: "Check login", stage: "in_progress" }],
+			}),
+			"Done.",
+			"Done.",
+			"Done.",
+		]);
+		await t.host.root(async (root) => {
+			await (await root.get(SessionControl, { session: directSession })).send(
+				{
+					text: "Create a long-running task to fix the login tests.",
+					author: { kind: "person", person: owner.person, name: owner.name },
+					requestId: `auto-create-direct:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				root,
+			);
+		}, context);
+		const stalledDirect = await waitForPhase(directSession, ["blocked", "completed"]);
+		assert.equal(stalledDirect.execution?.source, "goal_create");
+		assert.equal(stalledDirect.execution?.phase, "blocked");
+		assert.equal(stalledDirect.execution?.consecutiveStalls, STALL_LIMIT);
+		assert.equal(
+			(await entriesOf(directSession)).filter((e) => e.kind === TaskExecutionEntry.kind).length,
+			0,
+			"direct goal_create(autonomous: true) must NOT send a synthetic TaskExecutionEntry",
+		);
+
+		// Later ordinary message after blocked/stopped run must NOT restart it.
+		await t.host.root(async (root) => {
+			await (await root.get(SessionControl, { session: directSession })).send(
+				{
+					text: "Just a quick side note.",
+					author: { kind: "person", person: owner.person, name: owner.name },
+					requestId: `after-blocked:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				root,
+			);
+		}, context);
+		await delay(150);
+		assert.equal((await snap(directSession)).execution?.phase, "blocked");
+
+		// Manual resume uses the panel delivery path (creates one TaskExecutionEntry).
+		const beforeResume = await snap(directSession);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session: directSession });
+			try {
+				await board.execution(
+					{
+						command: {
+							kind: "resume",
+							commandId: uuidv7() as CommandId,
+							tree: beforeResume.tree.id,
+							expectedBoardRevision: beforeResume.boardRevision,
+							expectedTreeRevision: beforeResume.revision,
+							expectedEpoch: beforeResume.execution!.epoch,
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+		const afterResumeDeadline = Date.now() + 15_000;
+		for (;;) {
+			const entries = await entriesOf(directSession);
+			if (entries.some((e) => e.kind === TaskExecutionEntry.kind)) break;
+			if (Date.now() > afterResumeDeadline) assert.fail("manual resume must deliver a TaskExecutionEntry");
+			await delay(25);
+		}
+		assert.equal(
+			(await entriesOf(directSession)).filter((e) => e.kind === TaskExecutionEntry.kind).length,
+			1,
+		);
+
+		// autonomous: false ends normally with zero execution and zero continuations.
+		const trackSession = await scriptedSession("Auto create false", [
+			callAnswer("goal_create", {
+				title: "Track only",
+				autonomous: false,
+				tasks: [{ title: "Manual work", stage: "in_progress" }],
+			}),
+			"Tracked.",
+			"MUST NOT CONTINUE.",
+		]);
+		await t.host.root(async (root) => {
+			await (await root.get(SessionControl, { session: trackSession })).send(
+				{
+					text: "Create a task to track this work.",
+					author: { kind: "person", person: owner.person, name: owner.name },
+					requestId: `auto-create-false:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				root,
+			);
+		}, context);
+		const trackDeadline = Date.now() + 15_000;
+		for (;;) {
+			if (JSON.stringify(await entriesOf(trackSession)).includes("Tracked.")) break;
+			if (Date.now() > trackDeadline) assert.fail("tracking answer never arrived");
+			await delay(25);
+		}
+		await delay(100);
+		assert.equal((await snap(trackSession)).execution, undefined);
+		assert.equal(JSON.stringify(await entriesOf(trackSession)).includes("MUST NOT CONTINUE."), false);
+	});
+
+	it("rejects goal_create(autonomous: true) on steered multi-origin runs and continued failed runs with zero side effects", async () => {
+		let executePlanCalled = 0;
+		const makeWorker = (liveState: { run: { taskId: number; inputs: number[]; turns: number; first: number }; runFailure?: { first?: number } }, firstEntry: { kind: string; data?: unknown }) =>
+			createTaskWorker({
+				session: "sess-attr" as SessionId,
+				readSnapshot: async () => ({
+					session: "sess-attr" as SessionId,
+					active: "main" as TreeId,
+					trees: [],
+					tree: emptyTree("main" as TreeId),
+					revision: 0,
+					boardRevision: 0,
+				}),
+				execute: async () => {
+					throw new Error("unexpected execute");
+				},
+				executePlan: async () => {
+					executePlanCalled++;
+					throw new Error("must not call executePlan");
+				},
+				readEntry: async () => firstEntry,
+				readSettings: () => ({
+					planning: "auto",
+					reminderInterval: 24,
+					toolMode: "direct",
+					verification: "self",
+				}),
+				isMainConversation: () => true,
+			});
+
+		const callGoalCreate = async (
+			worker: ReturnType<typeof createTaskWorker>,
+			liveState: { run: { taskId: number; inputs: number[]; turns: number; first: number }; runFailure?: { first?: number } },
+		) => {
+			const toolDef = (worker.extension.tools as readonly { name: string; execute: Function }[]).find(
+				(tool) => tool.name === "goal_create",
+			)!;
+			return toolDef.execute(
+				{ title: "Bad auth", expectedOutcome: "Should fail", autonomous: true, tasks: [{ title: "Work" }] },
+				{
+					conversationId: 1,
+					callId: "c1",
+					memo: async (_k: string, candidate: unknown) => candidate,
+					snapshot: async () => liveState,
+				},
+				context,
+			);
+		};
+
+		const personEntry = { kind: "pi.harness.input", data: { author: { kind: "person", person: "p1", name: "Ann" } } };
+		const multiOrigin = { run: { taskId: 1, inputs: [1, 2], turns: 0, first: 10 } };
+		const resMulti = await callGoalCreate(makeWorker(multiOrigin, personEntry), multiOrigin);
+		assert.equal(resMulti.isError, true, "must reject multi-origin steered run");
+
+		const failedCarry = { run: { taskId: 2, inputs: [3], turns: 0, first: 10 }, runFailure: { first: 10 } };
+		const resFailed = await callGoalCreate(makeWorker(failedCarry, personEntry), failedCarry);
+		assert.equal(resFailed.isError, true, "must reject continued failed run carrying over old first");
+
+		const drawnEntry = {
+			kind: TaskExecutionEntry.kind,
+			data: { harness: "drawn", author: { kind: "plugin", plugin: "myroam.tasks", name: "Tasks" }, drawn: {} },
+		};
+		const single = { run: { taskId: 3, inputs: [4], turns: 0, first: 11 } };
+		const resDrawn = await callGoalCreate(makeWorker(single, drawnEntry), single);
+		assert.equal(resDrawn.isError, true, "must reject drawn/plugin entry");
+
+		const agentEntry = { kind: "pi.harness.input", data: { author: { kind: "agent", session: "s2", name: "Other" } } };
+		const resAgent = await callGoalCreate(makeWorker(single, agentEntry), single);
+		assert.equal(resAgent.isError, true, "must reject non-person origin");
+
+		assert.equal(executePlanCalled, 0, "none of the rejected origins may call executePlan");
 	});
 });
 
