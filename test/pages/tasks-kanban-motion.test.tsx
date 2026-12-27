@@ -48,12 +48,15 @@ for (const [viewport, color] of [
 		);
 		const card = document.querySelector<HTMLElement>(`[data-task-id="${idByTitle.get("Start")}"]`)!;
 		const idle = document.querySelector<HTMLElement>(`[data-task-id="${idByTitle.get("Wait")}"]`)!;
-		const border = () => getComputedStyle(card, "::before");
-		assert.equal(getComputedStyle(idle, "::before").animationName, "none");
+		const border = () => getComputedStyle(card);
+		assert.equal(border().borderTopWidth, getComputedStyle(idle).borderTopWidth);
+		assert.equal(border().borderRadius, getComputedStyle(idle).borderRadius);
+		assert.equal(getComputedStyle(card, "::before").content, "none");
+		assert.equal(border().backgroundClip, "padding-box, border-box");
+		assert.equal(getComputedStyle(idle).animationName, "none");
 		assert.equal(border().animationIterationCount, "infinite");
-		assert.equal(border().pointerEvents, "none");
 		const orbit = card
-			.getAnimations({ subtree: true })
+			.getAnimations()
 			.find((animation) => animation instanceof CSSAnimation && animation.animationName === border().animationName);
 		assert.ok(orbit);
 		orbit.pause();
@@ -67,7 +70,7 @@ for (const [viewport, color] of [
 			assert.ok(el);
 			return el;
 		});
-		assert.equal(getComputedStyle(moved, "::before").animationName, "none");
+		assert.equal(getComputedStyle(moved).animationName, "none");
 	});
 }
 
