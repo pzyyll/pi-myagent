@@ -1,5 +1,5 @@
-// The Kanban view: four v5 stage lanes with glyph headers and equal-height columns. Cards are ordered by sibling
-// order; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
+// The Kanban view: four v5 stage lanes with glyph headers and equal-height columns. Cards keep sibling
+// order, except Done, which shows the newest completion first; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
 // keyboard focus and hover. A selected card keeps the prototype's outline.
 
 import { Button, IconButton, Tooltip } from "@earendil-works/elanor-react";
@@ -27,7 +27,7 @@ import {
 	type TaskTree,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
-import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
+import { type BoardPlain, byLane, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
 import { ReviewMark } from "./ReviewMark.tsx";
 import { StageGlyph } from "./StageGlyph.tsx";
 import styles from "./tasks.module.css";
@@ -107,7 +107,12 @@ function stripCloneInteractivity(clone: HTMLElement): void {
 	}
 }
 
-function isValidRect(rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): boolean {
+function isValidRect(rect: {
+	readonly left: number;
+	readonly top: number;
+	readonly width: number;
+	readonly height: number;
+}): boolean {
 	return (
 		Number.isFinite(rect.left) &&
 		Number.isFinite(rect.top) &&
@@ -522,28 +527,31 @@ function useKanbanJumpMotion(
 				flightsRef.current.set(item.taskId, flight);
 				ensureScrollListener();
 
-				flight.landingTimer = setTimeout(() => {
-					if (flight.cancelled || !flight.cardEl.isConnected) return;
-					flight.cardEl.classList.add(styles.cardLanding!);
-					const flash = flight.cardEl.animate(
-						[
-							{ opacity: 0, offset: 0 },
-							{ opacity: 0.92, offset: 0.25 },
-							{ opacity: 0, offset: 1 },
-						],
-						{ pseudoElement: "::after", duration: LANDING_FLASH_MS, easing: "ease-out" },
-					);
-					flight.landingAnimation = flash;
-					flash.onfinish = () => {
-						if (!flight.cancelled) flight.cardEl.classList.remove(styles.cardLanding!);
-						if (flightsRef.current.get(item.taskId) === flight && flight.animation.playState === "finished") {
-							clearFlight(item.taskId);
-						}
-					};
-					flash.oncancel = () => {
-						flight.cardEl.classList.remove(styles.cardLanding!);
-					};
-				}, delay + Math.round(JUMP_DURATION_MS * LANDING_LEAD_RATIO));
+				flight.landingTimer = setTimeout(
+					() => {
+						if (flight.cancelled || !flight.cardEl.isConnected) return;
+						flight.cardEl.classList.add(styles.cardLanding!);
+						const flash = flight.cardEl.animate(
+							[
+								{ opacity: 0, offset: 0 },
+								{ opacity: 0.92, offset: 0.25 },
+								{ opacity: 0, offset: 1 },
+							],
+							{ pseudoElement: "::after", duration: LANDING_FLASH_MS, easing: "ease-out" },
+						);
+						flight.landingAnimation = flash;
+						flash.onfinish = () => {
+							if (!flight.cancelled) flight.cardEl.classList.remove(styles.cardLanding!);
+							if (flightsRef.current.get(item.taskId) === flight && flight.animation.playState === "finished") {
+								clearFlight(item.taskId);
+							}
+						};
+						flash.oncancel = () => {
+							flight.cardEl.classList.remove(styles.cardLanding!);
+						};
+					},
+					delay + Math.round(JUMP_DURATION_MS * LANDING_LEAD_RATIO),
+				);
 
 				animation.onfinish = () => {
 					if (flight.cancelled) return;
@@ -566,7 +574,7 @@ function useKanbanJumpMotion(
 	useLayoutEffect(() => () => cancelAll(), []);
 }
 
-/** The board: one lane per stage, cards ordered by their sibling order. */
+/** The board: one lane per stage. Done is newest completion first; the other lanes keep sibling order. */
 export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen, readOnly = false }: KanbanProps) {
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
@@ -615,7 +623,7 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 				{LANE_PAIRS.map((pair) => (
 					<div className={styles.lanePair} key={pair[0]}>
 						{pair.map((stage) => {
-							const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
+							const rows = tasks.filter((task) => task.stage === stage).sort(byLane);
 							return (
 								<section
 									className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}

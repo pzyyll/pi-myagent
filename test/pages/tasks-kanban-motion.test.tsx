@@ -42,7 +42,7 @@ for (const [viewport, color] of [
 ] as const) {
 	it(`moves the border light only on working cards (${color})`, async () => {
 		const { page, idByTitle, session } = await openKanban(
-			[{ title: "Start", stage: "in_progress" }, { title: "Wait" }],
+			[{ title: "Start", stage: "in_progress", evidence: ["New"] }, { title: "Wait" }],
 			viewport,
 			color,
 		);
@@ -73,6 +73,33 @@ for (const [viewport, color] of [
 		assert.equal(getComputedStyle(moved).animationName, "none");
 	});
 }
+
+it("shows completed cards newest first without changing their stored order", async () => {
+	const { page, idByTitle, session } = await openKanban([
+		{ title: "Old", stage: "done", evidence: ["Old"] },
+		{ title: "Middle", stage: "done", evidence: ["Middle"] },
+		{ title: "New", stage: "in_progress", evidence: ["New"] },
+	]);
+	const doneIds = () =>
+		[...document.querySelectorAll('[data-lane="done"] [data-task-id]')].map((card) =>
+			card.getAttribute("data-task-id"),
+		);
+	assert.deepEqual(doneIds(), [idByTitle.get("Old"), idByTitle.get("Middle")]);
+	await personMoveTask(session, page.person, page.name, { task: idByTitle.get("New")!, stage: "done" });
+	await waitFor(() =>
+		assert.deepEqual(doneIds(), [idByTitle.get("New"), idByTitle.get("Old"), idByTitle.get("Middle")]),
+	);
+	const after = await boardSnapshot(session, page.person, page.name);
+	assert.deepEqual(
+		after.tree.tasks.map((task) => task.order),
+		[10, 20, 30],
+	);
+	await page.user.click(page.screen.getByRole("button", { name: "List" }));
+	const listIds = [...document.querySelectorAll('[data-list-stage="done"] [data-task-id]')].map((row) =>
+		row.getAttribute("data-task-id"),
+	);
+	assert.deepEqual(listIds, [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]);
+});
 
 function matrixStats(element: Element): { angleDeg: number; scaleX: number; scaleY: number } {
 	const raw = getComputedStyle(element).transform;
@@ -266,7 +293,7 @@ it("staggers a 6-card atomic batch update by ~80ms while capping total stagger d
 it("redirects a mid-flight card continuously from its live visual position without snapping back or queuing", async () => {
 	const { idByTitle, session } = await openKanban([
 		{ title: "Relay", stage: "todo", evidence: ["ok"] },
-		{ title: "Anchor", stage: "in_progress" },
+		{ title: "Anchor", stage: "in_progress", evidence: ["New"] },
 		{ title: "Finish", stage: "done", evidence: ["ok"] },
 	]);
 	const relayId = idByTitle.get("Relay")!;
@@ -533,7 +560,7 @@ it("jumps cleanly on a narrow phone viewport without horizontal overflow and kee
 	const { idByTitle, session } = await openKanban(
 		[
 			{ title: "Mobile jump", stage: "todo", evidence: ["ok"] },
-			{ title: "Focused card", stage: "in_progress" },
+			{ title: "Focused card", stage: "in_progress", evidence: ["New"] },
 			{ title: "Done anchor", stage: "done", evidence: ["ok"] },
 		],
 		PHONE,
