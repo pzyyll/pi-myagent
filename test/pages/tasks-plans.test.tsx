@@ -358,6 +358,8 @@ it("shows autonomous goal controls on the active goal, transitions through stop/
 	const startBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]");
 	assert.ok(startBtn !== null, "active goal with tasks must show Run until complete");
 	assert.equal(startBtn.textContent, "", "autonomous start control is compact icon-only");
+	assert.equal(startBtn.dataset.hierarchy, "tertiary", "avoid Elanor secondary inner border");
+	assert.equal(getComputedStyle(startBtn, "::before").content, "none", "avoid nested IconButton ::before box");
 	assert.match(startBtn.getAttribute("aria-label") ?? "", /Run until complete/i);
 	assert.equal(startBtn.getAttribute("title"), startBtn.getAttribute("aria-label"));
 
@@ -373,7 +375,15 @@ it("shows autonomous goal controls on the active goal, transitions through stop/
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-start]") !== null));
 	await page.user.click(document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]")!);
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-stop]") !== null), { timeout: 10_000 });
+	// `makeTasksSession` uses `model: null`, so wait for `starting` to settle to a resumable state before clicking Stop;
+	// otherwise the phase pill widens mid-click and shifts Stop under the pointer.
+	await waitFor(
+		() => {
+			assert.ok(document.querySelector("[data-tasks-goal-resume]") !== null);
+			assert.ok(document.querySelector("[data-tasks-goal-stop]") !== null);
+		},
+		{ timeout: 10_000 },
+	);
 	const phaseEl = document.querySelector("[data-tasks-goal-phase]");
 	assert.ok(phaseEl !== null, "execution phase badge must be shown");
 

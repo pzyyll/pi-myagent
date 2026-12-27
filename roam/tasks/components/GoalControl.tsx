@@ -116,7 +116,7 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 					data-tasks-goal-start=""
 					density="compact"
 					disabled={action.pending}
-					hierarchy="secondary"
+					hierarchy="tertiary"
 					onClick={() => run("start")}
 					title={t("goalRunUntilComplete")}
 					type="button"
@@ -131,7 +131,7 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 					data-tasks-goal-pause=""
 					density="compact"
 					disabled={action.pending}
-					hierarchy="secondary"
+					hierarchy="tertiary"
 					onClick={() => run("pause")}
 					title={t("goalPause")}
 					type="button"
@@ -146,7 +146,7 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 					data-tasks-goal-resume=""
 					density="compact"
 					disabled={action.pending}
-					hierarchy="secondary"
+					hierarchy="tertiary"
 					onClick={() => run("resume")}
 					title={t("goalResume")}
 					type="button"

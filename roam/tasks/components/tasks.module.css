@@ -3503,6 +3503,11 @@
 		color var(--semantic-transition-feedback);
 }
 
+.goalIconButton::before,
+.goalStopIconButton::before {
+	content: none;
+}
+
 .goalIconButton {
 	border: var(--semantic-dimension-border-width-default) solid color-mix(in oklch, currentColor 25%, transparent);
 	background: color-mix(in oklch, currentColor 8%, transparent);
