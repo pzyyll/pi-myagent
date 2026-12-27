@@ -1,11 +1,12 @@
-// Autonomous goal execution controls shown on the active goal beside the progress bar (distinct from `PlanControl`,
-// which sends whole-tree pause/resume requests). Sends person-only `TasksBoard.execution` commands (`start`, `pause`,
-// `resume`, `stop`), displays the current phase, short blocked/interrupted reason and reviewer model used, and is
-// hidden on history views or empty goals.
+// Autonomous goal execution controls: compact header actions beside New task (`GoalControl`, distinct from the
+// tree-level `PlanControl` pause icon) plus a conditional notice banner below the progress bar that appears only when
+// there is an active error, a blocked/paused/interrupted reason, or a reviewer model to surface. Idle tracking goals
+// occupy zero extra vertical space.
 
-import { Button } from "@earendil-works/elanor-react";
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useEffect, useState } from "react";
 import {
 	type CommandId,
 	type ExecutionAction,
@@ -16,6 +17,28 @@ import {
 import { messages } from "../messages.ts";
 import type { BoardPlain } from "./projection.ts";
 import styles from "./tasks.module.css";
+
+// Material Symbols paths (Apache-2.0, as repackaged by Elanor), matching `PlanControl.tsx`.
+const PLAY_PATH = "M336-216v-528l408 264-408 264Zm73-265Zm-1 133 204-132-204-132v264Z";
+const PAUSE_PATH =
+	"M528-192v-576h240v576H528Zm-336 0v-576h240v576H192Zm408-72h96v-432h-96v432Zm-336 0h96v-432h-96v432Zm0-432v432-432Zm336 0v432-432Z";
+const STOP_PATH = "M240-240v-480h480v480H240Zm72-72h336v-336H312v336Zm0 0v-336 336Z";
+const CLOSE_PATH = "m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z";
+
+function Glyph({ path }: { readonly path: string }) {
+	return (
+		<svg
+			aria-hidden="true"
+			className={styles.goalIcon}
+			fill="currentColor"
+			focusable="false"
+			viewBox="0 -960 960 960"
+			xmlns="http://www.w3.org/2000/svg"
+		>
+			<path d={path} />
+		</svg>
+	);
+}
 
 function phaseLabelKey(phase: ExecutionPhase) {
 	switch (phase) {
@@ -44,13 +67,20 @@ export type GoalControlProps = {
 	readonly activeView: boolean;
 };
 
-/** Compact autonomous execution row: Run until complete, or phase status with Pause/Resume and Stop. */
-export function GoalControl({ plain, snapshot, activeView }: GoalControlProps) {
+/** Shared state and elements for autonomous goal execution: header `controls` and conditional `notice`. */
+export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);
+	const [dismissedError, setDismissedError] = useState<string | undefined>(undefined);
 
-	if (!activeView) return null;
-	if (!snapshot.tree.tasks.some((task) => !task.archived)) return null;
+	// Reset dismissal when the user switches goals or the execution state advances.
+	useEffect(() => {
+		setDismissedError(undefined);
+	}, [snapshot.tree.id, snapshot.execution?.epoch, snapshot.execution?.phase]);
+
+	if (!activeView || !snapshot.tree.tasks.some((task) => !task.archived)) {
+		return { controls: null, notice: null };
+	}
 
 	const exec = snapshot.execution;
 	const live = isLiveExecution(exec);
@@ -60,6 +90,7 @@ export function GoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 
 	const run = (kind: ExecutionAction) => {
 		if (action.pending) return;
+		setDismissedError(undefined);
 		const command = {
 			kind,
 			commandId: uuidv7() as CommandId,
@@ -71,84 +102,124 @@ export function GoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 		void action.run((ctx) => plain.execution({ command }, ctx));
 	};
 
-	return (
+	const controls = (
 		<div className={styles.goalControl} data-tasks-goal-control="">
-			<div className={styles.goalControlRow}>
-				{exec !== undefined && !canStart ? (
-					<span className={styles.goalPhase} data-phase={exec.phase} data-tasks-goal-phase={exec.phase}>
-						{t(phaseLabelKey(exec.phase))}
-					</span>
-				) : exec !== undefined ? (
-					<span className={styles.goalPhase} data-phase={exec.phase} data-tasks-goal-phase={exec.phase}>
-						{t(phaseLabelKey(exec.phase))}
-					</span>
-				) : null}
-				{exec?.reviewer !== undefined ? (
-					<span className={styles.goalReviewer} data-tasks-goal-reviewer="">
-						{t("goalReviewerUsed", exec.reviewer.provider, exec.reviewer.model)}
-					</span>
-				) : null}
-				<div className={styles.goalControlActions}>
-					{canStart ? (
-						<Button
-							data-tasks-goal-start=""
-							density="compact"
-							disabled={action.pending}
-							hierarchy="secondary"
-							onClick={() => run("start")}
-							type="button"
-						>
-							{t("goalRunUntilComplete")}
-						</Button>
-					) : null}
-					{live ? (
-						<Button
-							data-tasks-goal-pause=""
-							density="compact"
-							disabled={action.pending}
-							hierarchy="secondary"
-							onClick={() => run("pause")}
-							type="button"
-						>
-							{t("goalPause")}
-						</Button>
-					) : null}
-					{resumable ? (
-						<Button
-							data-tasks-goal-resume=""
-							density="compact"
-							disabled={action.pending}
-							hierarchy="secondary"
-							onClick={() => run("resume")}
-							type="button"
-						>
-							{t("goalResume")}
-						</Button>
-					) : null}
-					{live || resumable ? (
-						<Button
-							data-tasks-goal-stop=""
-							density="compact"
-							disabled={action.pending}
-							hierarchy="tertiary"
-							onClick={() => run("stop")}
-							type="button"
-						>
-							{t("goalStop")}
-						</Button>
-					) : null}
-				</div>
-			</div>
-			{exec?.reason !== undefined && exec.reason.trim() !== "" && !canStart ? (
-				<div className={styles.goalReason} data-tasks-goal-reason="" role="status">
-					{exec.reason}
-				</div>
+			{exec !== undefined ? (
+				<span className={styles.goalPhase} data-phase={exec.phase} data-tasks-goal-phase={exec.phase}>
+					{t(phaseLabelKey(exec.phase))}
+				</span>
 			) : null}
-			{action.error === undefined ? null : (
-				<div className={styles.actionError}>
-					<ErrorLine text={action.error} />
-				</div>
-			)}
+			{canStart ? (
+				<Button
+					className={styles.goalActionButton}
+					data-tasks-goal-start=""
+					density="compact"
+					disabled={action.pending}
+					hierarchy="secondary"
+					iconStart={<Glyph path={PLAY_PATH} />}
+					onClick={() => run("start")}
+					type="button"
+				>
+					{t("goalRunUntilComplete")}
+				</Button>
+			) : null}
+			{live ? (
+				<Button
+					className={styles.goalActionButton}
+					data-tasks-goal-pause=""
+					density="compact"
+					disabled={action.pending}
+					hierarchy="secondary"
+					iconStart={<Glyph path={PAUSE_PATH} />}
+					onClick={() => run("pause")}
+					type="button"
+				>
+					{t("goalPause")}
+				</Button>
+			) : null}
+			{resumable ? (
+				<Button
+					className={styles.goalActionButton}
+					data-tasks-goal-resume=""
+					density="compact"
+					disabled={action.pending}
+					hierarchy="secondary"
+					iconStart={<Glyph path={PLAY_PATH} />}
+					onClick={() => run("resume")}
+					type="button"
+				>
+					{t("goalResume")}
+				</Button>
+			) : null}
+			{live || resumable ? (
+				<Button
+					className={styles.goalStopButton}
+					data-tasks-goal-stop=""
+					density="compact"
+					disabled={action.pending}
+					hierarchy="tertiary"
+					iconStart={<Glyph path={STOP_PATH} />}
+					onClick={() => run("stop")}
+					type="button"
+				>
+					{t("goalStop")}
+				</Button>
+			) : null}
 		</div>
 	);
+
+	const reasonText =
+		!canStart && exec?.reason !== undefined && exec.reason.trim() !== "" ? exec.reason.trim() : undefined;
+	const reviewer = !canStart || exec?.phase === "completed" ? exec?.reviewer : undefined;
+	const visibleError = action.error !== undefined && action.error !== dismissedError ? action.error : undefined;
+
+	const showMeta = reasonText !== undefined || reviewer !== undefined;
+	const metaTone =
+		exec?.phase === "paused"
+			? styles.goalNoticeWarning
+			: exec?.phase === "blocked" || exec?.phase === "interrupted"
+				? styles.goalNoticeError
+				: styles.goalNoticeMuted;
+
+	const notice =
+		visibleError === undefined && !showMeta ? null : (
+			<div className={styles.goalNotices}>
+				{showMeta ? (
+					<div className={`${styles.goalNotice} ${metaTone}`} role="status">
+						<div className={styles.goalNoticeBody}>
+							{reasonText !== undefined ? (
+								<span className={styles.goalReason} data-tasks-goal-reason="">
+									{reasonText}
+								</span>
+							) : null}
+							{reviewer !== undefined ? (
+								<span className={styles.goalReviewer} data-tasks-goal-reviewer="">
+									{t("goalReviewerUsed", reviewer.provider, reviewer.model)}
+								</span>
+							) : null}
+						</div>
+					</div>
+				) : null}
+				{visibleError !== undefined ? (
+					<div className={`${styles.goalNotice} ${styles.goalNoticeError}`} data-tasks-goal-error="" role="alert">
+						<div className={styles.goalNoticeBody}>
+							<ErrorLine text={visibleError} />
+						</div>
+						<IconButton
+							aria-label={t("close")}
+							className={styles.goalNoticeDismiss}
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => setDismissedError(visibleError)}
+							title={t("close")}
+							type="button"
+						>
+							<Glyph path={CLOSE_PATH} />
+						</IconButton>
+					</div>
+				) : null}
+			</div>
+		);
+
+	return { controls, notice };
 }

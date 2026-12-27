@@ -37,7 +37,7 @@ import {
 import { measureTree } from "../domain/progress.ts";
 import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
-import { GoalControl } from "./GoalControl.tsx";
+import { useGoalControl } from "./GoalControl.tsx";
 import { Kanban } from "./Kanban.tsx";
 import { PlanControl } from "./PlanControl.tsx";
 import { PlanPicker } from "./PlanPicker.tsx";
@@ -137,6 +137,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	>(null);
 	const [planError, setPlanError] = useState<string | undefined>(undefined);
 	const planAction = useAction(plain);
+	const goalExecution = useGoalControl({ plain, snapshot, activeView: isActiveView });
 
 	useEffect(() => {
 		if (isActiveView) {
@@ -280,20 +281,23 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				viewedId={targetId}
 			/>
 			<div className={styles.grow} />
-			<Button
-				className={styles.newTaskButton}
-				data-tasks-new-task=""
-				disabled={!isActiveView}
-				hierarchy="primary"
-				iconStart={<AddIcon aria-hidden="true" />}
-				onClick={() => {
-					setSelectedTask(null);
-					setDetail({ kind: "new" });
-				}}
-				type="button"
-			>
-				{t("newTask")}
-			</Button>
+			<div className={styles.headActions}>
+				{goalExecution.controls}
+				<Button
+					className={styles.newTaskButton}
+					data-tasks-new-task=""
+					disabled={!isActiveView}
+					hierarchy="primary"
+					iconStart={<AddIcon aria-hidden="true" />}
+					onClick={() => {
+						setSelectedTask(null);
+						setDetail({ kind: "new" });
+					}}
+					type="button"
+				>
+					{t("newTask")}
+				</Button>
+			</div>
 		</header>
 	);
 
@@ -538,7 +542,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		<div className={styles.panel} data-tasks-panel="">
 			{header}
 			<ProgressBar control={planControl} measure={measure} waiting={waiting} />
-			<GoalControl activeView={isActiveView} plain={plain} snapshot={snapshot} />
+			{goalExecution.notice}
 			{historyBanner}
 			{planErrorBanner}
 			{confirmBanner}
