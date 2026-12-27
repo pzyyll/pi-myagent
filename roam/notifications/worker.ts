@@ -18,7 +18,8 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
-import { NotificationAddress } from "./address.ts";
+import { NOTICE_CLAIM_DEADLINE_MS, NotificationAddress, RunNotificationRelay } from "./address.ts";
+import { sessionCodingUrl } from "./navigation.ts";
 import { deliverNative, type NativeNotice } from "./native.ts";
 import { notificationsPlugin } from "./plugin.ts";
 
@@ -61,13 +62,14 @@ export function noticeForRunEnd(session: SessionId, end: RunEnd, info: RunNotice
 	return { title, body: summary === "" ? fallback : summary };
 }
 
-async function sessionUrl(session: SessionId, context: Context): Promise<string | undefined> {
+/** The local server's listening port, read through the existing worker-authorized lookup; undefined when unavailable. */
+async function localPort(context: Context): Promise<number | undefined> {
 	try {
 		return await chord(async (ctx) => {
 			const ref = await ctx.get(NotificationAddress, {});
 			try {
 				const port = await ref.port({}, ctx);
-				return port > 0 ? `http://127.0.0.1:${port}/at/w/${session}?app=pi.coding.app` : undefined;
+				return Number.isInteger(port) && port > 0 ? port : undefined;
 			} finally {
 				ref.release();
 			}
@@ -75,6 +77,49 @@ async function sessionUrl(session: SessionId, context: Context): Promise<string 
 	} catch {
 		return undefined;
 	}
+}
+
+/** One run event offered to local pages; the title and summary are the same bounded notice text native delivery uses. */
+export type BrowserRunNotice = {
+	readonly session: SessionId;
+	readonly run: string;
+	readonly title: string;
+	readonly body: string;
+};
+
+/** Asks the server relay to hand a run notice to one local eligible page; resolves true only after a page accepted it. */
+async function deliverToPage(notice: BrowserRunNotice, context: Context): Promise<boolean> {
+	try {
+		return await chord(async (ctx) => {
+			const ref = await ctx.get(RunNotificationRelay, {});
+			try {
+				const answer = await ref.announce(notice, ctx);
+				return answer.accepted === true;
+			} finally {
+				ref.release();
+			}
+		}, context);
+	} catch {
+		return false;
+	}
+}
+
+/** Bounds the worker's wait for the page relay; the server expires the claim at its own deadline first. */
+function boundedPageDelivery(notice: BrowserRunNotice, context: Context): Promise<boolean> {
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		const finish = (accepted: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(accepted);
+		};
+		const timer = setTimeout(() => finish(false), NOTICE_CLAIM_DEADLINE_MS + 500);
+		void deliverToPage(notice, context).then(
+			(accepted) => finish(accepted),
+			() => finish(false),
+		);
+	});
 }
 
 /** The session workspace's name, read as the session's own agents; undefined when unavailable. */
@@ -142,12 +187,16 @@ export type NotificationWorkerOptions = {
 	readonly session: SessionId;
 	readonly isMain: (conversationId: ConversationId) => boolean;
 	readonly deliver?: (notice: NativeNotice) => unknown;
+	/** Test seam for browser delivery; the default asks the server relay. */
+	readonly deliverPage?: (notice: BrowserRunNotice) => Promise<boolean>;
+	readonly platform?: NodeJS.Platform;
 };
 
 /** The worker extension: the main conversation's run end produces at most one best-effort notice. */
 export function notificationExtension(options: NotificationWorkerOptions): Extension {
 	const { session, isMain } = options;
 	const deliver = options.deliver ?? ((notice: NativeNotice) => void deliverNative(notice));
+	const platform = options.platform ?? process.platform;
 	return defineExtension({
 		name: notificationsPlugin.id("agent"),
 		hooks: [
@@ -156,16 +205,34 @@ export function notificationExtension(options: NotificationWorkerOptions): Exten
 					if (!isMain(api.conversationId)) return;
 					if (noticeForRunEnd(session, end) === undefined) return;
 					return (async () => {
-						const [sessionName, summary, url] = await Promise.all([
+						const [sessionName, summary, port] = await Promise.all([
 							currentName(session, context),
 							runSummary(end, api, context),
-							sessionUrl(session, context),
+							localPort(context),
 						]);
 						const notice = noticeForRunEnd(session, end, {
 							...(sessionName === undefined ? {} : { sessionName }),
 							...(summary === undefined ? {} : { summary }),
 						});
 						if (notice === undefined) return;
+						if (platform === "win32") {
+							const offered: BrowserRunNotice = {
+								session,
+								run: String(end.taskId),
+								title: notice.title,
+								body: notice.body,
+							};
+							let accepted = false;
+							try {
+								accepted = options.deliverPage
+									? await options.deliverPage(offered)
+									: await boundedPageDelivery(offered, context);
+							} catch {
+								// A failing browser delivery keeps the native fallback.
+							}
+							if (accepted) return;
+						}
+						const url = port === undefined ? undefined : sessionCodingUrl(session, port);
 						try {
 							const sent = deliver(url === undefined ? notice : { ...notice, sessionUrl: url });
 							if (sent instanceof Promise) void sent.catch(() => {});

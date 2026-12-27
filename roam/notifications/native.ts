@@ -2,6 +2,7 @@
 // missing program, failed spawn or non-zero exit returns false and never rejects.
 
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import { isCodingSessionUrl } from "./navigation.ts";
 
 export type NativeNotice = { readonly title: string; readonly body: string; readonly sessionUrl?: string };
 
@@ -24,8 +25,10 @@ function escapeXml(text: string): string {
 
 /** The fixed Windows PowerShell script for one toast: escaped ToastText02 text and the installed Start app's ID. */
 export function windowsToastScript(notice: NativeNotice): string {
-	const activation =
-		notice.sessionUrl === undefined ? "" : ` activationType="protocol" launch="${escapeXml(notice.sessionUrl)}"`;
+	// Only a trusted local Pi Roam Coding-session URL becomes protocol activation; anything else stays a plain alert.
+	const launch =
+		notice.sessionUrl !== undefined && isCodingSessionUrl(notice.sessionUrl) ? notice.sessionUrl : undefined;
+	const activation = launch === undefined ? "" : ` activationType="protocol" launch="${escapeXml(launch)}"`;
 	const xml = `<toast${activation}><visual><binding template="ToastText02"><text id="1">${escapeXml(notice.title)}</text><text id="2">${escapeXml(notice.body)}</text></binding></visual></toast>`;
 	return [
 		"$ErrorActionPreference = 'Stop'",

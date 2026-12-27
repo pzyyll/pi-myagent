@@ -2,12 +2,22 @@
 
 Desktop alerts for Pi Roam, in two separate channels:
 
-- **Session run ended** (native, no page open): the session worker sends one best-effort desktop alert when its main
-  conversation's run finishes, fails, or is interrupted. It shows on the Pi's machine for the signed-in desktop user:
-  Windows toast (Windows PowerShell), macOS notification (`osascript`), or Linux `notify-send`. Manual stops, resets,
-  nothing-to-answer runs and subagent runs stay silent. The alert title is `Pi Roam - <session name>` (or `Pi Roam` before the session has a name); the body is a one-line summary of the last assistant message text, at most 120 code points.
-  If that message has no text, the body falls back to neutral run status (finished, ended, interrupted or failed).
-  Prompt text, tool arguments and results are not part of the summary.
+- **Session run ended**: the session worker sends one best-effort desktop alert when its main conversation's run
+  finishes, fails, or is interrupted. Manual stops, resets, nothing-to-answer runs and subagent runs stay silent. The
+  alert title is `Pi Roam - <session name>` (or `Pi Roam` before the session has a name); the body is a one-line
+  summary of the last assistant message text, at most 120 code points. If that message has no text, the body falls back
+  to neutral run status (finished, ended, interrupted or failed). Prompt text, tool arguments and results are not part
+  of the summary.
+   - **On Windows with an eligible local page**: one existing Pi Roam tab that is signed in, local to this Pi, has read
+     access to the session and has browser notification permission already granted owns the alert. The browser
+     notification is shown by that tab. A click focuses that tab's window synchronously where the browser or OS allows it
+     and opens the session in Coding (`pi.coding.app`) without opening another tab. If the tab already shows the target
+     session in Coding, the click does not reload or navigate it. Delivery itself never navigates or focuses.
+   - **Windows fallback**: when no page accepts delivery — no eligible tab, permission denied or unavailable, browser
+     construction failure, or an expired claim — the worker sends the Windows toast (Windows PowerShell). The toast opens
+     `http://127.0.0.1:<actual-port>/at/w/<session>?app=pi.coding.app` from trusted runtime data only; if the local port
+     is unavailable, the alert is plain with no link. macOS (`osascript`) and Linux (`notify-send`) keep their existing
+     native notifications and do not ask a browser page.
 - **New actionable Inbox request** (browser, only while a page is open): a page hold watches the signed-in person's
   actionable request IDs. Existing requests at page load are silent; each new request gets one browser notification,
   tagged by request ID. Same-origin tabs coordinate through local storage so only one alerts. No server polling, private
@@ -17,12 +27,80 @@ Desktop alerts for Pi Roam, in two separate channels:
 
 - Linux: install `notify-send` (libnotify). macOS: `osascript` is built in. Windows: Windows PowerShell and the
   installed Windows PowerShell Start app provide the toast registration.
-  Click a Windows run notification to open its session in the default browser on this device. If the local server port is unavailable, the notification has no link.
-- Browser Inbox alerts need browser notification permission for the Pi Roam origin. Run the page command **Enable
-  desktop notifications for Inbox** from the command menu; permission is never requested automatically. When permission
-  is denied or unavailable, Inbox alerts are skipped without prompting.
+- Browser notifications (run alerts on Windows and Inbox alerts everywhere) need permission for this Pi Roam origin.
+  Run the page command **Enable desktop notifications for Inbox** from the command menu, or grant the origin's
+  notification permission in browser settings. Permission is never requested automatically; run alerts never prompt.
+  Without granted permission, a page does not offer to own a run alert and the native alert is kept.
+- A run alert's browser tab must be open to Pi Roam on this machine. No service worker, browser extension, desktop
+  protocol handler or additional redirect tab is registered or opened by this plugin.
 
-Delivery is best effort: missing commands, non-zero exits, worker crashes and browser limitations can drop an alert
-without affecting a run or Inbox request. Automated tests exercise the OS process boundary with fake spawns and the
-page with a stubbed browser `Notification`, never real desktop banners. Real banner checks on macOS and Linux still
-need a desktop run; Windows showed a standalone PowerShell toast in the earlier probe, not a live plugin banner.
+## How a run alert picks its tab
+
+The session worker announces the run end to the server relay after the run has ended; run completion is never delayed
+by waiting for a page. The announcement carries the session ID, the run ID, the bounded title and the bounded body.
+
+1. The server verifies the caller is that session's own worker.
+2. Local signed-in pages with browser permission granted watch a numeric relay revision. Only pages whose call link
+   has a loopback origin for this server's actual port and whose signed-in person currently has the session's
+   `SessionAccess` read tick receive the open notice's opaque notice ID and session ID.
+3. Each such eligible tab offers to own the notice with three values: whether it currently shows the target session in
+   Coding, its last local user-activity time (pointer, key, focus or visible state, in milliseconds), and its stable
+   per-document tab ID.
+4. The server collects offers for a short selection window (120 ms) and chooses one winner: a tab already showing the
+   target in Coding first; otherwise the most recent user activity; ties break by stable tab ID (then person). Only
+   the winning local page receives the title, summary and target session. The single-winner claim is per session and
+   run; duplicate announcements for the same session and run share one notice.
+5. The winner constructs one browser `Notification` (tag `myroam.notifications.run.<session>.<notice>`) and confirms
+   it to the server. An accepted browser delivery suppresses native delivery. The notice payload is then deleted from
+   server memory; the relay's contract state holds only a number.
+
+Deadlines are short: a notice accepts offers and an acceptance for 1000 ms after announcement. Late offers, late
+acceptances, offers from another person without access, offers from remote origins and withdrawn offers are rejected.
+If no eligible tab accepts within the deadline (including no open page, denied/default/unavailable permission, a
+constructor failure or an expired claim), the worker sends the native fallback. A tab that closes after it displayed
+and accepted the notification is a known race: the accepted claim already suppressed native delivery, and the
+browser removes or drops the page-owned notification.
+
+## Click and cleanup behavior
+
+- Only a click on the displayed browser notification can navigate. Delivery, selection and revision updates never
+  navigate or focus.
+- In the click handler, the window focus request happens synchronously. Web content cannot force OS focus: the
+  browser or Windows may refuse it. The plugin never opens a second tab just because focus was refused.
+- Before navigating, the click rechecks that this document is still mounted and signed in as the person that owned the
+  alert, then asks the server to recheck the current `SessionAccess` read right. A revoked session, a signed-out page
+  or a stale notification does nothing.
+- Navigation uses Pi Roam's supported page links with the session target and explicitly selects `pi.coding.app`. If
+  the page view already shows that session in Coding, no navigation or reload happens.
+- Unmount, sign-out, tab close (`pagehide`) and teardown close notifications owned by this tab and withdraw its pending
+  offers. A later click on a notification from a torn-down hold does nothing. There is one hold per page document, so
+  a closed tab's pending offer is withdrawn before the next tab can win, or expires to the native fallback.
+
+## Privacy and limits
+
+- The relay state visible to pages is only a numeric revision. Titles, summaries and session IDs are held transiently
+  in server memory and only delivered to a verified local signed-in page with current session read access; the full
+  payload goes only to the single winner. No persistent payload, private store read, Web Push, external notification or
+  host file is used. Cancellation/claims use server-issued notice IDs, never message text.
+- Browser delivery on Windows is new behavior; macOS and Linux native delivery is unchanged. Automated tests use a
+  stubbed browser `Notification` and real Chromium/Edge pages with a real isolated server. A simulated notification
+  click verifies the handler, focus call, final URL, Coding UI and tab count, but cannot prove that Windows or Edge
+  actually gives the tab OS focus. A real Windows notification click still needs a manual desktop check.
+- Timing limits are bounded and intentionally short. A background or very slow page can miss the 120 ms offer window
+  or the 1 s claim deadline; the native fallback is kept in that case. Observer/connection delays can also fall back.
+- Delivery is best effort: missing commands, non-zero exits, worker crashes, closed pages and browser limitations can
+  drop an alert without affecting a run or Inbox request.
+
+## Development
+
+Run from the repository root:
+
+```sh
+node --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 "roam/notifications/test/*.test.ts"
+mise run test:roam:page
+```
+
+The Node tests replace only the OS process boundary with fake spawns/captured native delivery; they exercise the real
+server relay, worker hook and fallback URLs. The page tests use a mirrored plugin copy with the native boundary
+captured, real Edge/Chromium pages (the component test page and real popup tabs at Home) and stubbed browser
+`Notification` objects. No real desktop banner or live Windows protocol click is sent by the tests.

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { it } from "node:test";
 import type { SpawnOptions } from "node:child_process";
-import { deliverNative, type NativeNotice } from "../native.ts";
+import { deliverNative, type NativeNotice, windowsToastScript } from "../native.ts";
+import { isCodingSessionUrl, sessionCodingUrl } from "../navigation.ts";
 
 const SAMPLE: NativeNotice = {
 	sessionUrl: "http://127.0.0.1:49321/at/w/01a2d3e4-1111-7000-8000-abcdef123456?app=pi.coding.app",
@@ -87,4 +88,23 @@ it("keeps delivery best effort on missing commands, spawn failures and non-zero 
 	}) as unknown as typeof import("node:child_process").spawn;
 	assert.equal(await deliverNative(SAMPLE, { platform: "aix", spawn: unsupported }), false);
 	assert.equal(called, false);
+});
+
+it("builds the local Coding fallback URL from the trusted session id and actual port, and keeps a plain alert otherwise", () => {
+	const first = "01a2d3e4-1111-7000-8000-abcdef123456" as never;
+	const second = "01a2d3e4-2222-7000-8000-abcdef123456" as never;
+	assert.equal(
+		sessionCodingUrl(first, 49321),
+		"http://127.0.0.1:49321/at/w/01a2d3e4-1111-7000-8000-abcdef123456?app=pi.coding.app",
+	);
+	assert.notEqual(sessionCodingUrl(first, 49321), sessionCodingUrl(second, 49321));
+	for (const port of [0, -1, 1.5, Number.NaN]) assert.equal(sessionCodingUrl(first, port), undefined);
+	assert.equal(isCodingSessionUrl(sessionCodingUrl(first, 49321)!), true);
+
+	const plain = windowsToastScript({ title: "Pi Roam - Session", body: "Run finished." });
+	assert.match(plain, /ToastText02/);
+	assert.equal(plain.includes("activationType"), false, "no port or session URL keeps a plain alert");
+	const hostile = windowsToastScript({ ...SAMPLE, sessionUrl: "https://example.invalid/not-pi-roam" });
+	assert.equal(hostile.includes("activationType"), false, "a URL not made from trusted Pi Roam navigation is plain");
+	assert.equal(hostile.includes("example.invalid"), false);
 });

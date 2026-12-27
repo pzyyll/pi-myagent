@@ -14,9 +14,16 @@ import {
 	type TestServer,
 	type PagePerson,
 } from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, fauxText, fauxToolCall, type RunEnd } from "@earendil-works/pi-roam/v1/worker";
+import {
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+	GenerationTask,
+	type RunEnd,
+} from "@earendil-works/pi-roam/v1/worker";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
-import { noticeForRunEnd, summarizeMessage } from "../worker.ts";
+import { compareNoticeOffers, isLocalNotificationOrigin } from "../server.ts";
+import { notificationExtension, noticeForRunEnd, summarizeMessage } from "../worker.ts";
 
 const SESSION = "01a2d3e4-1111-7000-8000-abcdef123456" as SessionId;
 
@@ -194,4 +201,116 @@ it("stays silent for another conversation's run in the same session", async () =
 	assert.equal(settled.status, "done");
 	await delay(100);
 	assert.equal(notices.length, 0, "a non-main conversation never emits a session alert");
+});
+
+it("derives each session's fallback URL from its own trusted session id and the actual port", async () => {
+	notices.length = 0;
+	harness.respond([fauxAssistantMessage([fauxText("First session answer.")])]);
+	const first = await harness.ask("Confidential prompt for the first session.", context);
+	assert.equal(first.status, "done");
+	for (let i = 0; i < 240 && notices.length === 0; i++) await delay(25);
+	assert.equal(notices.length, 1, "the first session's native fallback arrived");
+	assert.equal(notices[0]!.sessionUrl, `http://127.0.0.1:${server.port}/at/w/${harness.session}?app=pi.coding.app`);
+	assert.equal(notices[0]!.sessionUrl?.includes("Confidential"), false, "message text never becomes a URL");
+
+	const second = await testHarness(server, { plugins: [repository.plugin("notifications"), toolDir] }, context);
+	try {
+		assert.notEqual(second.session, harness.session, "a second session has its own trusted id");
+		notices.length = 0;
+		second.respond([fauxAssistantMessage([fauxText("Second session answer.")])]);
+		const settled = await second.ask("Another confidential prompt.", context);
+		assert.equal(settled.status, "done");
+		for (let i = 0; i < 240 && notices.length === 0; i++) await delay(25);
+		assert.equal(notices.length, 1, "the second session's native fallback arrived");
+		assert.equal(notices[0]!.sessionUrl, `http://127.0.0.1:${server.port}/at/w/${second.session}?app=pi.coding.app`);
+		assert.notEqual(
+			notices[0]!.sessionUrl,
+			`http://127.0.0.1:${server.port}/at/w/${harness.session}?app=pi.coding.app`,
+		);
+	} finally {
+		await second.close(context);
+	}
+});
+
+it("orders tab offers by target match, latest activity, then stable tab ID", () => {
+	const offers = [
+		{ target: false, active: 300, tab: "b", person: "p" },
+		{ target: false, active: 200, tab: "a", person: "p" },
+		{ target: false, active: 300, tab: "a", person: "p" },
+		{ target: true, active: 100, tab: "z", person: "p" },
+	];
+	const sorted = [...offers].sort(compareNoticeOffers);
+	assert.deepEqual(
+		sorted.map((offer) => [offer.target, offer.active, offer.tab]),
+		[
+			[true, 100, "z"],
+			[false, 300, "a"],
+			[false, 300, "b"],
+			[false, 200, "a"],
+		],
+	);
+});
+
+it("accepts only loopback page origins with the server's actual port as local recipients", () => {
+	assert.equal(isLocalNotificationOrigin("http://127.0.0.1:49321", 49321), true);
+	assert.equal(isLocalNotificationOrigin("http://localhost:49321", 49321), true);
+	assert.equal(isLocalNotificationOrigin("http://[::1]:49321", 49321), true);
+	for (const [origin, port] of [
+		["http://127.0.0.1:49322", 49321],
+		["http://127.0.0.1", 49321],
+		["https://127.0.0.1:49321", 49321],
+		["https://pi.example.test", 49321],
+		["http://192.168.1.5:49321", 49321],
+		[undefined, 49321],
+		["http://127.0.0.1:49321", 0],
+		["http://127.0.0.1:49321", undefined],
+	] as const) {
+		assert.equal(isLocalNotificationOrigin(origin, port), false, `${origin} on ${port}`);
+	}
+});
+
+function onRunEndOf(deliverPage: (notice: unknown) => Promise<boolean>, platform: NodeJS.Platform) {
+	const delivered: unknown[] = [];
+	const extension = notificationExtension({
+		session: SESSION,
+		isMain: () => true,
+		deliver: (notice) => delivered.push(notice),
+		deliverPage,
+		platform,
+	});
+	const hook = extension.hooks?.find((entry) => entry.task === GenerationTask.definition.name)?.handlers as
+		| { onRunEnd?: (end: RunEnd, api: never, context: never) => Promise<void> | void }
+		| undefined;
+	assert.ok(hook?.onRunEnd !== undefined);
+	return { run: async (end: RunEnd) => hook.onRunEnd!(end, {} as never, context as never), delivered };
+}
+
+it("suppresses native delivery when the page accepted and keeps it when the page did not", async () => {
+	const finished = end({ kind: "answered", reason: "answer" });
+	let attempts = 0;
+	const accepted = onRunEndOf(async () => {
+		attempts++;
+		return true;
+	}, "win32");
+	await accepted.run(finished);
+	assert.equal(attempts, 1);
+	assert.equal(accepted.delivered.length, 0, "an accepted browser delivery suppresses native delivery");
+
+	const refused = onRunEndOf(async () => false, "win32");
+	await refused.run(finished);
+	assert.equal(refused.delivered.length, 1, "a refused browser delivery keeps the native fallback");
+});
+
+it("keeps macOS and Linux native behavior without asking a page", async () => {
+	const finished = end({ kind: "answered", reason: "answer" });
+	for (const platform of ["darwin", "linux"] as const) {
+		let asked = 0;
+		const native = onRunEndOf(async () => {
+			asked++;
+			return true;
+		}, platform);
+		await native.run(finished);
+		assert.equal(asked, 0, `${platform} never asks a browser page`);
+		assert.equal(native.delivered.length, 1, `${platform} keeps native delivery`);
+	}
 });
