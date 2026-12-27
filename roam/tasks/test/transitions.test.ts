@@ -443,6 +443,12 @@ describe("applyCommand: move, archive and restore", () => {
 		const again = h.commit({ kind: "move", task: older.id, stage: "done", order: 40 });
 		assert.equal(again.tree.tasks.find((task) => task.id === older.id)!.order, 40);
 		assert.equal(moved.tree.tasks.find((task) => task.id === older.id)!.order, 10);
+		const third = createTask(h, { evidence: ["ok"] });
+		const finished = h.commit({ kind: "update", task: third.id, stage: "done" });
+		assert.equal(finished.tree.tasks.find((task) => task.id === third.id)!.order, 20);
+		assert.equal(finished.tree.tasks.find((task) => task.id === newer.id)!.order, 30);
+		const top = h.commit({ kind: "move", task: older.id, order: -20 });
+		assert.equal(top.tree.tasks.find((task) => task.id === older.id)!.order, -20);
 	});
 
 	it("moves a task across stages and reorders without changing events", () => {
@@ -456,7 +462,7 @@ describe("applyCommand: move, archive and restore", () => {
 		assert.equal(last.from, "todo");
 		assert.equal(last.to, "in_progress");
 		assert.deepEqual(last.fields, ["order"]);
-		assert.equal(h.refuse({ kind: "move", task: task.id, order: -1 }).key, "invalidOrder");
+		assert.equal(h.refuse({ kind: "move", task: task.id, order: Number.POSITIVE_INFINITY }).key, "invalidOrder");
 		assert.equal(h.refuse({ kind: "move", task: task.id, order: 15 }).key, "nothingToChange");
 	});
 

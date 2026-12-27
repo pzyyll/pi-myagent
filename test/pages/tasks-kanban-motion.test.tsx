@@ -74,45 +74,6 @@ for (const [viewport, color] of [
 	});
 }
 
-it("inserts a newly completed card first and keeps a later manual position", async () => {
-	const { page, idByTitle, session } = await openKanban([
-		{ title: "Old", stage: "done", evidence: ["Old"] },
-		{ title: "Middle", stage: "done", evidence: ["Middle"] },
-		{ title: "New", stage: "in_progress", evidence: ["New"] },
-	]);
-	const doneIds = () =>
-		[...document.querySelectorAll('[data-lane="done"] [data-task-id]')].map((card) =>
-			card.getAttribute("data-task-id"),
-		);
-	assert.deepEqual(doneIds(), [idByTitle.get("Old"), idByTitle.get("Middle")]);
-	await personMoveTask(session, page.person, page.name, { task: idByTitle.get("New")!, stage: "done" });
-	await waitFor(() =>
-		assert.deepEqual(doneIds(), [idByTitle.get("New"), idByTitle.get("Old"), idByTitle.get("Middle")]),
-	);
-	const placed = await boardSnapshot(session, page.person, page.name);
-	const orderOf = (title: string) => placed.tree.tasks.find((task) => task.title === title)!.order;
-	assert.ok(orderOf("New") < orderOf("Old"));
-	await personMoveTask(session, page.person, page.name, {
-		task: idByTitle.get("New")!,
-		order: orderOf("Middle") + 10,
-	});
-	await waitFor(() =>
-		assert.deepEqual(doneIds(), [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]),
-	);
-	await page.user.click(page.screen.getByRole("button", { name: "List" }));
-	const list = await waitFor(() => {
-		const rows = [...document.querySelectorAll('[data-tasks-view="list"] [data-task-id]')];
-		assert.ok(rows.length === 3);
-		return rows.map((row) => row.getAttribute("data-task-id"));
-	});
-	assert.deepEqual(list, [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]);
-	const after = await boardSnapshot(session, page.person, page.name);
-	assert.deepEqual(
-		after.tree.tasks.map((task) => task.title),
-		["Old", "Middle", "New"],
-	);
-});
-
 function matrixStats(element: Element): { angleDeg: number; scaleX: number; scaleY: number } {
 	const raw = getComputedStyle(element).transform;
 	if (!raw || raw === "none") return { angleDeg: 0, scaleX: 1, scaleY: 1 };
@@ -415,42 +376,194 @@ async function observeGhostsFor(ms: number): Promise<number> {
 	return maxGhosts;
 }
 
-it("lifts a dragged card, hides its source, and opens a slot in the target lane", async () => {
-	const { idByTitle } = await openKanban([
-		{ title: "Local", stage: "todo", evidence: ["ok"] },
+async function frames(count = 1): Promise<void> {
+	for (let index = 0; index < count; index++) {
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	}
+}
+
+function pointerEvent(type: string, x: number, y: number, down: boolean): PointerEvent {
+	return new PointerEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		composed: true,
+		pointerId: 1,
+		pointerType: "mouse",
+		isPrimary: true,
+		button: type === "pointermove" ? -1 : 0,
+		buttons: down ? 1 : 0,
+		clientX: x,
+		clientY: y,
+	});
+}
+
+async function dragCard(
+	card: HTMLElement,
+	to: { readonly x: number; readonly y: number },
+	options: { readonly inspect?: () => void | Promise<void> } = {},
+): Promise<void> {
+	const rect = card.getBoundingClientRect();
+	const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+	card.dispatchEvent(pointerEvent("pointerdown", from.x, from.y, true));
+	await frames(1);
+	for (const step of [0.2, 0.4, 0.6, 0.8, 1]) {
+		document.dispatchEvent(
+			pointerEvent("pointermove", from.x + (to.x - from.x) * step, from.y + (to.y - from.y) * step, true),
+		);
+		await frames(1);
+	}
+	await frames(2);
+	if (options.inspect !== undefined) await options.inspect();
+	document.dispatchEvent(pointerEvent("pointerup", to.x, to.y, false));
+	await frames(2);
+}
+
+function laneIds(stage: string): string[] {
+	return [...document.querySelectorAll(`[data-lane="${stage}"] [data-task-id]`)].map(
+		(node) => node.getAttribute("data-task-id") ?? "",
+	);
+}
+
+async function storedStage(
+	session: Parameters<typeof boardSnapshot>[0],
+	person: Parameters<typeof boardSnapshot>[1],
+	name: string,
+	stage: string,
+): Promise<string[]> {
+	const snapshot = await boardSnapshot(session, person, name);
+	return snapshot.tree.tasks
+		.filter((task) => task.stage === stage && !task.archived)
+		.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+		.map((task) => task.title);
+}
+
+async function waitForStoredStage(
+	session: Parameters<typeof boardSnapshot>[0],
+	person: Parameters<typeof boardSnapshot>[1],
+	name: string,
+	stage: string,
+	titles: readonly string[],
+): Promise<void> {
+	let last: string[] = [];
+	for (let attempt = 0; attempt < 60; attempt++) {
+		last = await storedStage(session, person, name, stage);
+		if (JSON.stringify(last) === JSON.stringify(titles)) return;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	assert.deepEqual(last, titles);
+}
+
+it("lifts the dragged card into a full overlay and opens a placeholder where it drops", async () => {
+	const { page, idByTitle, session } = await openKanban([
+		{ title: "First", stage: "todo", evidence: ["ok"] },
 		{ title: "Second", stage: "todo" },
 	]);
-	const localId = idByTitle.get("Local")!;
-	const card = document.querySelector<HTMLElement>(`[data-task-id="${localId}"]`)!;
-	const lane = document.querySelector<HTMLElement>('[data-lane="review"]')!;
-	const dt = new DataTransfer();
-	const started = card.dispatchEvent(
-		new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }),
+	const firstId = idByTitle.get("First")!;
+	const secondId = idByTitle.get("Second")!;
+	const firstRect = document.querySelector<HTMLElement>(`[data-task-id="${firstId}"]`)!.getBoundingClientRect();
+	const source = document.querySelector<HTMLElement>(`[data-task-id="${secondId}"]`)!;
+	await dragCard(
+		source,
+		{ x: firstRect.left + firstRect.width / 2, y: firstRect.top + firstRect.height * 0.2 },
+		{
+			inspect: () => {
+				const placeholder = document.querySelector<HTMLElement>("[data-tasks-card-placeholder]");
+				const overlay = document.querySelector<HTMLElement>("[data-tasks-drag-overlay]");
+				assert.equal(placeholder, source, "the dragged card becomes the placeholder");
+				assert.equal(getComputedStyle(placeholder!).borderTopStyle, "dashed");
+				assert.equal(getComputedStyle(placeholder!.firstElementChild!).visibility, "hidden");
+				assert.ok(placeholder!.offsetHeight > 60, "placeholder keeps the card height");
+				assert.ok(overlay !== null, "the floating overlay shows the card");
+				assert.equal(overlay!.querySelector("[data-task-id]"), null, "the overlay is not a second task");
+				const text = [...overlay!.querySelectorAll("button, p, span")]
+					.map((node) => node.textContent ?? "")
+					.join(" ");
+				assert.ok(text.includes("Second"), "the overlay shows the card's title");
+				assert.equal(getComputedStyle(overlay!.parentElement!).position, "fixed");
+				assert.deepEqual(laneIds("todo"), [secondId, firstId], "the placeholder sits at the insertion point");
+			},
+		},
 	);
-	assert.equal(started, true, "dragstart was not cancelled");
-	assert.equal(getComputedStyle(card).visibility, "hidden", "source collapses out of the way");
-	const floating = document.querySelector<HTMLElement>("[data-tasks-drag-lift]");
-	assert.ok(floating !== null, "a floating copy follows the pointer");
-	assert.equal(floating.getAttribute("data-task-id"), null, "the copy is not a second task");
-	const overed = lane.dispatchEvent(
-		new DragEvent("dragover", {
-			bubbles: true,
-			cancelable: true,
-			clientY: lane.getBoundingClientRect().bottom - 4,
-			dataTransfer: dt,
-		}),
+	assert.equal(document.querySelector("[data-tasks-drag-overlay]"), null);
+	assert.equal(document.querySelector("[data-tasks-card-placeholder]"), null);
+	assert.deepEqual(laneIds("todo"), [secondId, firstId], "the dropped order stays");
+	await waitForStoredStage(session, page.person, page.name, "todo", ["Second", "First"]);
+});
+
+it("moves a card to the pointer position in another lane with displacement animation and keeps it", async () => {
+	const { page, idByTitle, session } = await openKanban([
+		{ title: "Alpha", stage: "todo", evidence: ["ok"] },
+		{ title: "Beta", stage: "todo" },
+		{ title: "Old", stage: "done", evidence: ["ok"] },
+		{ title: "New", stage: "done", evidence: ["ok"] },
+	]);
+	const alphaId = idByTitle.get("Alpha")!;
+	const oldId = idByTitle.get("Old")!;
+	const newId = idByTitle.get("New")!;
+	const done = document.querySelector<HTMLElement>('[data-lane="done"]')!.getBoundingClientRect();
+	const oldRect = document.querySelector<HTMLElement>(`[data-task-id="${oldId}"]`)!.getBoundingClientRect();
+	const newRect = document.querySelector<HTMLElement>(`[data-task-id="${newId}"]`)!.getBoundingClientRect();
+	const alpha = document.querySelector<HTMLElement>(`[data-task-id="${alphaId}"]`)!;
+	const start = alpha.getBoundingClientRect();
+	const from = { x: start.left + start.width / 2, y: start.top + start.height / 2 };
+	const to = { x: done.left + done.width / 2, y: (oldRect.bottom + newRect.top) / 2 };
+	alpha.dispatchEvent(pointerEvent("pointerdown", from.x, from.y, true));
+	await frames(1);
+	for (const step of [0.2, 0.4, 0.6, 0.8, 1]) {
+		document.dispatchEvent(
+			pointerEvent("pointermove", from.x + (to.x - from.x) * step, from.y + (to.y - from.y) * step, true),
+		);
+		await frames(1);
+	}
+	await frames(4);
+	assert.deepEqual(laneIds("todo"), [idByTitle.get("Beta")!]);
+	assert.deepEqual(laneIds("done"), [oldId, alphaId, newId], "the placeholder opens between Old and New");
+
+	const samples: number[] = [];
+	let finalTop = newRect.top;
+	for (let frame = 0; frame < 24; frame++) {
+		finalTop = document.querySelector<HTMLElement>(`[data-task-id="${newId}"]`)!.getBoundingClientRect().top;
+		samples.push(finalTop);
+		await frames(1);
+	}
+	assert.ok(finalTop > newRect.top + 40, `New should end below its old slot, moved ${finalTop - newRect.top}`);
+	const glided = samples.some((top) => top > newRect.top + 0.5 && top < finalTop - 0.5);
+	assert.ok(
+		glided,
+		`New should animate through intermediate positions: ${samples.map((value) => value.toFixed(1)).join(",")}`,
 	);
-	assert.equal(overed, false, "dragover should be accepted");
-	const slot = await waitFor(() => {
-		const found = document.querySelector<HTMLElement>('[data-lane="review"] [data-tasks-drop-slot]');
-		assert.ok(found !== null);
-		return found;
+	document.dispatchEvent(pointerEvent("pointerup", to.x, to.y, false));
+	await frames(2);
+	assert.deepEqual(laneIds("done"), [oldId, alphaId, newId]);
+	await waitForStoredStage(session, page.person, page.name, "done", ["Old", "Alpha", "New"]);
+	await agentMoveTask(session, { task: idByTitle.get("Beta")!, stage: "in_progress" });
+	await waitFor(() => assert.deepEqual(laneIds("in_progress"), [idByTitle.get("Beta")!]), { timeout: 5000 });
+	assert.deepEqual(laneIds("done"), [oldId, alphaId, newId], "the manual position survives another change");
+	await waitForStoredStage(session, page.person, page.name, "done", ["Old", "Alpha", "New"]);
+});
+
+it("inserts an automatically completed card first, then lets a manual drag place it", async () => {
+	const { page, idByTitle, session } = await openKanban([
+		{ title: "Older", stage: "done", evidence: ["ok"] },
+		{ title: "Fresh", stage: "in_progress", evidence: ["ok"] },
+	]);
+	const olderId = idByTitle.get("Older")!;
+	const freshId = idByTitle.get("Fresh")!;
+	assert.deepEqual(laneIds("done"), [olderId]);
+	await agentUpdateStage(session, { task: freshId, stage: "done" });
+	await waitFor(() => assert.deepEqual(laneIds("done"), [freshId, olderId]), { timeout: 5000 });
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-tasks-kanban-ghost]").length, 0), {
+		timeout: 5000,
 	});
-	assert.ok(slot.offsetHeight > 0, "the slot takes the card's height");
-	card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
-	await waitFor(() => assert.equal(document.querySelector("[data-tasks-drop-slot]"), null));
-	assert.equal(getComputedStyle(card).visibility, "visible");
-	assert.equal(document.querySelector("[data-tasks-drag-lift]"), null, "the floating copy goes away");
+	await frames(6);
+	const freshRect = document.querySelector<HTMLElement>(`[data-task-id="${freshId}"]`)!.getBoundingClientRect();
+	const older = document.querySelector<HTMLElement>(`[data-task-id="${olderId}"]`)!;
+	await dragCard(older, {
+		x: freshRect.left + freshRect.width / 2,
+		y: freshRect.top + freshRect.height * 0.15,
+	});
+	assert.deepEqual(laneIds("done"), [olderId, freshId], "the manual drop moves Older above Fresh");
+	await waitForStoredStage(session, page.person, page.name, "done", ["Older", "Fresh"]);
 });
 
 it("does not jump for local quick moves, drag-and-drop, person moves, same-column reorder, view switches, or goal switches", async () => {
@@ -488,16 +601,11 @@ it("does not jump for local quick moves, drag-and-drop, person moves, same-colum
 	);
 	assert.equal(await quickWatch, 0, "quick-move button must not jump");
 
-	// Local drag-and-drop (person actor) must not jump.
+	// A pointer drag uses dnd-kit and must not start the agent jump animation.
 	const card = document.querySelector<HTMLElement>(`[data-task-id="${localId}"]`)!;
-	const targetLane = document.querySelector<HTMLElement>('[data-lane="review"]')!;
-	assert.equal(card.getAttribute("draggable"), "true", "card remains draggable");
-	const dt = new DataTransfer();
 	const dragWatch = observeGhostsFor(250);
-	card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
-	targetLane.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
-	targetLane.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
-	card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+	const review = document.querySelector<HTMLElement>('[data-lane="review"]')!.getBoundingClientRect();
+	await dragCard(card, { x: review.left + review.width / 2, y: review.top + review.height / 2 });
 	await waitFor(() =>
 		assert.equal(
 			document.querySelector(`[data-task-id="${localId}"]`)?.closest("[data-lane]")?.getAttribute("data-lane"),

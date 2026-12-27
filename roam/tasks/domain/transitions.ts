@@ -163,11 +163,14 @@ function nextOrder(tasks: readonly Task[], parentId: TaskId | null): number {
 	return max + 10;
 }
 
-/** Puts a newly completed task first among its siblings. Later manual orders stay put. */
+/** Puts a task that has just entered Done ahead of its siblings. An explicit order is left untouched. */
 function placeCompletedFirst(tasks: readonly Task[], task: Task): void {
-	let min = task.order;
-	for (const sibling of tasks) if (sibling.parentId === task.parentId && sibling.order < min) min = sibling.order;
-	if (min < task.order) task.order = Math.max(0, min - 10);
+	let first = Infinity;
+	for (const sibling of tasks) {
+		if (sibling === task || sibling.parentId !== task.parentId) continue;
+		if (sibling.order < first) first = sibling.order;
+	}
+	if (task.order >= first) task.order = first - 10;
 }
 
 function findTask(working: TaskTree, id: TaskId): Task {
@@ -463,8 +466,8 @@ function move(working: TaskTree, command: MoveCommand, run: Run): CommandResult 
 		movedStage = true;
 	}
 	if (command.order !== undefined) {
-		if (typeof command.order !== "number" || !Number.isFinite(command.order) || command.order < 0)
-			fail("invalid", "invalidOrder", "myroam.tasks: order must be a finite number of zero or more");
+		if (typeof command.order !== "number" || !Number.isFinite(command.order))
+			fail("invalid", "invalidOrder", "myroam.tasks: order must be a finite number");
 		if (command.order !== task.order) {
 			task.order = command.order;
 			reordered = true;
