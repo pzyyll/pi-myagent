@@ -109,11 +109,7 @@ it("shows the same header progress in every view and leaves only the title and f
 	);
 	const firstBranch = card.querySelector("[data-tree-task]");
 	assert.ok(firstBranch !== null);
-	assert.notEqual(
-		getComputedStyle(firstBranch, "::before").content,
-		"none",
-		"sibling dots keep their connector",
-	);
+	assert.notEqual(getComputedStyle(firstBranch, "::before").content, "none", "sibling dots keep their connector");
 	assert.ok(card.querySelector("[data-tree-step]") !== null, "task steps stay in the tree");
 	const collapseAll = page.screen.getByRole("button", { name: "Collapse all" });
 	assert.equal(collapseAll.textContent, "", "the collapse-all control is icon-only");
