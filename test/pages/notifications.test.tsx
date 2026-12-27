@@ -32,6 +32,7 @@ import {
 	relayCheckAccess,
 	relayOffer,
 	relayPending,
+	relaySeen,
 	relayWithdraw,
 	revokeNotifySignIn,
 	startNotifyRun,
@@ -471,6 +472,12 @@ function markActive(popup: Window): void {
 	popup.dispatchEvent(new EventCtor("pointerdown"));
 }
 
+/** Makes a popup tab report a visible document with or without keyboard focus, for deterministic foreground tests. */
+function setTabForeground(popup: Window, foreground: boolean): void {
+	Object.defineProperty(popup.document, "visibilityState", { configurable: true, get: () => "visible" });
+	Object.defineProperty(popup.document, "hasFocus", { configurable: true, value: () => foreground });
+}
+
 async function waitForCodingSession(popup: Window, session: string): Promise<void> {
 	await waitFor(
 		() => {
@@ -505,6 +512,7 @@ it("run notifications: two tabs prefer the one already showing the target in Cod
 	try {
 		targetTab.location.href = `${location.origin}/at/w/${run.session}?app=pi.coding.app`;
 		await waitForCodingSession(targetTab, run.session);
+		setTabForeground(targetTab, false);
 		const targetFake = installRunNotification(targetTab);
 		const otherFake = installRunNotification(otherTab);
 		const targetSpy = spyPopupWindow(targetTab);
@@ -586,6 +594,124 @@ it("run notifications: two eligible tabs without the target choose the most rece
 	}
 });
 
+it("run notifications: a focused tab already showing the target session handles the notice without any alert", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { token } = await issueNotifySignIn(page.person, page.name);
+	const session = await makeOwnedNotifySession(page.team, "Focused session");
+	const popup = await openHomeTab(page, token);
+	try {
+		popup.location.href = `${location.origin}/at/w/${session}?app=pi.coding.app`;
+		await waitForCodingSession(popup, session);
+		const fake = installRunNotification(popup);
+		const spy = spyPopupWindow(popup);
+		setTabForeground(popup, true);
+		const announcement = announceRunAsWorker(session, "focused-run", "Pi Roam - Focused session", "Focused answer.");
+		assert.deepEqual(await announcement, { accepted: true }, "the focused page handles the notice");
+		assert.equal(fake.attempts(), 0, "the focused tab creates no browser notification");
+		assert.equal(fake.shown.length, 0);
+		assert.deepEqual(await relayPending(page.person, page.name), [], "the handled notice is no longer open");
+		assert.equal(spy.focusCalls(), 0, "handling the notice does not focus a window");
+	} finally {
+		popup.close();
+		await closeNotifyRuns();
+	}
+});
+
+it("run notifications: a focused target tab handles the notice even without browser notification permission", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { token } = await issueNotifySignIn(page.person, page.name);
+	const session = await makeOwnedNotifySession(page.team, "Focused without permission");
+	const popup = await openHomeTab(page, token);
+	try {
+		popup.location.href = `${location.origin}/at/w/${session}?app=pi.coding.app`;
+		await waitForCodingSession(popup, session);
+		const fake = installRunNotification(popup, { permission: "denied" });
+		setTabForeground(popup, true);
+		const announcement = announceRunAsWorker(session, "focused-denied-run", "Pi Roam", "Focused answer.");
+		assert.deepEqual(
+			await announcement,
+			{ accepted: true },
+			"the foreground tab handles it without notification permission",
+		);
+		assert.equal(fake.attempts(), 0, "no browser notification is attempted");
+		assert.equal(fake.prompts(), 0, "permission is never requested automatically");
+	} finally {
+		popup.close();
+		await closeNotifyRuns();
+	}
+});
+
+it("run notifications: an unfocused tab showing the target session still shows the browser notification", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { token } = await issueNotifySignIn(page.person, page.name);
+	const session = await makeOwnedNotifySession(page.team, "Unfocused session");
+	const popup = await openHomeTab(page, token);
+	try {
+		popup.location.href = `${location.origin}/at/w/${session}?app=pi.coding.app`;
+		await waitForCodingSession(popup, session);
+		const fake = installRunNotification(popup);
+		setTabForeground(popup, false);
+		const announcement = announceRunAsWorker(
+			session,
+			"unfocused-run",
+			"Pi Roam - Unfocused session",
+			"Unfocused answer.",
+		);
+		assert.deepEqual(await announcement, { accepted: true });
+		assert.equal(fake.shown.length, 1, "the unfocused target tab shows the browser notification");
+		assert.equal(fake.shown[0]!.options.body, "Unfocused answer.");
+	} finally {
+		popup.close();
+		await closeNotifyRuns();
+	}
+});
+
+it("run notifications: a focused target tab keeps the worker's native fallback silent", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { token } = await issueNotifySignIn(page.person, page.name);
+	const run = await prepareNotifyRun();
+	const popup = await openHomeTab(page, token);
+	try {
+		popup.location.href = `${location.origin}/at/w/${run.session}?app=pi.coding.app`;
+		await waitForCodingSession(popup, run.session);
+		const fake = installRunNotification(popup);
+		const spy = spyPopupWindow(popup);
+		setTabForeground(popup, true);
+		await finishNotifyRun(run.id, "Focused worker answer.");
+		assert.deepEqual(
+			await waitNativeNotices(1, 2_500),
+			[],
+			"the focused foreground session suppresses the native toast",
+		);
+		assert.equal(fake.attempts(), 0, "the focused tab creates no browser notification either");
+		assert.equal(fake.shown.length, 0);
+		assert.equal(spy.focusCalls(), 0);
+	} finally {
+		popup.close();
+		await closeNotifyRuns();
+	}
+});
+
 it("run notifications: simultaneous runs choose each target tab and deliver each notice once", async () => {
 	await clearNativeNotices();
 	const page = await componentPage({
@@ -603,6 +729,8 @@ it("run notifications: simultaneous runs choose each target tab and deliver each
 		secondTab.location.href = `${location.origin}/at/w/${secondRun.session}?app=pi.coding.app`;
 		await waitForCodingSession(firstTab, firstRun.session);
 		await waitForCodingSession(secondTab, secondRun.session);
+		setTabForeground(firstTab, false);
+		setTabForeground(secondTab, false);
 		const firstFake = installRunNotification(firstTab);
 		const secondFake = installRunNotification(secondTab);
 		const firstSpy = spyPopupWindow(firstTab);
@@ -679,6 +807,65 @@ it("run notifications: a withdrawn stale tab offer loses and the fresh claim sup
 		"a late claim after acceptance is rejected",
 	);
 	assert.equal(await relayAccepted(page.person, page.name, { notice, tab: "fresh-tab" }), false);
+});
+
+it("run notifications: a seen report handles an open notice, requires access and suppresses native delivery", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { session } = await startNotifyRun("Seen relay answer.");
+	const pending = await waitRelayPending(page.person, page.name, 4_000);
+	assert.equal(pending.length, 1);
+	assert.equal(pending[0]!.session, session);
+	const notice = pending[0]!.notice;
+
+	const outsider = await makeNoAccessPerson();
+	assert.equal(
+		await relaySeen(outsider.person, outsider.name, { notice }),
+		false,
+		"a page without session access cannot mark the notice seen",
+	);
+	assert.equal(await relaySeen(page.person, page.name, { notice }), true, "an authorized local page marks it seen");
+	assert.deepEqual(await relayPending(page.person, page.name), [], "the seen notice is closed");
+	await new Promise((resolve) => setTimeout(resolve, 1_200));
+	assert.equal((await nativeNotices()).length, 0, "the seen notice suppresses the native fallback");
+	assert.deepEqual(
+		await relayOffer(page.person, page.name, { notice, tab: "late-tab", target: true, active: Date.now() }),
+		{ won: false },
+		"a late offer after seen is rejected",
+	);
+});
+
+it("run notifications: a seen report ends a claimed notice and rejects the winner's late acceptance", async () => {
+	await clearNativeNotices();
+	const page = await componentPage({
+		as: "owner",
+		facets: [{ name: "notifications", facet: notificationsWeb }],
+		builtIns: ["things", "preferences"],
+	});
+	const { session } = await startNotifyRun("Claimed then seen answer.");
+	const pending = await waitRelayPending(page.person, page.name, 4_000);
+	assert.equal(pending.length, 1);
+	assert.equal(pending[0]!.session, session);
+	const notice = pending[0]!.notice;
+	const offer = (await relayOffer(page.person, page.name, {
+		notice,
+		tab: "claimed-tab",
+		target: true,
+		active: Date.now(),
+	})) as { won: boolean };
+	assert.equal(offer.won, true, "the tab wins the election");
+	assert.equal(await relaySeen(page.person, page.name, { notice }), true, "the seen report ends the claimed notice");
+	assert.equal(
+		await relayAccepted(page.person, page.name, { notice, tab: "claimed-tab" }),
+		false,
+		"the winner's late browser acceptance is rejected",
+	);
+	await new Promise((resolve) => setTimeout(resolve, 1_200));
+	assert.equal((await nativeNotices()).length, 0, "the seen notice keeps the native fallback silent");
 });
 
 it("run notifications: unmount closes owned notifications and their click no longer navigates", async () => {

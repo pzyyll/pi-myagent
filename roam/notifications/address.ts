@@ -8,7 +8,7 @@ export const NotificationAddress = notificationsPlugin.remote("address", {
 	methods: { port: method(obj({}), num()) },
 });
 
-/** How long a run notice waits for a browser page to claim and accept it before native fallback. */
+/** How long a run notice waits for a browser page to claim, accept, or mark it seen before native fallback. */
 export const NOTICE_CLAIM_DEADLINE_MS = 1_000;
 
 /** How long the server collects offers from local eligible tabs before choosing the single winner. */
@@ -52,6 +52,7 @@ export const RunNotificationHub = notificationsPlugin.local("run-notification-hu
 		accepted: method(obj({ notice: NoticeId, tab: TabId, person: PersonKey }), bool()),
 		failed: method(obj({ notice: NoticeId, tab: TabId, person: PersonKey }), bool()),
 		withdraw: method(obj({ notice: NoticeId, tab: TabId, person: PersonKey }), bool()),
+		seen: method(obj({ notice: NoticeId }), bool()),
 	},
 });
 
@@ -66,7 +67,7 @@ export const RunNotificationRelay = notificationsPlugin.remote("run-notification
 	admission: obj({}),
 	state: { revision: num() },
 	methods: {
-		/** A session worker announces its own run end; resolves accepted true only after a page claimed and accepted it. */
+		/** A session worker announces its own run end; resolves accepted true once a page handled it: it displayed the browser notification or reported the session already in the foreground. */
 		announce: method(obj({ session: SessionId, run: RunId, title: Title, body: Body }), obj({ accepted: bool() })),
 		/** Local signed-in pages with read access receive the open notices' opaque ids and session ids. */
 		pending: method(obj({}), arr(OfferedNotice)),
@@ -78,6 +79,8 @@ export const RunNotificationRelay = notificationsPlugin.remote("run-notification
 		failed: method(obj({ notice: NoticeId, tab: TabId }), bool()),
 		/** A page that unmounted, signed out or closed withdraws an offer or an unaccepted win. */
 		withdraw: method(obj({ notice: NoticeId, tab: TabId }), bool()),
+		/** A local eligible page reports that the notice's target session is already focused in its foreground document. */
+		seen: method(obj({ notice: NoticeId }), bool()),
 		/** A click rechecks the signed-in page's current read access to the target session before navigating. */
 		checkAccess: method(obj({ session: SessionId }), bool()),
 	},

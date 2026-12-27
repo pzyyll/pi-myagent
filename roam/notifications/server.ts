@@ -1,7 +1,8 @@
 // The notifications plugin on the Pi server: the existing local port lookup for workers, and the authorized, transient
 // worker-to-page relay for run notifications. A host-wide local hub owns the shared revision, payloads and election;
 // each per-principal remote relay object delegates to it after verifying the worker, a local loopback page and the
-// signed-in person's SessionAccess read right.
+// signed-in person's SessionAccess read right. A local page whose foreground document already shows the notice's
+// session marks the notice seen; it is then handled without a browser or native alert.
 
 import {
 	allow,
@@ -127,7 +128,7 @@ function serveRelay(host: FacetHost<PiRoamPrincipal>): void {
 			return true;
 		};
 
-		/** End a notice: resolve every waiting worker and pending offer, forget its payload and announce the change. */
+		/** End a notice: resolve every waiting worker and pending offer, forget its payload and announce the change. An accepted notice was handled by a page, shown or already in the foreground. */
 		const finishNotice = (notice: Notice, accepted: boolean): boolean => {
 			if (!removeNotice(notice)) return false;
 			notice.status = "done";
@@ -345,6 +346,12 @@ function serveRelay(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				return false;
 			},
+
+			seen: async ({ notice: id }: { readonly notice: string }): Promise<boolean> => {
+				const notice = notices.get(id);
+				if (notice === undefined) return false;
+				return finishNotice(notice, true);
+			},
 		};
 	});
 
@@ -462,6 +469,15 @@ function serveRelay(host: FacetHost<PiRoamPrincipal>): void {
 					const principal = ctx.principal;
 					if (principal?.kind !== "person" || !isLocalOrigin(ctx.admittedOrigin)) return false;
 					return hub.withdraw({ notice: args.notice, tab: args.tab, person: principal.person }, ctx);
+				},
+
+				seen: async (args: { readonly notice: string }, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {
+					const principal = ctx.principal;
+					if (principal?.kind !== "person" || !isLocalOrigin(ctx.admittedOrigin)) return false;
+					const session = await hub.sessionOf({ notice: args.notice }, ctx);
+					if (session === null) return false;
+					if (!(await mayRead(ctx, principal.person, session))) return false;
+					return hub.seen({ notice: args.notice }, ctx);
 				},
 
 				checkAccess: async (args: { readonly session: SessionId }, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> => {

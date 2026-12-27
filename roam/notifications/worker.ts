@@ -87,7 +87,7 @@ export type BrowserRunNotice = {
 	readonly body: string;
 };
 
-/** Asks the server relay to hand a run notice to one local eligible page; resolves true only after a page accepted it. */
+/** Asks the server relay to hand a run notice to one local eligible page; resolves true once a page handled it: it displayed the browser notification or reported the session already in the foreground. */
 async function deliverToPage(notice: BrowserRunNotice, context: Context): Promise<boolean> {
 	try {
 		return await chord(async (ctx) => {

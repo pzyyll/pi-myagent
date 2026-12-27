@@ -2,9 +2,11 @@
 // browser notification for new ones when permission is already granted. A command is the only path that asks for
 // permission. The hold reads RequestInbox through a read hold and action; it never polls or reads private stores.
 //
-// A second page hold owns run-ended browser notifications: it watches the server relay's revision, offers its tab to
-// the server when it is a local signed-in page with permission, and only the chosen winner displays the notice. Only a
-// click navigates, after rechecking identity and access; delivery only records the notice in this tab.
+// A second page hold owns run-ended browser notifications: it watches the server relay's revision and reports a notice
+// as seen when this local signed-in document is visible, focused and already shows the target session in Coding, so
+// no alert is needed. Otherwise it offers its tab to the server when permission is granted, and only the chosen
+// winner displays the notice. Only a click navigates, after rechecking identity and access; delivery only records the
+// notice in this tab.
 
 import { defineFacet, type PersonId, type RequestId, RequestInbox, type SessionId } from "@earendil-works/pi-roam/v1";
 import { Translations } from "@earendil-works/pi-roam/v1";
@@ -143,6 +145,15 @@ export function runNotificationTag(session: SessionId, notice: string): string {
 	return `myroam.notifications.run.${session}.${notice}`;
 }
 
+/** Whether this document is visible and holds keyboard focus, as the focused browser window or tab does. */
+function documentInForeground(): boolean {
+	try {
+		return document.visibilityState === "visible" && document.hasFocus();
+	} catch {
+		return false;
+	}
+}
+
 /** The last local user activity of this document, in the server clock's milliseconds, for tab selection. */
 let lastActiveAt = Date.now();
 
@@ -189,7 +200,7 @@ export function RunNotificationsHold(): null {
 	latest.current.held = held;
 	latest.current.action = action;
 	const activity = useRef(Math.max(lastActiveAt, Date.now()));
-	const offered = useRef(new Set<string>());
+	const handled = useRef(new Set<string>());
 	const pendingOffers = useRef(
 		new Map<
 			string,
@@ -218,7 +229,7 @@ export function RunNotificationsHold(): null {
 		for (const [notice, { held: offeredHeld, action: offeredAction }] of outstanding) {
 			void offeredAction.overlap((ctx) => offeredHeld.plain.withdraw({ notice, tab: TAB_ID }, ctx));
 		}
-		offered.current.clear();
+		handled.current.clear();
 	}, []);
 
 	useEffect(() => {
@@ -347,8 +358,6 @@ export function RunNotificationsHold(): null {
 	useEffect(() => {
 		// Revision 0 means no run notice was ever announced on this server: nothing pending, and no extra call.
 		if (person === undefined || held === undefined || revision === undefined || revision === 0) return;
-		const api = notificationApi();
-		if (api === undefined || api.permission !== "granted") return;
 		void (async () => {
 			let pending;
 			try {
@@ -359,15 +368,22 @@ export function RunNotificationsHold(): null {
 			if (!latest.current.mounted || latest.current.person !== person) return;
 			if (pending.kind !== "done") return;
 			const openNow = new Set(pending.value.map((item) => item.notice));
-			for (const seen of offered.current) {
-				if (!openNow.has(seen)) offered.current.delete(seen);
+			for (const id of handled.current) {
+				if (!openNow.has(id)) handled.current.delete(id);
 			}
 			for (const item of pending.value) {
 				if (!latest.current.mounted || latest.current.person !== person) return;
-				if (offered.current.has(item.notice)) continue;
+				if (handled.current.has(item.notice)) continue;
+				// A visible, focused document already showing the target session in Coding needs no alert. Reporting it
+				// as seen does not depend on browser notification permission.
+				if (showsSessionInCoding(latest.current.shown, item.session) && documentInForeground()) {
+					handled.current.add(item.notice);
+					void action.overlap((ctx) => held.plain.seen({ notice: item.notice }, ctx));
+					continue;
+				}
 				const apiNow = notificationApi();
-				if (apiNow === undefined || apiNow.permission !== "granted") return;
-				offered.current.add(item.notice);
+				if (apiNow === undefined || apiNow.permission !== "granted") continue;
+				handled.current.add(item.notice);
 				void offerNotice(item, held, action, person);
 			}
 		})();

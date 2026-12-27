@@ -248,6 +248,7 @@ async function withRelay<T>(
 			accepted: (args: object, ctx: never) => Promise<boolean>;
 			failed: (args: object, ctx: never) => Promise<boolean>;
 			withdraw: (args: object, ctx: never) => Promise<boolean>;
+			seen: (args: object, ctx: never) => Promise<boolean>;
 			checkAccess: (args: object, ctx: never) => Promise<boolean>;
 		},
 		ctx: never,
@@ -318,6 +319,10 @@ export async function relayWithdraw(
 	args: { notice: string; tab: string },
 ): Promise<boolean> {
 	return withRelay(person, name, (relay, ctx) => relay.withdraw(args, ctx));
+}
+
+export async function relaySeen(person: PersonId, name: string, args: { notice: string }): Promise<boolean> {
+	return withRelay(person, name, (relay, ctx) => relay.seen(args, ctx));
 }
 
 export async function relayCheckAccess(person: PersonId, name: string, session: SessionId): Promise<boolean> {
