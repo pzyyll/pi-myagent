@@ -18,6 +18,7 @@ import {
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
+import { NotificationAddress } from "./address.ts";
 import { deliverNative, type NativeNotice } from "./native.ts";
 import { notificationsPlugin } from "./plugin.ts";
 
@@ -58,6 +59,22 @@ export function noticeForRunEnd(session: SessionId, end: RunEnd, info: RunNotice
 	const title = sessionName === undefined || sessionName === "" ? "Pi Roam" : `Pi Roam - ${sessionName}`;
 	const summary = info.summary === undefined ? "" : summarizeMessage(info.summary);
 	return { title, body: summary === "" ? fallback : summary };
+}
+
+async function sessionUrl(session: SessionId, context: Context): Promise<string | undefined> {
+	try {
+		return await chord(async (ctx) => {
+			const ref = await ctx.get(NotificationAddress, {});
+			try {
+				const port = await ref.port({}, ctx);
+				return port > 0 ? `http://127.0.0.1:${port}/at/w/${session}` : undefined;
+			} finally {
+				ref.release();
+			}
+		}, context);
+	} catch {
+		return undefined;
+	}
 }
 
 /** The session workspace's name, read as the session's own agents; undefined when unavailable. */
@@ -139,9 +156,10 @@ export function notificationExtension(options: NotificationWorkerOptions): Exten
 					if (!isMain(api.conversationId)) return;
 					if (noticeForRunEnd(session, end) === undefined) return;
 					return (async () => {
-						const [sessionName, summary] = await Promise.all([
+						const [sessionName, summary, url] = await Promise.all([
 							currentName(session, context),
 							runSummary(end, api, context),
+							sessionUrl(session, context),
 						]);
 						const notice = noticeForRunEnd(session, end, {
 							...(sessionName === undefined ? {} : { sessionName }),
@@ -149,7 +167,7 @@ export function notificationExtension(options: NotificationWorkerOptions): Exten
 						});
 						if (notice === undefined) return;
 						try {
-							const sent = deliver(notice);
+							const sent = deliver(url === undefined ? notice : { ...notice, sessionUrl: url });
 							if (sent instanceof Promise) void sent.catch(() => {});
 						} catch {
 							// Delivery is best effort; a broken notifier never affects the run.

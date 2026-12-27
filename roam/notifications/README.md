@@ -17,6 +17,7 @@ Desktop alerts for Pi Roam, in two separate channels:
 
 - Linux: install `notify-send` (libnotify). macOS: `osascript` is built in. Windows: Windows PowerShell and the
   installed Windows PowerShell Start app provide the toast registration.
+  Click a Windows run notification to open its session in the default browser on this device. If the local server port is unavailable, the notification has no link.
 - Browser Inbox alerts need browser notification permission for the Pi Roam origin. Run the page command **Enable
   desktop notifications for Inbox** from the command menu; permission is never requested automatically. When permission
   is denied or unavailable, Inbox alerts are skipped without prompting.

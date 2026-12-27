@@ -5,6 +5,7 @@ import type { SpawnOptions } from "node:child_process";
 import { deliverNative, type NativeNotice } from "../native.ts";
 
 const SAMPLE: NativeNotice = {
+	sessionUrl: "http://127.0.0.1:49321/at/w/01a2d3e4-1111-7000-8000-abcdef123456",
 	title: 'Pi Roam <"probe"> & 中文',
 	body: "Session abc123: Run finished — 'quotes' & <xml> 日本語",
 };
@@ -39,6 +40,7 @@ it("starts hidden Windows PowerShell with an escaped WinRT ToastText02 and the S
 	assert.equal(options.stdio, "ignore");
 	const script = Buffer.from(args[5]!, "base64").toString("utf16le");
 	assert.match(script, /ToastText02/);
+	assert.ok(script.includes(`<toast activationType="protocol" launch="${SAMPLE.sessionUrl}">`));
 	assert.match(script, /Get-StartApps/);
 	assert.match(script, /WindowsPowerShell/);
 	assert.match(script, /CreateToastNotifier\(\$app\.AppID\)/);

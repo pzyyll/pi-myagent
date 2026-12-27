@@ -3,7 +3,7 @@
 
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
 
-export type NativeNotice = { readonly title: string; readonly body: string };
+export type NativeNotice = { readonly title: string; readonly body: string; readonly sessionUrl?: string };
 
 export type NativeDeliveryOptions = {
 	readonly platform?: NodeJS.Platform;
@@ -24,7 +24,9 @@ function escapeXml(text: string): string {
 
 /** The fixed Windows PowerShell script for one toast: escaped ToastText02 text and the installed Start app's ID. */
 export function windowsToastScript(notice: NativeNotice): string {
-	const xml = `<toast><visual><binding template="ToastText02"><text id="1">${escapeXml(notice.title)}</text><text id="2">${escapeXml(notice.body)}</text></binding></visual></toast>`;
+	const activation =
+		notice.sessionUrl === undefined ? "" : ` activationType="protocol" launch="${escapeXml(notice.sessionUrl)}"`;
+	const xml = `<toast${activation}><visual><binding template="ToastText02"><text id="1">${escapeXml(notice.title)}</text><text id="2">${escapeXml(notice.body)}</text></binding></visual></toast>`;
 	return [
 		"$ErrorActionPreference = 'Stop'",
 		"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null",

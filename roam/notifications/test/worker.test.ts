@@ -87,7 +87,7 @@ it("stays silent for manual stops, resets and nothing-to-answer runs", () => {
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
 let toolDir: string;
-let notices: Array<{ title: string; body: string }>;
+let notices: Array<{ title: string; body: string; sessionUrl?: string }>;
 let server: TestServer;
 let owner: PagePerson;
 let harness: Awaited<ReturnType<typeof testHarness>>;
@@ -153,6 +153,7 @@ it("emits one main-run alert after tool steps with the session name and final-an
 	await delay(50);
 	assert.equal(notices.length, 1, "one alert for the main run, none for the tool step");
 	const [notice] = notices;
+	assert.equal(notice.sessionUrl, `http://127.0.0.1:${server.port}/at/w/${harness.session}`);
 	const name = await server.host.root(async (ctx) => {
 		const ref = await ctx.get(Workspace, { workspace: harness.session });
 		try {
