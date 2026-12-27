@@ -1,9 +1,9 @@
 // The Quote Selection page facet. It replaces the answer foot only to mark the finished answer it belongs to, and
 // adds a hidden marker to each session composer as a `footer` part. Browser selections inside one finished answer are
 // matched to the composer in the same mounted pane; the floating localized action inserts the selected Markdown as a
-// blockquote at that composer's caret and restores its focus. Nothing is sent, stored, copied, or logged.
+// native quote chip at that composer's caret and restores its focus.
 
-import { Button } from "@earendil-works/elanor-react";
+import { Button, Composer } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { Components, componentOf, createPortal, useMessages } from "@earendil-works/pi-roam/v1/web";
 import {
@@ -244,14 +244,16 @@ export function selectionMarkdown(range: Range, root: Element, answerKey = ""): 
 	return walk(root).replace(/^\n+|\n+$/g, "");
 }
 
-/** The installed transcript's Markdown blockquote, with a fresh paragraph after it. */
-export function quotedMarkdown(markdown: string): string {
-	const body = markdown
-		.trim()
-		.split("\n")
-		.map((line) => (line === "" ? ">" : `> ${line}`))
-		.join("\n");
-	return `${body}\n\n`;
+// Match the transcript's internal QuoteChip schema. Only the preview is shortened.
+const LABEL_CHARACTERS = 200;
+
+function selectionChip(text: string) {
+	const preview = text.replace(/\s+/gu, " ").trim();
+	const label =
+		preview.length <= LABEL_CHARACTERS
+			? preview
+			: preview.slice(0, LABEL_CHARACTERS - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
+	return { kind: "quote", id: `quote:${crypto.randomUUID()}`, label, text } as const;
 }
 
 function nodePath(root: Element, node: Node): number[] {
@@ -326,15 +328,12 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /** The hidden composer marker and the floating action bound to this composer. */
-export function QuoteComposerPart({ where, insert, focus }: ComposerButtonProps) {
+export function QuoteComposerPart({ where }: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const enabled = where.session !== undefined && where.conversation !== undefined;
 	const markerRef = useRef<HTMLSpanElement | null>(null);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
-	const insertRef = useRef(insert);
-	const focusRef = useRef(focus);
-	insertRef.current = insert;
-	focusRef.current = focus;
+	const actions = Composer.useActions();
 	const [candidate, setCandidate] = useState<Candidate | undefined>(undefined);
 	const candidateRef = useRef(candidate);
 	candidateRef.current = candidate;
@@ -447,13 +446,9 @@ export function QuoteComposerPart({ where, insert, focus }: ComposerButtonProps)
 			setCandidate(undefined);
 			return;
 		}
-		const composer = marker.closest("[data-composer]");
-		const prompt = composer?.querySelector("[data-message]");
-		const hasText = prompt !== null && prompt !== undefined && (prompt.textContent ?? "") !== "";
-		const prefix = hasText ? "\n" : "";
-		insertRef.current(`${prefix}${quotedMarkdown(markdown)}`);
+		if (!actions.insert([selectionChip(markdown), "\n"], { startLine: true })) return;
 		window.getSelection()?.removeAllRanges();
-		focusRef.current();
+		actions.focus({ at: "caret" });
 		candidateRef.current = undefined;
 		setCandidate(undefined);
 	};

@@ -25,10 +25,10 @@ under each answer stays unchanged.
   fully selected code block gets a fence (with its language recovered from the answer's Markdown when available). A
   partial code block inserts only the selected visible code, without adding unselected code or fences. Other rich
   Markdown formatting is flattened to the selected visible text.
-- Inserts the same blockquote format as the transcript's own Quote (`> ` lines, blank quoted lines as `>`, then a fresh
-  paragraph). Composer parts have no public handle for the host's native text quote, so this uses the public composer
-  part `insert` and `focus` callbacks. When the owning composer already has draft text, a leading line break starts the
-  blockquote on a new line.
+- Inserts a native **Quoted response** chip for every selection, even a single word. Only the preview is shortened.
+  The composer sends the full selection as a Markdown quote when you send the message.
+- Uses Elanor's `Composer.useActions()` and the transcript's internal `QuoteChip` format. After host updates, check
+  that the chip still renders, copies, deletes, and sends correctly.
 - Adds localized labels through `Translations` (English and Chinese).
 
 ## Use and limits
@@ -38,10 +38,9 @@ under each answer stays unchanged.
 - A selection must stay within one assistant answer and one pane. Selections across two answers or across panes never
   show the action. A read-only pane has no composer marker, so it never shows the action or falls back to another
   pane's composer.
-- Selected text stays local and transient in the page. Nothing is logged, copied to the clipboard, rendered as HTML,
-  stored, or sent. The page keeps each mounted answer's Markdown in memory only to recover a code block's language.
+- The composer manages the quote as part of your draft. The plugin does not log or store a separate copy. The page keeps each mounted answer's Markdown in memory only to recover a code block's language.
 - The action depends on host DOM structure: `data-transcript-answer="final"`, `data-transcript-markdown`,
-  `data-transcript-answer-foot`, `data-transcript-quote`, `data-composer`, `data-message`, and pane containers
+  `data-transcript-answer-foot`, `data-transcript-quote`, and pane containers
   `data-pane-body`, `data-transcript-session` or `data-coding-session`. A minimal host without those pane attributes is
   accepted only when one ancestor clearly holds one transcript and one composer. Recheck the page test after host
   updates.

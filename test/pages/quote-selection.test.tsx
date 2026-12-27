@@ -135,18 +135,25 @@ async function clearComposer(page: Awaited<ReturnType<typeof componentPage>>, pr
 	await page.user.keyboard("{Control>}a{/Control}{Backspace}");
 }
 
+const QUOTE_CHIP = '[data-chip-kind="quote"]';
+
+async function checkQuote(page: Awaited<ReturnType<typeof componentPage>>, prompt: HTMLElement, expected: string) {
+	await waitFor(() => assert.equal(prompt.querySelectorAll(QUOTE_CHIP).length, 1));
+	await page.user.keyboard("{Control>}a{/Control}");
+	const clipboardData = new DataTransfer();
+	prompt.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
+	assert.equal(clipboardData.getData("text/plain").trimEnd(), expected.trimEnd());
+}
+
 it("quotes only a selected phrase into the same pane's composer and keeps its draft and focus", async () => {
 	const page = await componentPage({
 		as: "owner",
 		facets: [{ name: "quote-selection", facet: quoteWeb }],
 	});
-	const a = await makeQuoteSession(
-		page.team,
-		page.person,
-		page.name,
-		"Pane A",
+	const a = await makeQuoteSession(page.team, page.person, page.name, "Pane A", [
 		"First answer with an Alpha phrase and more words.",
-	);
+		"Received.",
+	]);
 	const b = await makeQuoteSession(
 		page.team,
 		page.person,
@@ -206,7 +213,7 @@ it("quotes only a selected phrase into the same pane's composer and keeps its dr
 	await page.user.click(action);
 	await waitFor(() => assert.match(promptA.textContent ?? "", /Alpha phrase/));
 	assert.match(promptA.textContent ?? "", /Draft in A/);
-	assert.match(promptA.textContent ?? "", /> Alpha phrase\n\n/);
+	assert.match(promptA.querySelector(QUOTE_CHIP)?.textContent ?? "", /Quoted response/);
 	assert.doesNotMatch(promptA.textContent ?? "", /more words/);
 	assert.doesNotMatch(promptB.textContent ?? "", /Alpha phrase/);
 	assert.match(promptB.textContent ?? "", /Draft in B/);
@@ -217,6 +224,18 @@ it("quotes only a selected phrase into the same pane's composer and keeps its dr
 	);
 	assert.equal(document.querySelector("[data-quote-selection-action]"), null, "the action closes after insertion");
 	assert.equal(window.getSelection()?.isCollapsed, true, "the selection cleared after insertion");
+	await page.user.keyboard("{Backspace}{Backspace}{Backspace}");
+	await waitFor(() => assert.equal(promptA.querySelectorAll(QUOTE_CHIP).length, 0));
+	assert.match(promptA.textContent ?? "", /Draft in A/);
+	selectPart(answerA, "Alpha phrase");
+	await page.user.click(await waitAction());
+	await page.user.keyboard("{Enter}");
+	await waitFor(() =>
+		assert.equal(
+			paneA.querySelector("[data-transcript-user] [data-transcript-quoted]")?.textContent?.trim(),
+			"Alpha phrase",
+		),
+	);
 });
 
 it("keeps the built-in whole-answer Quote and localizes the selected-text label", async () => {
@@ -369,17 +388,17 @@ it("quotes reverse selections, two paragraphs, inline code and partial or full c
 	assert.ok(Math.abs(box.top - firstLine.bottom - 8) < 2, "reverse selection ends on the first line");
 	await page.user.click(action);
 	const paragraphs = ["> First paragraph here.", ">", "> " + inlineAnswer, "", ""].join("\n");
-	await waitFor(() => assert.equal(prompt.textContent, paragraphs));
+	await checkQuote(page, prompt, paragraphs);
 	await clearComposer(page, prompt);
 
 	selectVisible(answer, visibleInline);
 	await page.user.click(await waitAction());
-	await waitFor(() => assert.equal(prompt.textContent, "> " + inlineAnswer + "\n\n"));
+	await checkQuote(page, prompt, "> " + inlineAnswer + "\n\n");
 	await clearComposer(page, prompt);
 
 	selectVisible(answer, "const alpha = 1;");
 	await page.user.click(await waitAction());
-	await waitFor(() => assert.equal(prompt.textContent, "> const alpha = 1;\n\n"));
+	await checkQuote(page, prompt, "> const alpha = 1;\n\n");
 	assert.doesNotMatch(prompt.textContent ?? "", /beta|Tail sentence/);
 	assert.equal((prompt.textContent ?? "").includes(FENCE), false);
 	await clearComposer(page, prompt);
@@ -392,7 +411,7 @@ it("quotes reverse selections, two paragraphs, inline code and partial or full c
 	selectRange(fullCode);
 	await page.user.click(await waitAction());
 	const fenced = ["> " + FENCE + "ts", "> const alpha = 1;", "> const beta = 2;", "> " + FENCE, "", ""].join("\n");
-	await waitFor(() => assert.equal(prompt.textContent, fenced));
+	await checkQuote(page, prompt, fenced);
 });
 
 it("hides the action across answers and in a read-only pane without a composer", async () => {
