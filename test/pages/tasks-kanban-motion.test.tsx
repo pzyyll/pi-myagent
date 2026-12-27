@@ -415,6 +415,44 @@ async function observeGhostsFor(ms: number): Promise<number> {
 	return maxGhosts;
 }
 
+it("lifts a dragged card, hides its source, and opens a slot in the target lane", async () => {
+	const { idByTitle } = await openKanban([
+		{ title: "Local", stage: "todo", evidence: ["ok"] },
+		{ title: "Second", stage: "todo" },
+	]);
+	const localId = idByTitle.get("Local")!;
+	const card = document.querySelector<HTMLElement>(`[data-task-id="${localId}"]`)!;
+	const lane = document.querySelector<HTMLElement>('[data-lane="review"]')!;
+	const dt = new DataTransfer();
+	const started = card.dispatchEvent(
+		new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }),
+	);
+	assert.equal(started, true, "dragstart was not cancelled");
+	assert.equal(getComputedStyle(card).visibility, "hidden", "source collapses out of the way");
+	const floating = document.querySelector<HTMLElement>("[data-tasks-drag-lift]");
+	assert.ok(floating !== null, "a floating copy follows the pointer");
+	assert.equal(floating.getAttribute("data-task-id"), null, "the copy is not a second task");
+	const overed = lane.dispatchEvent(
+		new DragEvent("dragover", {
+			bubbles: true,
+			cancelable: true,
+			clientY: lane.getBoundingClientRect().bottom - 4,
+			dataTransfer: dt,
+		}),
+	);
+	assert.equal(overed, false, "dragover should be accepted");
+	const slot = await waitFor(() => {
+		const found = document.querySelector<HTMLElement>('[data-lane="review"] [data-tasks-drop-slot]');
+		assert.ok(found !== null);
+		return found;
+	});
+	assert.ok(slot.offsetHeight > 0, "the slot takes the card's height");
+	card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+	await waitFor(() => assert.equal(document.querySelector("[data-tasks-drop-slot]"), null));
+	assert.equal(getComputedStyle(card).visibility, "visible");
+	assert.equal(document.querySelector("[data-tasks-drag-lift]"), null, "the floating copy goes away");
+});
+
 it("does not jump for local quick moves, drag-and-drop, person moves, same-column reorder, view switches, or goal switches", async () => {
 	const { page, idByTitle, session, planId } = await openKanban([
 		{ title: "Local", stage: "todo", evidence: ["ok"] },

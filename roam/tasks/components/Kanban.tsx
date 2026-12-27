@@ -579,6 +579,9 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
 	const [over, setOver] = useState<TaskStage | null>(null);
+	const [slot, setSlot] = useState<{ stage: TaskStage; before: TaskId | null; height: number } | null>(null);
+	const liftRef = useRef<HTMLElement | null>(null);
+	const dragRef = useRef<TaskId | null>(null);
 	const dropAction = useBoardMove(plain);
 	const dropped = useRef<TaskId | null>(null);
 	const boardRef = useRef<HTMLDivElement | null>(null);
@@ -588,7 +591,11 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 		if (readOnly) return;
 		const taskId = (id || dropped.current) as TaskId | null;
 		setOver(null);
+		dragRef.current = null;
 		setDragging(null);
+		setSlot(null);
+		liftRef.current?.remove();
+		liftRef.current = null;
 		dropped.current = null;
 		if (taskId === null) return;
 		const task = tasks.find((candidate) => candidate.id === taskId);
@@ -632,9 +639,30 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 									key={stage}
 									onDragLeave={() => setOver((now) => (now === stage ? null : now))}
 									onDragOver={(event) => {
-										if (readOnly || (dragging === null && dropped.current === null)) return;
+										if (readOnly || dragRef.current === null) return;
 										event.preventDefault();
+										if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "move";
 										setOver(stage);
+										const lift = liftRef.current;
+										if (lift !== null) {
+											lift.style.left = `${event.clientX - lift.offsetWidth / 2}px`;
+											lift.style.top = `${event.clientY - lift.offsetHeight / 2}px`;
+										}
+										const cards = [
+											...(event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
+												"[data-task-id]",
+											),
+										].filter((element) => element.dataset.taskId !== dragRef.current);
+										const index = cards.findIndex(
+											(element) =>
+												event.clientY <
+												element.getBoundingClientRect().top + element.getBoundingClientRect().height / 2,
+										);
+										const before = index < 0 ? null : (cards[index]!.dataset.taskId as TaskId);
+										const height = lift?.offsetHeight ?? cards[0]?.offsetHeight ?? 0;
+										setSlot((now) =>
+											now?.stage === stage && now.before === before ? now : { stage, before, height },
+										);
 									}}
 									onDrop={(event) => {
 										event.preventDefault();
@@ -655,29 +683,70 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 										</span>
 									</h3>
 									{rows.map((task) => (
-										<TaskCard
-											key={task.id}
-											numbers={numbers}
-											onOpen={onOpen}
-											onSelect={onSelect}
-											onDragStart={(id, event) => {
-												dropped.current = id;
-												setDragging(id);
-												event.dataTransfer.setData("text/plain", id);
-												event.dataTransfer.effectAllowed = "move";
-											}}
-											onDragEnd={() => {
-												setDragging(null);
-												setOver(null);
-											}}
-											plain={plain}
-											readOnly={readOnly}
-											selected={selected === task.id}
-											task={task}
-											tasks={tasks}
-											tree={tree}
-										/>
+										<span key={`slot-${task.id}`} style={{ display: "contents" }}>
+											{slot?.stage === stage && slot.before === task.id ? (
+												<div
+													aria-hidden="true"
+													className={styles.cardSlot}
+													data-tasks-drop-slot=""
+													style={{ "--tasks-slot-size": `${slot.height}px` } as React.CSSProperties}
+												/>
+											) : null}
+											<TaskCard
+												key={task.id}
+												numbers={numbers}
+												onOpen={onOpen}
+												onSelect={onSelect}
+												onDragStart={(id, event) => {
+													dropped.current = id;
+													dragRef.current = id;
+													setDragging(id);
+													event.dataTransfer.setData("text/plain", id);
+													event.dataTransfer.effectAllowed = "move";
+													const source = event.currentTarget as HTMLElement;
+													source.classList.add(styles.cardSource!);
+													const rect = source.getBoundingClientRect();
+													const blank = document.createElement("canvas");
+													blank.width = 1;
+													blank.height = 1;
+													event.dataTransfer.setDragImage(blank, 0, 0);
+													const lift = source.cloneNode(true) as HTMLElement;
+													stripCloneInteractivity(lift);
+													lift.classList.add(styles.cardLift!);
+													lift.setAttribute("data-tasks-drag-lift", "");
+													lift.style.left = `${rect.left}px`;
+													lift.style.top = `${rect.top}px`;
+													lift.style.width = `${rect.width}px`;
+													document.body.appendChild(lift);
+													liftRef.current = lift;
+												}}
+												onDragEnd={(event) => {
+													event.currentTarget.classList.remove(styles.cardSource!);
+													dragRef.current = null;
+													setDragging(null);
+													setOver(null);
+													setSlot(null);
+													liftRef.current?.remove();
+													liftRef.current = null;
+												}}
+												plain={plain}
+												readOnly={readOnly}
+												selected={selected === task.id}
+												task={task}
+												tasks={tasks}
+												tree={tree}
+												lifted={dragging === task.id}
+											/>
+										</span>
 									))}
+									{slot?.stage === stage && slot.before === null ? (
+										<div
+											aria-hidden="true"
+											className={styles.cardSlot}
+											data-tasks-drop-slot=""
+											style={{ "--tasks-slot-size": `${slot.height}px` } as React.CSSProperties}
+										/>
+									) : null}
 								</section>
 							);
 						})}
@@ -718,7 +787,8 @@ type TaskCardProps = {
 	readonly onSelect?: (task: TaskId) => void;
 	readonly onOpen: (task: TaskId) => void;
 	readonly onDragStart: (task: TaskId, event: React.DragEvent<HTMLElement>) => void;
-	readonly onDragEnd: () => void;
+	readonly onDragEnd: (event: React.DragEvent<HTMLElement>) => void;
+	readonly lifted: boolean;
 };
 
 const PRIORITY_LABEL = {
@@ -767,6 +837,7 @@ function TaskCard({
 	onOpen,
 	onDragStart,
 	onDragEnd,
+	lifted,
 }: TaskCardProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);
@@ -810,7 +881,12 @@ function TaskCard({
 	};
 	return (
 		<article
-			className={[styles.card, task.priority === "high" ? styles.cardHigh : "", selected ? styles.cardSelected : ""]
+			className={[
+				styles.card,
+				task.priority === "high" ? styles.cardHigh : "",
+				selected ? styles.cardSelected : "",
+				lifted ? styles.cardSource : "",
+			]
 				.filter(Boolean)
 				.join(" ")}
 			data-priority={task.priority}

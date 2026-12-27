@@ -513,7 +513,8 @@
 	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
 	transition:
 		background-color var(--semantic-transition-feedback),
-		border-color var(--semantic-transition-feedback);
+		border-color var(--semantic-transition-feedback),
+		margin-block var(--semantic-transition-feedback);
 }
 
 .popup .select.popupSelect {
@@ -1222,6 +1223,7 @@
 }
 
 .lane {
+	overflow: visible;
 	min-block-size: calc(var(--semantic-dimension-size-max-width-content-small) / 4);
 	display: flex;
 	flex-direction: column;
@@ -1290,6 +1292,36 @@
 
 .card:active {
 	--card-surface: color-mix(in oklch, var(--semantic-color-text-primary) 13%, var(--semantic-color-background-canvas));
+}
+
+.cardSource {
+	visibility: hidden;
+}
+
+.cardSlot {
+	box-sizing: border-box;
+	block-size: var(--tasks-slot-size);
+	border: var(--semantic-dimension-border-width-default) dashed var(--semantic-color-border-information);
+	border-radius: calc(var(--semantic-dimension-radius-medium) + var(--semantic-dimension-radius-small));
+	background: color-mix(in oklch, var(--semantic-color-border-information) 12%, transparent);
+	pointer-events: none;
+	animation: tasks-slot-open var(--semantic-transition-movement-disclosure);
+}
+
+@keyframes tasks-slot-open {
+	from {
+		block-size: 0;
+	}
+}
+
+.cardLift {
+	position: fixed;
+	z-index: 1000;
+	margin: 0;
+	box-sizing: border-box;
+	pointer-events: none;
+	cursor: grabbing;
+	box-shadow: var(--semantic-shadow-popup);
 }
 
 .card:active:not(.cardSelected) {
@@ -1631,6 +1663,14 @@
 	}
 	.cardInFlight {
 		opacity: 1;
+	}
+
+	.card {
+		transition: none;
+	}
+
+	.cardSlot {
+		animation: none;
 	}
 
 	.cardLanding::after {
