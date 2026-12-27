@@ -956,7 +956,11 @@ async function scriptedSession(name: string, script: readonly string[]): Promise
 }
 
 /** Sends an input from server code into a real session's main conversation and lets the worker start its run. */
-async function sendScriptedInput(session: SessionId, text: string): Promise<void> {
+async function sendScriptedInput(
+	session: SessionId,
+	text: string,
+	whenBusy: "followUp" | "steer" = "followUp",
+): Promise<void> {
 	await t.host.root(async (root) => {
 		const control = await root.get(SessionControl, { session });
 		await control.send(
@@ -964,7 +968,7 @@ async function sendScriptedInput(session: SessionId, text: string): Promise<void
 				text,
 				requestId: uuidv7(),
 				author: { kind: "person", person: owner.person, name: owner.name },
-				whenBusy: "followUp",
+				whenBusy,
 			},
 			root,
 		);
@@ -1619,5 +1623,150 @@ describe("goal execution delivery and binding (real harness)", () => {
 			}),
 			false,
 		);
+	});
+
+	it("interrupts the old execution when a queued followUp wins the yield boundary and never binds the follow-up run", async () => {
+		const started = join(slowDir, `started-followup-${uuidv7()}`);
+		const release = join(slowDir, `release-followup-${uuidv7()}`);
+		const session = await scriptedSession("FollowUp wins yield", [
+			callAnswer("slow_hold", { started, release }),
+			"First run answered.",
+			"Follow-up answer.",
+			"MUST NOT CONTINUE.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "FollowUp supersedes",
+							expectedOutcome: "Must interrupt when followUp wins yield",
+							tasks: [{ title: "Incomplete work", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		await startGoalOn(session, uuidv7() as CommandId);
+		await waitForFile(started);
+		// Queue a user followUp while the tool is active so it wins the yield boundary.
+		await sendScriptedInput(session, "Actually wait, answer this question instead.", "followUp");
+		writeFileSync(release, "go");
+		await waitForSessionAnswer(session, "Follow-up answer.");
+		await delay(150);
+		const after = await snapshotOf(session);
+		assert.equal(
+			after.execution?.phase,
+			"interrupted",
+			`expected interrupted when followUp wins yield boundary, got ${JSON.stringify(after.execution)}`,
+		);
+		assert.equal(JSON.stringify(await conversationEntriesOf(session)).includes("MUST NOT CONTINUE."), false);
+	});
+
+	it("interrupts the old execution when a queued steer or reset wins the run boundary and never leaves it stuck in running", async () => {
+		const started = join(slowDir, `started-steer-${uuidv7()}`);
+		const release = join(slowDir, `release-steer-${uuidv7()}`);
+		const session = await scriptedSession("Steer wins boundary", [
+			callAnswer("slow_hold", { started, release }),
+			"Steered response.",
+			"After steer.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "Steer supersedes",
+							expectedOutcome: "Check steer and reset handling",
+							tasks: [{ title: "Incomplete work", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		await startGoalOn(session, uuidv7() as CommandId);
+		await waitForFile(started);
+		await sendScriptedInput(session, "Stop and switch to answering this.", "steer");
+		writeFileSync(release, "go");
+		// Wait until the steered run reaches a settled phase (never stuck in running after end).
+		const steerDeadline = Date.now() + 20_000;
+		for (;;) {
+			const now = await snapshotOf(session);
+			const answer = await sessionAnswer(session);
+			if (answer.state === "idle" && now.execution?.phase !== "running" && now.execution?.phase !== "starting") {
+				break;
+			}
+			if (Date.now() > steerDeadline) {
+				assert.fail(`execution stayed stuck after steer: ${JSON.stringify(now.execution)}`);
+			}
+			await delay(25);
+		}
+		assert.ok(JSON.stringify(await conversationEntriesOf(session)).includes("Steered response."));
+		assert.notEqual((await snapshotOf(session)).execution?.phase, "running");
+
+		// Verify a queued user message winning an answered+cut===undefined yield boundary (e.g. followUp/steer/reset
+		// arriving while evaluateTask runs) interrupts a live execution even when end.kind === "answered".
+		const workerModule = await import("../worker.ts");
+		const baseSnap = await snapshotOf(session);
+		const liveExecSnap: TasksSnapshot = {
+			...baseSnap,
+			execution: {
+				...baseSnap.execution!,
+				phase: "evaluating",
+				epoch: 1,
+				binding: { entryId: "55", runTaskId: "66" },
+			},
+		};
+		const transitions: unknown[] = [];
+		const worker = workerModule.createTaskWorker({
+			session,
+			readSnapshot: async () => liveExecSnap,
+			execute: async () => {
+				throw new Error("unexpected execute");
+			},
+			transitionExecution: async (_tree, transition) => {
+				transitions.push(transition);
+				return { applied: true, execution: null };
+			},
+			readSettings: defaultSettings,
+			isMainConversation: () => true,
+		});
+		const hooks = (worker.extension.hooks ?? [])[0]!.handlers as {
+			onRunEnd: (end: unknown, api: unknown, ctx: unknown) => Promise<void>;
+		};
+		await hooks.onRunEnd(
+			{ kind: "answered", reason: "answer", first: 55, answer: 56, last: 56, taskId: 66 },
+			{ conversationId: 1, entry: async () => undefined },
+			context,
+		);
+		assert.equal(transitions.length, 1, "answered run leaving execution live must interrupt it");
+		assert.equal((transitions[0] as { phase?: string }).phase, "interrupted");
+		// Unrelated run end must NOT interrupt the execution.
+		await hooks.onRunEnd(
+			{ kind: "answered", reason: "answer", first: 999, answer: 1000, last: 1000, taskId: 1001 },
+			{ conversationId: 1, entry: async () => undefined },
+			context,
+		);
+		assert.equal(transitions.length, 1, "unrelated run end must not touch execution");
 	});
 });

@@ -56,6 +56,7 @@ import { createTaskWorker, planningGuidance } from "../worker.ts";
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
 let holdDir: string;
+let liveTestRelease: string;
 let t: TestServer;
 let store: TestThings;
 let owner: PagePerson;
@@ -116,13 +117,25 @@ before(async () => {
 	owner = await machineOwner(t, context);
 	session = await t.host.root(async (ctx) => {
 		const things = await ctx.get(Things, {});
+		const started = join(holdDir, `started-live-guard-${uuidv7()}`);
+		liveTestRelease = join(holdDir, `release-live-guard-${uuidv7()}`);
+		const provider = await testModelProvider(
+			t,
+			{
+				workspace: store.pi,
+				by: owner,
+				name: "Faux Live Guard",
+				script: [callAnswer("hold_until_file", { started, release: liveTestRelease }), "Released."],
+			},
+			ctx,
+		);
 		const made = await makeWorkspace(
 			things,
 			SessionWorkspace,
 			{
 				workspace: store.pi,
 				name: "Exec Session",
-				input: { model: null },
+				input: { model: { provider, model: ids.model("faux-1"), thinking: "off" } },
 				by: { kind: "person", person: owner.person },
 			},
 			ctx,
@@ -497,6 +510,7 @@ describe("TasksBoard.execution: start, replay, permissions and live-goal guards"
 		assert.equal((stopped.execution as { phase: string }).phase, "stopped");
 		assert.equal((stopped.execution as { epoch: number }).epoch, 3);
 		assert.equal((await snap()).tree.tasks.length, 1, "tasks retained after Stop");
+		writeFileSync(liveTestRelease, "go");
 	});
 });
 

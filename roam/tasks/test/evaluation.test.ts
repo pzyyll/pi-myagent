@@ -14,6 +14,7 @@ import {
 	createGoalEvaluateTask,
 	type EvaluateTaskDeps,
 	type EvaluateTaskInput,
+	EvaluationUsageDoc,
 	parseEvaluationVerdict,
 	type VerificationPolicyRead,
 } from "../evaluation.ts";
@@ -138,6 +139,9 @@ async function runEvaluate(opts: {
 		| undefined;
 	completeSimple?: (model: Model<never>, req: unknown, options: Record<string, unknown>) => Promise<AssistantMessage>;
 	onTransition?: (transition: ExecutionTransition, nextSnapshot: TasksSnapshot) => TasksSnapshot | void;
+	failFinishEvaluation?: boolean;
+	sharedUsageDoc?: { models: Record<string, Usage>; tools: Record<string, Usage> };
+	initialRecordedUsageKeys?: readonly string[];
 	availableModel?: Model<never> | undefined;
 	abortController?: AbortController;
 	readSnapshotOverride?: () => Promise<TasksSnapshot>;
@@ -154,6 +158,9 @@ async function runEvaluate(opts: {
 		readSnapshot: async () => (opts.readSnapshotOverride ? opts.readSnapshotOverride() : current),
 		transitionExecution: async (_tree, transition) => {
 			transitions.push(transition);
+			if (opts.failFinishEvaluation && transition.kind === "finish-evaluation") {
+				throw new Error("simulated crash before finish-evaluation");
+			}
 			const applied = applyExecutionTransition(current.execution, transition, NOW);
 			if (applied.applied && applied.execution !== undefined) {
 				current = { ...current, execution: applied.execution };
@@ -182,6 +189,14 @@ async function runEvaluate(opts: {
 		state: { phase: "evaluate" },
 	} as unknown as TaskRecord<EvaluateTaskInput, { readonly phase: "evaluate" }, { readonly continue?: unknown }>;
 
+	const docStore = new Map<string, Record<string, unknown>>([
+		["pi.provider", { sessionId: "prov-sess-1" }],
+		["myroam.tasks.eval-usage", { recordedKeys: [...(opts.initialRecordedUsageKeys ?? [])] }],
+	]);
+	const usageDoc: { models: Record<string, Usage>; tools: Record<string, Usage> } = opts.sharedUsageDoc ?? {
+		models: {},
+		tools: {},
+	};
 	const runtime = {
 		conversationId: 1,
 		signal: abortController.signal,
@@ -221,18 +236,14 @@ async function runEvaluate(opts: {
 				model: [{ role: "assistant", content: [{ type: "text", text: opts.answerText }], timestamp: NOW }],
 			}) as unknown as EntryRecord,
 		commit: async (fn: (tx: unknown) => Promise<unknown>) => {
-			const usageDoc: {
-				models: Record<string, Usage>;
-				tools: Record<string, Usage>;
-			} = { models: {}, tools: {} };
 			const tx = {
-				doc: async (token: { readonly kind?: string }) => {
-					if (token?.kind === "pi.provider") return { sessionId: "prov-sess-1" };
+				doc: async (token: unknown) => {
+					if (token === EvaluationUsageDoc) return docStore.get("myroam.tasks.eval-usage")!;
+					if ((token as { readonly kind?: string })?.kind === "pi.provider") return docStore.get("pi.provider")!;
 					return usageDoc;
 				},
 			};
 			const res = await fn(tx);
-			for (const [key, usage] of Object.entries(usageDoc.models)) usageCalls.push({ key, usage });
 			if (res && typeof res === "object" && "outcome" in res) {
 				outcome = (res as { outcome: unknown }).outcome;
 			}
@@ -244,6 +255,7 @@ async function runEvaluate(opts: {
 		runtime,
 		context,
 	);
+	for (const [key, usage] of Object.entries(usageDoc.models)) usageCalls.push({ key, usage });
 
 	return {
 		snapshot: current,
@@ -464,5 +476,83 @@ describe("independent model evaluation flow (createGoalEvaluateTask)", () => {
 			},
 		});
 		assert.equal(aborted.outcome.result?.continue, undefined);
+	});
+
+	it("replays persisted not_met continuation after crash between finish-evaluation and finishTask, and blocks stale states", async () => {
+		// Exact post-finish-evaluation state: phase is already "running" and attempt is "done" with verdict "not_met".
+		const postFinishNotMet = makeSnapshot({
+			execution: {
+				...makeSnapshot().execution!,
+				phase: "running",
+				epoch: 1,
+				consecutiveStalls: 1,
+				verification: "independent",
+				reviewer: REVIEWER,
+				evaluationAttempt: {
+					key: `${EXEC_ID}:1:42`,
+					answerId: "42",
+					claim: "Completed claim",
+					evidenceRevision: 3,
+					startedAt: NOW,
+					status: "done",
+					result: { verdict: "not_met", reason: "Lint output missing.", missing: ["lint check"] },
+					reviewer: REVIEWER,
+					usageRecorded: true,
+				},
+			},
+		});
+		const replayed = await runEvaluate({
+			snapshot: postFinishNotMet,
+			answerText: "Completed: login.test.ts passed and requirements are verified.",
+		});
+		assert.equal(replayed.modelCalls.length, 0, "replay must not re-call reviewer model");
+		assert.equal(replayed.usageCalls.length, 0, "replay must not double-record usage");
+		assert.equal(replayed.snapshot.execution?.consecutiveStalls, 1, "replay must not double-count stalls");
+		const cont = replayed.outcome.result?.continue?.[0]?.text ?? "";
+		assert.match(cont, /Lint output missing\./, "replay must return the persisted not_met continuation");
+		assert.match(cont, /lint check/);
+
+		// Paused, stopped, completed, changed epoch, or changed tree revision must NOT continue.
+		for (const blockedSnap of [
+			makeSnapshot({ execution: { ...postFinishNotMet.execution!, phase: "paused" } }),
+			makeSnapshot({ execution: { ...postFinishNotMet.execution!, phase: "stopped" } }),
+			makeSnapshot({ execution: { ...postFinishNotMet.execution!, phase: "completed" } }),
+			makeSnapshot({ treeRevision: 9, execution: postFinishNotMet.execution! }),
+		]) {
+			const res = await runEvaluate({
+				snapshot: blockedSnap,
+				answerText: "Completed: login.test.ts passed and requirements are verified.",
+			});
+			assert.equal(
+				res.outcome.result?.continue,
+				undefined,
+				`must not continue when phase=${blockedSnap.execution?.phase} rev=${blockedSnap.tree.revision}`,
+			);
+		}
+	});
+
+	it("records known reviewer reply usage durably before finish-evaluation and never double-records on retry", async () => {
+		const sharedUsageDoc: { models: Record<string, Usage>; tools: Record<string, Usage> } = { models: {}, tools: {} };
+		await assert.rejects(
+			runEvaluate({
+				snapshot: makeSnapshot(),
+				answerText: "Completed: login.test.ts passed and requirements are verified.",
+				failFinishEvaluation: true,
+				sharedUsageDoc,
+			}),
+			/simulated crash before finish-evaluation/,
+		);
+		assert.equal(
+			sharedUsageDoc.models[`${REVIEWER.provider}/${REVIEWER.model}`]?.totalTokens,
+			ZERO_USAGE.totalTokens,
+			"usage must already be durably committed before finish-evaluation runs",
+		);
+		// Replaying with the already-recorded attemptKey must not double-record usage.
+		const deduped = await runEvaluate({
+			snapshot: makeSnapshot(),
+			answerText: "Completed: login.test.ts passed and requirements are verified.",
+			initialRecordedUsageKeys: [`${EXEC_ID}:1:42`],
+		});
+		assert.equal(deduped.usageCalls.length, 0, "already-recorded attemptKey must not double-record usage");
 	});
 });

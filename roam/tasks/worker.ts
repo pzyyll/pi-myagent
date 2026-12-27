@@ -53,6 +53,7 @@ import {
 	LiveDoc,
 	type Message,
 	type RunEnd,
+	type RunEndApi,
 	section,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
@@ -1341,17 +1342,37 @@ ${fresh}`;
 		return { messages: [...messages, ...additions] };
 	}
 
-	async function interruptEndedExecution(end: RunEnd, context: Context): Promise<void> {
+	async function interruptEndedExecution(end: RunEnd, api: RunEndApi, context: Context): Promise<void> {
 		if (deps.transitionExecution === undefined) return;
 		const snapshot = await deps.readSnapshot(context);
 		const exec = snapshot.execution;
 		if (exec === undefined || !isLiveExecution(exec)) return;
-		const matchesRun =
+		let matchesRun =
 			(end.first !== undefined && exec.binding?.entryId === String(end.first)) ||
 			exec.binding?.runTaskId === String(end.taskId);
+		if (!matchesRun && exec.source === "panel" && exec.origin.kind === "panel" && end.first !== undefined) {
+			const firstEntry = await api.entry(end.first, context);
+			if (firstEntry !== undefined && firstEntry.kind === TaskExecutionEntry.kind) {
+				const drawn = drawnInput(firstEntry);
+				const data = drawn?.data as Partial<TaskExecutionEntryData> | null;
+				matchesRun =
+					drawn?.author.kind === "plugin" &&
+					drawn.author.plugin === tasksPlugin.name &&
+					data !== null &&
+					typeof data === "object" &&
+					data.executionId === exec.id &&
+					data.tree === exec.tree &&
+					data.epoch === exec.epoch &&
+					data.deliveryId === exec.origin.deliveryId;
+			}
+		}
 		if (!matchesRun) return;
-		const reason = end.kind === "unanswered" ? end.reason : end.cut;
-		if (reason === undefined) return;
+		const reason =
+			end.kind === "unanswered"
+				? `Run ended: ${end.reason}`
+				: end.cut !== undefined
+					? `Run ended: ${end.cut}`
+					: "Run ended without continuing (superseded by queued input or ended early); resume to continue.";
 		await deps.transitionExecution(
 			exec.tree,
 			{
@@ -1359,7 +1380,7 @@ ${fresh}`;
 				executionId: exec.id,
 				epoch: exec.epoch,
 				phase: "interrupted",
-				reason: `Run ended: ${reason}`.slice(0, 400),
+				reason: reason.slice(0, 400),
 			},
 			context,
 		);
@@ -1423,7 +1444,7 @@ ${fresh}`;
 						onRunEnd(api);
 						if (mainOnly(api.conversationId) !== undefined) return;
 						// A request can arrive during the last model answer or tool round; after the run ended is the safe boundary.
-						return Promise.all([settlePendingAfterRun(context), interruptEndedExecution(end, context)]).then(
+						return Promise.all([settlePendingAfterRun(context), interruptEndedExecution(end, api, context)]).then(
 							() => undefined,
 						);
 					},

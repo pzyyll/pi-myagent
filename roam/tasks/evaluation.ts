@@ -9,6 +9,7 @@ import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/pro
 import {
 	type AssistantMessage,
 	chord,
+	defineDoc,
 	defineTask,
 	type EntryRecord,
 	LiveDoc,
@@ -375,16 +376,40 @@ function reviewerFailureReason(reviewer: ReviewerRef, detail: string): string {
 	return `Independent review (${reviewer.provider}/${reviewer.model}) failed: ${detail}`.slice(0, 400);
 }
 
+/** Tracks attempt keys whose independent reviewer usage was already committed to Durable (`pi.usage`). */
+export const EvaluationUsageDoc = defineDoc<{ recordedKeys: string[] }>({
+	kind: tasksPlugin.id("eval-usage"),
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ recordedKeys: [] }),
+	checkpointWhen: () => true,
+});
+
+const EVALUATION_USAGE_KEYS_MAX = 200;
+
+async function recordEvaluationUsageOnce(
+	runtime: TaskRuntime<EvaluateTaskInput, EvaluateTaskState, YieldDecision, object>,
+	attemptKey: string,
+	spent: SpentUsage,
+	context: Context,
+): Promise<void> {
+	await runtime.commit(async (tx) => {
+		const doc = await tx.doc(EvaluationUsageDoc, runtime.conversationId);
+		if (doc.recordedKeys.includes(attemptKey)) return undefined;
+		await recordUsage(tx, runtime.conversationId, "models", spent.key, spent.usage);
+		doc.recordedKeys = [...doc.recordedKeys, attemptKey].slice(-EVALUATION_USAGE_KEYS_MAX);
+		return undefined;
+	}, context);
+}
+
 async function finishTask(
 	runtime: TaskRuntime<EvaluateTaskInput, EvaluateTaskState, YieldDecision, object>,
 	decision: YieldDecision,
 	context: Context,
-	spent?: SpentUsage,
 ): Promise<void> {
-	await runtime.commit(async (tx) => {
-		if (spent !== undefined) await recordUsage(tx, runtime.conversationId, "models", spent.key, spent.usage);
-		return { status: "terminal", outcome: { status: "completed", result: decision } };
-	}, context);
+	await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: decision } }), context);
 }
 
 /** Creates the Durable `onYield` evaluation task bound to the session worker's dependencies. */
@@ -568,33 +593,42 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 
 				const attemptKey = `${exec.id}:${exec.epoch}:${String(answerEntryId)}`;
 				const existingAttempt = exec.evaluationAttempt;
-				const applyVerdict = async (
-					verdict: EvaluationVerdict,
-					spent?: SpentUsage,
-					reuseStored = false,
-				): Promise<void> => {
-					const latestSnap = reuseStored ? snapshot : await deps.readSnapshot(context);
+				const applyVerdict = async (verdict: EvaluationVerdict, reuseStored = false): Promise<void> => {
+					const latestSnap = await deps.readSnapshot(context);
 					const latestExec = latestSnap.execution;
-					const latestLive = reuseStored ? live : await runtime.snapshot(LiveDoc, runtime.conversationId, context);
-					if (
-						latestExec === undefined ||
-						latestExec.id !== exec.id ||
-						latestExec.epoch !== exec.epoch ||
-						latestExec.phase !== "evaluating" ||
-						latestExec.evaluationAttempt?.key !== attemptKey ||
-						latestSnap.tree.id !== exec.tree ||
-						latestSnap.tree.revision !==
-							(existingAttempt?.key === attemptKey
-								? existingAttempt.evidenceRevision
-								: snapshot.tree.revision) ||
-						latestLive?.run?.first === undefined ||
-						String(latestLive.run.first) !== task.input.originEntryId ||
-						(latestLive.runFailure?.first !== undefined && latestLive.runFailure.first === latestLive.run.first)
-					) {
-						await finishTask(runtime, {}, context, spent);
+					const latestLive = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
+					const expectedRevision =
+						existingAttempt?.key === attemptKey ? existingAttempt.evidenceRevision : snapshot.tree.revision;
+					const baseValid =
+						latestExec !== undefined &&
+						latestExec.id === exec.id &&
+						latestExec.epoch === exec.epoch &&
+						latestExec.evaluationAttempt?.key === attemptKey &&
+						latestSnap.tree.id === exec.tree &&
+						latestSnap.tree.revision === expectedRevision &&
+						latestLive?.run?.first !== undefined &&
+						String(latestLive.run.first) === task.input.originEntryId &&
+						!(latestLive.runFailure?.first !== undefined && latestLive.runFailure.first === latestLive.run.first);
+					if (!baseValid) {
+						await finishTask(runtime, {}, context);
+						return;
+					}
+					// Crash replay after finish-evaluation(not_met): phase is already "running" with stored verdict.
+					// Return the persisted continuation without double-counting stalls or re-calling the reviewer.
+					if (reuseStored && verdict.verdict === "not_met" && latestExec.phase === "running") {
+						await finishTask(
+							runtime,
+							{ continue: continuationText([reviewerFeedbackContinuation(reviewer, verdict)]) },
+							context,
+						);
+						return;
+					}
+					if (latestExec.phase !== "evaluating") {
+						await finishTask(runtime, {}, context);
 						return;
 					}
 					const fp = progressFingerprintOf(latestSnap.tree.tasks);
+					const usageRecorded = existingAttempt?.usageRecorded === true || !reuseStored;
 					if (verdict.verdict === "met") {
 						await deps.transitionExecution(
 							exec.tree,
@@ -604,7 +638,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 								epoch: exec.epoch,
 								attemptKey,
 								result: verdict,
-								usageRecorded: spent !== undefined || existingAttempt?.usageRecorded === true,
+								usageRecorded,
 								nextPhase: "completed",
 								reason: verdict.reason || "Independent review passed.",
 								lastDecisionKey: `completed:${String(answerEntryId)}`,
@@ -613,7 +647,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 							},
 							context,
 						);
-						await finishTask(runtime, {}, context, spent);
+						await finishTask(runtime, {}, context);
 						return;
 					}
 					if (verdict.verdict === "blocked") {
@@ -625,13 +659,13 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 								epoch: exec.epoch,
 								attemptKey,
 								result: verdict,
-								usageRecorded: spent !== undefined || existingAttempt?.usageRecorded === true,
+								usageRecorded,
 								nextPhase: "blocked",
 								reason: verdict.reason || "Independent review reported a blocker.",
 							},
 							context,
 						);
-						await finishTask(runtime, {}, context, spent);
+						await finishTask(runtime, {}, context);
 						return;
 					}
 					const decisionKey = `reviewer-not-met:${verdict.missing.join("|")}:${verdict.reason.slice(0, 80)}`;
@@ -645,7 +679,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 								epoch: exec.epoch,
 								attemptKey,
 								result: verdict,
-								usageRecorded: spent !== undefined || existingAttempt?.usageRecorded === true,
+								usageRecorded,
 								nextPhase: "blocked",
 								reason: "No material progress after 3 consecutive reviewer checks. Review and resume manually.",
 								lastDecisionKey: decisionKey,
@@ -654,7 +688,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 							},
 							context,
 						);
-						await finishTask(runtime, {}, context, spent);
+						await finishTask(runtime, {}, context);
 						return;
 					}
 					const applied = await deps.transitionExecution(
@@ -665,7 +699,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 							epoch: exec.epoch,
 							attemptKey,
 							result: verdict,
-							usageRecorded: spent !== undefined || existingAttempt?.usageRecorded === true,
+							usageRecorded,
 							nextPhase: "running",
 							lastDecisionKey: decisionKey,
 							progressFingerprint: fp,
@@ -679,14 +713,13 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 							? { continue: continuationText([reviewerFeedbackContinuation(reviewer, verdict)]) }
 							: {},
 						context,
-						spent,
 					);
 				};
 
 				// Replay safety: reuse a finished attempt verbatim; block an uncertain pending attempt instead of re-billing.
 				if (existingAttempt?.key === attemptKey) {
 					if (existingAttempt.status === "done" && existingAttempt.result !== undefined) {
-						await applyVerdict(existingAttempt.result, undefined, true);
+						await applyVerdict(existingAttempt.result, true);
 						return;
 					}
 					await deps.transitionExecution(
@@ -820,9 +853,12 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 					clearTimeout(timer);
 				}
 
+				// Persist known reply usage in Durable once BEFORE finish-evaluation so a crash between board
+				// finish-evaluation and task completion never loses or double-counts usage.
 				const spent: SpentUsage = { key: `${reply.provider}/${reply.model}`, usage: reply.usage };
+				await recordEvaluationUsageOnce(runtime, attemptKey, spent, context);
 				if (runtime.signal.aborted) {
-					await finishTask(runtime, {}, context, spent);
+					await finishTask(runtime, {}, context);
 					return;
 				}
 				if (reply.stopReason === "error" || reply.stopReason === "aborted") {
@@ -837,7 +873,7 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 						},
 						context,
 					);
-					await finishTask(runtime, {}, context, spent);
+					await finishTask(runtime, {}, context);
 					return;
 				}
 				const rawText = reply.content
@@ -857,10 +893,10 @@ export function createGoalEvaluateTask(deps: EvaluateTaskDeps) {
 						},
 						context,
 					);
-					await finishTask(runtime, {}, context, spent);
+					await finishTask(runtime, {}, context);
 					return;
 				}
-				await applyVerdict(verdict, spent);
+				await applyVerdict(verdict);
 			},
 		},
 		abort: async (_task, runtime, context) => {
