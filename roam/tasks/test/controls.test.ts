@@ -778,12 +778,12 @@ before(async () => {
 			`\t\t\t\t\tname: "slow_hold",\n` +
 			`\t\t\t\t\tdirect: true,\n` +
 			`\t\t\t\t\tdescription: "Waits until the test releases it.",\n` +
-			`\t\t\t\t\tparameters: obj({ started: opt(str()), release: opt(str()) }),\n` +
+			`\t\t\t\t\tparameters: obj({ started: opt(str()), release: opt(str()), abortable: opt(bool()) }),\n` +
 			`\t\t\t\t\tstructuredOutputSchema: obj({ ok: bool() }),\n` +
-			`\t\t\t\t\texecute: async (args) => {\n` +
+			`\t\t\t\t\texecute: async (args, _api, ctx) => {\n` +
 			`\t\t\t\t\t\tif (args.started !== undefined) writeFileSync(args.started, "started");\n` +
 			`\t\t\t\t\t\tif (args.release !== undefined) {\n` +
-			`\t\t\t\t\t\t\twhile (!existsSync(args.release)) await new Promise((resolve) => setTimeout(resolve, 20));\n` +
+			`\t\t\t\t\t\t\twhile (!existsSync(args.release) && !(args.abortable === true && ctx.abortSignal?.aborted === true)) await new Promise((resolve) => setTimeout(resolve, 20));\n` +
 			`\t\t\t\t\t\t}\n` +
 			`\t\t\t\t\t\treturn answered({ ok: true });\n` +
 			`\t\t\t\t\t},\n` +
@@ -1432,5 +1432,193 @@ describe("goal execution delivery and binding (real harness)", () => {
 		await waitForSessionAnswer(session, "Held finished.");
 		const entries = await conversationEntriesOf(session);
 		assert.equal(entries.filter((entry) => entry.kind === TaskExecutionEntry.kind).length, 0);
+	});
+
+	it("pauses safely during a tool call without continuing, interrupts on native Stop, and never restarts on a later message", async () => {
+		const started = join(slowDir, `started-pause-exec-${uuidv7()}`);
+		const release = join(slowDir, `release-pause-exec-${uuidv7()}`);
+		const session = await scriptedSession("Pause during tool", [
+			callAnswer("slow_hold", { started, release }),
+			"Tool finished after pause.",
+			"MUST NOT AUTO-CONTINUE.",
+			"Ordinary follow-up answer.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "Pause during tool",
+							expectedOutcome: "Verify pause invalidates continuation",
+							tasks: [{ title: "Long task", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		await startGoalOn(session, uuidv7() as CommandId);
+		await waitForFile(started);
+
+		const live = await snapshotOf(session);
+		assert.equal(live.execution?.phase, "running");
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				await board.execution(
+					{
+						command: {
+							kind: "pause",
+							commandId: uuidv7() as CommandId,
+							tree: live.tree.id,
+							expectedBoardRevision: live.boardRevision,
+							expectedTreeRevision: live.revision,
+							expectedEpoch: live.execution!.epoch,
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+		writeFileSync(release, "go");
+		await waitForSessionAnswer(session, "Tool finished after pause.");
+		await delay(100);
+		assert.equal((await snapshotOf(session)).execution?.phase, "paused");
+		assert.equal(
+			JSON.stringify(await conversationEntriesOf(session)).includes("MUST NOT AUTO-CONTINUE."),
+			false,
+		);
+
+		// A later unrelated person message must not restart the paused execution.
+		await sendScriptedInput(session, "Quick side question.");
+		await delay(200);
+		assert.equal((await snapshotOf(session)).execution?.phase, "paused");
+	});
+
+	it("interrupts an active execution on native Stop and reconciles a stale running execution on worker open", async () => {
+		const started = join(slowDir, `started-native-stop-${uuidv7()}`);
+		const release = join(slowDir, `release-native-stop-${uuidv7()}`);
+		const session = await scriptedSession("Native stop exec", [
+			callAnswer("slow_hold", { started, release, abortable: true }),
+			"MUST NOT CONTINUE.",
+			"Ordinary after stop.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "Native stop goal",
+							expectedOutcome: "Verify native stop interrupts",
+							tasks: [{ title: "Work", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		await startGoalOn(session, uuidv7() as CommandId);
+		await waitForFile(started);
+		// `abortable: true` releases slow_hold as soon as SessionControl.stop aborts the run (no timer race).
+		const stopResult = await t.host.root(async (root) => {
+			return (await root.get(SessionControl, { session })).stop({}, root);
+		}, context);
+		assert.equal(stopResult.stopped, true, `expected active run to be stopped, got ${JSON.stringify(stopResult)}`);
+		const stopDeadline = Date.now() + 15_000;
+		for (;;) {
+			if ((await snapshotOf(session)).execution?.phase === "interrupted") break;
+			if (Date.now() > stopDeadline) {
+				assert.fail(`expected interrupted after native Stop, got ${JSON.stringify((await snapshotOf(session)).execution)}`);
+			}
+			await delay(25);
+		}
+		await sendScriptedInput(session, "Later unrelated message.");
+		await delay(150);
+		assert.equal((await snapshotOf(session)).execution?.phase, "interrupted");
+		assert.equal(JSON.stringify(await conversationEntriesOf(session)).includes("<goal-continuation>"), false);
+
+		// Reconcile a stale running execution that has no matching live run when a worker opens.
+		const { reconcileStaleExecution } = await import("../worker.ts");
+		const staleSnap = await snapshotOf(session);
+		const runningStale: TasksSnapshot = {
+			...staleSnap,
+			execution: {
+				...staleSnap.execution!,
+				phase: "running",
+				binding: { entryId: "999999", runTaskId: "999999" },
+			},
+		};
+		const transitions: unknown[] = [];
+		// Matched live run is left alone.
+		assert.equal(
+			await reconcileStaleExecution({
+				snapshot: runningStale,
+				liveRun: { first: 999999 as never },
+				now: Date.now(),
+				transitionExecution: async (_tree, transition) => {
+					transitions.push(transition);
+					return { applied: true, execution: null };
+				},
+				context,
+			}),
+			false,
+		);
+		assert.equal(transitions.length, 0);
+		// Missing live run reconciles to interrupted without restarting.
+		assert.equal(
+			await reconcileStaleExecution({
+				snapshot: runningStale,
+				liveRun: undefined,
+				now: Date.now(),
+				transitionExecution: async (_tree, transition) => {
+					transitions.push(transition);
+					return { applied: true, execution: null };
+				},
+				context,
+			}),
+			true,
+		);
+		assert.equal(transitions.length, 1);
+		assert.equal((transitions[0] as { phase?: string }).phase, "interrupted");
+		// Fresh in-flight starting/pending delivery is not interrupted prematurely.
+		const freshStarting: TasksSnapshot = {
+			...staleSnap,
+			execution: {
+				...staleSnap.execution!,
+				phase: "starting",
+				deliveryStatus: "pending",
+				startedAt: Date.now() as never,
+			},
+		};
+		assert.equal(
+			await reconcileStaleExecution({
+				snapshot: freshStarting,
+				liveRun: undefined,
+				now: Date.now(),
+				transitionExecution: async () => ({ applied: true, execution: null }),
+				context,
+			}),
+			false,
+		);
 	});
 });

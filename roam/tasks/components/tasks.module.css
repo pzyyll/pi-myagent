@@ -3433,3 +3433,70 @@
 	min-inline-size: 0;
 	padding-block: var(--semantic-dimension-space-padding-large);
 }
+
+.goalControl {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.goalControlRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.goalControlActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-inline-start: auto;
+}
+
+.goalPhase {
+	display: inline-flex;
+	align-items: center;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.goalPhase[data-phase="running"],
+.goalPhase[data-phase="starting"],
+.goalPhase[data-phase="evaluating"] {
+	color: var(--semantic-color-text-link);
+	background: color-mix(in oklch, var(--semantic-color-background-fill-primary) 12%, transparent);
+}
+
+.goalPhase[data-phase="completed"] {
+	color: var(--semantic-color-text-positive);
+	background: color-mix(in oklch, var(--semantic-color-text-positive) 12%, transparent);
+}
+
+.goalPhase[data-phase="paused"] {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	background: color-mix(in oklch, var(--semantic-color-text-on-secondary-fill-warning) 12%, transparent);
+}
+
+.goalPhase[data-phase="blocked"],
+.goalPhase[data-phase="interrupted"] {
+	color: var(--semantic-color-text-negative);
+	background: color-mix(in oklch, var(--semantic-color-text-negative) 12%, transparent);
+}
+
+.goalReviewer,
+.goalReason {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	overflow-wrap: anywhere;
+}

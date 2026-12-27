@@ -28,11 +28,12 @@ import {
 	type SessionId,
 	type Static,
 	union,
+	until,
 	untilAborted,
 	uuidv7,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { CodemodeKind, conversationKey, drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { CodemodeKind, conversationId, conversationKey, drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	chord,
 	type ConversationId,
@@ -60,6 +61,7 @@ import {
 	type HeldThing,
 	HeldThings,
 	type Holding,
+	SessionHarness,
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -1483,6 +1485,56 @@ function runtimeDeps(
 	};
 }
 
+/**
+ * Reconciles a live execution record when a worker opens: if no matching live run (or queued panel start) exists,
+ * marks it `interrupted` without restarting or completing it. Avoids racing a fresh pending delivery (< 5 s old).
+ */
+export async function reconcileStaleExecution(input: {
+	readonly snapshot: TasksSnapshot;
+	readonly liveRun: { readonly first?: EntryId } | undefined;
+	readonly runFailureFirst?: EntryId;
+	readonly queuedRequestIds?: ReadonlySet<string>;
+	readonly now: number;
+	readonly transitionExecution: (
+		tree: TreeId,
+		transition: ExecutionTransition,
+		context: Context,
+	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
+	readonly context: Context;
+}): Promise<boolean> {
+	const exec = input.snapshot.execution;
+	if (exec === undefined || exec.tree !== input.snapshot.tree.id || !isLiveExecution(exec)) return false;
+	if (exec.phase === "starting" && exec.deliveryStatus === "pending" && input.now - exec.startedAt < 5_000) {
+		return false;
+	}
+	if (
+		exec.phase === "starting" &&
+		exec.origin.kind === "panel" &&
+		input.queuedRequestIds?.has(`inputs:plugin:${tasksPlugin.name}:myroam.tasks:execution:${exec.origin.deliveryId}`) ===
+			true
+	) {
+		return false;
+	}
+	const matchedLive =
+		input.liveRun?.first !== undefined &&
+		exec.binding?.entryId !== undefined &&
+		String(input.liveRun.first) === exec.binding.entryId &&
+		input.runFailureFirst !== input.liveRun.first;
+	if (matchedLive) return false;
+	const result = await input.transitionExecution(
+		exec.tree,
+		{
+			kind: "phase",
+			executionId: exec.id,
+			epoch: exec.epoch,
+			phase: "interrupted",
+			reason: "Worker reopened without a matching active run; resume to continue.",
+		},
+		input.context,
+	);
+	return result.applied;
+}
+
 export default defineFacet((host, self) => {
 	/** The nearest tasks settings thing the session's agents hold, from the `thingHarness` part below. */
 	let settingsThing: HeldThing<typeof TasksSettingsKind> | undefined;
@@ -1520,14 +1572,16 @@ export default defineFacet((host, self) => {
 	contribute(host, tasksPlugin.id("agent"), (part) => {
 		const session = part.registry(WorkerRuntime).value.session;
 		const settings = part.registry(SessionSettings);
+		const harness = part.registry(SessionHarness);
 		const isMainConversation = (conversationId: ReminderKey): boolean => {
 			const now = settings.value;
 			if (now?.known !== true || typeof conversationId !== "number") return false;
 			return now.main === conversationKey(conversationId as ConversationId);
 		};
 		const readVerificationPolicy = (): VerificationPolicyRead => readVerificationPolicyFromThing(settingsThing);
+		const deps = runtimeDeps(session, isMainConversation);
 		const worker = createTaskWorker({
-			...runtimeDeps(session, isMainConversation),
+			...deps,
 			readSettings,
 			readVerificationPolicy,
 		});
@@ -1542,9 +1596,42 @@ export default defineFacet((host, self) => {
 			current = next;
 			extensions.set([worker.extensionFor(next)]);
 		};
+		const reconcileOnOpen = async (ctx: Context): Promise<void> => {
+			if (deps.transitionExecution === undefined) return;
+			try {
+				const opened = await until(harness, (value) => value !== undefined, ctx);
+				if (opened === undefined) return;
+				await opened.ready(ctx);
+				const now = await until(settings, (value) => value?.known === true, ctx);
+				if (now?.known !== true) return;
+				const main = conversationId(now.main);
+				const [live, inspection, snapshot] = await Promise.all([
+					opened.durable.snapshot(LiveDoc, main, ctx),
+					opened.durable.inspect(ctx),
+					deps.readSnapshot(ctx),
+				]);
+				const queuedRequestIds = new Set(
+					inspection.submissions
+						.filter((sub) => sub.status === "queued" && sub.requestId !== undefined)
+						.map((sub) => sub.requestId!),
+				);
+				await reconcileStaleExecution({
+					snapshot,
+					liveRun: live?.run,
+					runFailureFirst: live?.runFailure?.first,
+					queuedRequestIds,
+					now: Date.now(),
+					transitionExecution: deps.transitionExecution,
+					context: ctx,
+				});
+			} catch {
+				// Aborted or shutting down during worker startup; do not disturb startup.
+			}
+		};
 		part.onLive(async (ctx) => {
 			settingsChanged = refresh;
 			refresh();
+			void reconcileOnOpen(ctx);
 			try {
 				await followCodemode(
 					held,
