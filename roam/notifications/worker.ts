@@ -67,7 +67,7 @@ async function sessionUrl(session: SessionId, context: Context): Promise<string 
 			const ref = await ctx.get(NotificationAddress, {});
 			try {
 				const port = await ref.port({}, ctx);
-				return port > 0 ? `http://127.0.0.1:${port}/at/w/${session}` : undefined;
+				return port > 0 ? `http://127.0.0.1:${port}/at/w/${session}?app=pi.coding.app` : undefined;
 			} finally {
 				ref.release();
 			}

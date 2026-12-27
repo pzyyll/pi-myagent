@@ -5,7 +5,7 @@ import type { SpawnOptions } from "node:child_process";
 import { deliverNative, type NativeNotice } from "../native.ts";
 
 const SAMPLE: NativeNotice = {
-	sessionUrl: "http://127.0.0.1:49321/at/w/01a2d3e4-1111-7000-8000-abcdef123456",
+	sessionUrl: "http://127.0.0.1:49321/at/w/01a2d3e4-1111-7000-8000-abcdef123456?app=pi.coding.app",
 	title: 'Pi Roam <"probe"> & 中文',
 	body: "Session abc123: Run finished — 'quotes' & <xml> 日本語",
 };

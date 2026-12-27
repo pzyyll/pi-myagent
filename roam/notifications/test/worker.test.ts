@@ -153,7 +153,7 @@ it("emits one main-run alert after tool steps with the session name and final-an
 	await delay(50);
 	assert.equal(notices.length, 1, "one alert for the main run, none for the tool step");
 	const [notice] = notices;
-	assert.equal(notice.sessionUrl, `http://127.0.0.1:${server.port}/at/w/${harness.session}`);
+	assert.equal(notice.sessionUrl, `http://127.0.0.1:${server.port}/at/w/${harness.session}?app=pi.coding.app`);
 	const name = await server.host.root(async (ctx) => {
 		const ref = await ctx.get(Workspace, { workspace: harness.session });
 		try {
