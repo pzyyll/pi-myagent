@@ -467,7 +467,7 @@ export const messages = tasksPlugin.messages({
 		executionOnlyPerson: "只有有权限的成员可以在 Tasks 面板控制目标执行。",
 		executionSessionBusy: "当前会话正在运行，请等待结束后再启动目标。",
 		executionReviewerUnavailable: "配置的独立审核模型在当前会话不可用。",
-		goalRunUntilComplete: "运行至完成",
+		goalRunUntilComplete: "自动运行",
 		goalPause: "暂停",
 		goalResume: "继续",
 		goalStop: "停止",

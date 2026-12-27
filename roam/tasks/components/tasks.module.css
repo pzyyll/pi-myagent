@@ -3489,29 +3489,32 @@
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
-.goalActionButton,
-.goalStopButton {
+.goalIconButton,
+.goalStopIconButton {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	flex: none;
 	box-sizing: border-box;
-	min-block-size: calc(var(--semantic-dimension-size-medium) + var(--semantic-dimension-space-gap-x-small));
-	padding-inline: var(--semantic-dimension-space-padding-medium);
+	inline-size: calc(var(--semantic-dimension-size-medium) + var(--semantic-dimension-space-gap-x-small));
+	block-size: calc(var(--semantic-dimension-size-medium) + var(--semantic-dimension-space-gap-x-small));
+	min-inline-size: 0;
+	min-block-size: 0;
+	padding: 0;
 	border-radius: var(--semantic-dimension-radius-medium);
-	font: var(--semantic-typography-ui-secondary);
-	font-weight: var(--semantic-typography-ui-label-font-weight);
-	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
 	transition:
 		background-color var(--semantic-transition-feedback),
 		border-color var(--semantic-transition-feedback),
 		color var(--semantic-transition-feedback);
 }
 
-.goalActionButton {
+.goalIconButton {
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
 	background: var(--semantic-color-background-fill-secondary);
 	color: var(--semantic-color-text-primary);
 }
 
-.goalActionButton:hover:not(:disabled) {
+.goalIconButton:hover:not(:disabled) {
 	border-color: color-mix(in oklch, var(--semantic-color-text-primary) 24%, transparent);
 	background: color-mix(
 		in oklch,
@@ -3520,7 +3523,7 @@
 	);
 }
 
-.goalActionButton:active:not(:disabled) {
+.goalIconButton:active:not(:disabled) {
 	background: color-mix(
 		in oklch,
 		var(--semantic-color-text-primary) 13%,
@@ -3528,20 +3531,20 @@
 	);
 }
 
-.goalStopButton {
+.goalStopIconButton {
 	border: var(--semantic-dimension-border-width-default) solid transparent;
 	background: transparent;
 	color: var(--semantic-color-text-secondary);
 }
 
-.goalStopButton:hover:not(:disabled) {
+.goalStopIconButton:hover:not(:disabled) {
 	border-color: color-mix(in oklch, var(--semantic-color-text-negative) 24%, transparent);
 	background: color-mix(in oklch, var(--semantic-color-text-negative) 8%, transparent);
 	color: var(--semantic-color-text-negative);
 }
 
-.goalActionButton:focus-visible,
-.goalStopButton:focus-visible,
+.goalIconButton:focus-visible,
+.goalStopIconButton:focus-visible,
 .goalNoticeDismiss:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
 	outline-offset: var(--semantic-dimension-space-gap-xx-small);

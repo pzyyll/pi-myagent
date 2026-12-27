@@ -357,7 +357,9 @@ it("shows autonomous goal controls on the active goal, transitions through stop/
 	// Active goal Beta has tasks and no execution yet: show Run until complete distinct from PlanControl.
 	const startBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]");
 	assert.ok(startBtn !== null, "active goal with tasks must show Run until complete");
-	assert.match(startBtn.textContent ?? "", /Run until complete/i);
+	assert.equal(startBtn.textContent, "", "autonomous start control is compact icon-only");
+	assert.match(startBtn.getAttribute("aria-label") ?? "", /Run until complete/i);
+	assert.equal(startBtn.getAttribute("title"), startBtn.getAttribute("aria-label"));
 
 	// Browsing history hides autonomous execution controls completely.
 	await openPlanMenu(page);

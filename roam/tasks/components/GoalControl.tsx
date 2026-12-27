@@ -3,7 +3,7 @@
 // there is an active error, a blocked/paused/interrupted reason, or a reviewer model to surface. Idle tracking goals
 // occupy zero extra vertical space.
 
-import { Button, IconButton } from "@earendil-works/elanor-react";
+import { IconButton } from "@earendil-works/elanor-react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
@@ -110,60 +110,64 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 				</span>
 			) : null}
 			{canStart ? (
-				<Button
-					className={styles.goalActionButton}
+				<IconButton
+					aria-label={t("goalRunUntilComplete")}
+					className={styles.goalIconButton}
 					data-tasks-goal-start=""
 					density="compact"
 					disabled={action.pending}
 					hierarchy="secondary"
-					iconStart={<Glyph path={PLAY_PATH} />}
 					onClick={() => run("start")}
+					title={t("goalRunUntilComplete")}
 					type="button"
 				>
-					{t("goalRunUntilComplete")}
-				</Button>
+					<Glyph path={PLAY_PATH} />
+				</IconButton>
 			) : null}
 			{live ? (
-				<Button
-					className={styles.goalActionButton}
+				<IconButton
+					aria-label={t("goalPause")}
+					className={styles.goalIconButton}
 					data-tasks-goal-pause=""
 					density="compact"
 					disabled={action.pending}
 					hierarchy="secondary"
-					iconStart={<Glyph path={PAUSE_PATH} />}
 					onClick={() => run("pause")}
+					title={t("goalPause")}
 					type="button"
 				>
-					{t("goalPause")}
-				</Button>
+					<Glyph path={PAUSE_PATH} />
+				</IconButton>
 			) : null}
 			{resumable ? (
-				<Button
-					className={styles.goalActionButton}
+				<IconButton
+					aria-label={t("goalResume")}
+					className={styles.goalIconButton}
 					data-tasks-goal-resume=""
 					density="compact"
 					disabled={action.pending}
 					hierarchy="secondary"
-					iconStart={<Glyph path={PLAY_PATH} />}
 					onClick={() => run("resume")}
+					title={t("goalResume")}
 					type="button"
 				>
-					{t("goalResume")}
-				</Button>
+					<Glyph path={PLAY_PATH} />
+				</IconButton>
 			) : null}
 			{live || resumable ? (
-				<Button
-					className={styles.goalStopButton}
+				<IconButton
+					aria-label={t("goalStop")}
+					className={styles.goalStopIconButton}
 					data-tasks-goal-stop=""
 					density="compact"
 					disabled={action.pending}
 					hierarchy="tertiary"
-					iconStart={<Glyph path={STOP_PATH} />}
 					onClick={() => run("stop")}
+					title={t("goalStop")}
 					type="button"
 				>
-					{t("goalStop")}
-				</Button>
+					<Glyph path={STOP_PATH} />
+				</IconButton>
 			) : null}
 		</div>
 	);
