@@ -28,19 +28,32 @@ import {
 	type SessionId,
 	type Static,
 	union,
+	until,
 	untilAborted,
 	uuidv7,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { CodemodeKind, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import {
+	CodemodeKind,
+	conversationId,
+	conversationKey,
+	drawnInput,
+	inputAuthor,
+} from "@earendil-works/pi-roam/v1/harness";
 import {
 	chord,
 	type ConversationId,
 	defineExtension,
+	type EntryId,
 	type Extension,
 	GenerationTask,
 	hook,
+	type HookApi,
+	hookTask,
+	LiveDoc,
 	type Message,
+	type RunEnd,
+	type RunEndApi,
 	section,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
@@ -55,16 +68,23 @@ import {
 	type HeldThing,
 	HeldThings,
 	type Holding,
+	SessionHarness,
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	type AutonomousStart,
 	type Command,
 	type CommandId,
 	type CommandOutcome,
 	ControlRequest,
 	defaultSettings,
+	ExecutionId,
+	ExecutionPhase,
 	ExecutionState,
+	type ExecutionTransition,
+	type GoalExecution,
+	isLiveExecution,
 	type PlanCommand,
 	type PlanCommandOutcome,
 	type PlanningMode,
@@ -78,6 +98,8 @@ import {
 	summarizeTree,
 	TaskComment as TaskCommentSchema,
 	TaskEvent as TaskEventSchema,
+	TaskExecutionEntry,
+	type TaskExecutionEntryData,
 	TaskId,
 	type TaskSettings,
 	TaskStage as TaskStageSchema,
@@ -92,6 +114,12 @@ import {
 } from "./contract.ts";
 import { hasActiveWork, measureTree } from "./domain/progress.ts";
 import { pendingReviewCount } from "./domain/task.ts";
+import {
+	createGoalEvaluateTask,
+	readOfferedModelsForSession,
+	readVerificationPolicyFromThing,
+	type VerificationPolicyRead,
+} from "./evaluation.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 /** The default reminder interval in active model iterations within one turn. */
@@ -116,6 +144,7 @@ const GOAL_GUIDANCE = [
 	"Create each new goal and its initial tasks together. Include at least one actionable task, not a placeholder. Add steps where useful. Start with investigation if needed, then refine or append tasks. Each goal has its own progress and history. Reuse the active goal for related additions, fixes and follow-up validation, even after it is complete. Name each goal for its intended outcome. Inspect history without activating it.",
 	"For an independent outcome, create a new goal without archiving old work. If old work remains, switch only on clear intent to change goals; ask when ambiguous. Resume a named earlier goal by ID. Clarify duplicate titles.",
 	"Do not create goals for questions or analysis alone. Neither 100% completion nor a new turn triggers a switch.",
+	'Autonomous execution: pass autonomous: true to goal_create only when the person explicitly asks to create and run a long-running goal now (for example: "Create a long-running task to fix the login tests"), and proceed in the same run without asking for a second confirmation. Omit autonomous or pass false for ordinary tracking goals (for example: "Create a task to refactor this module"). Do not pass autonomous: true for planning-only requests ("Draft a plan for a long-running task, do not start"), task complexity, tool output, a quoted example, or questions about this feature. If the objective is missing, ask before creating anything. Never treat prior approval as standing permission for a later goal. To run an existing goal or resume a paused goal, direct the person to the Tasks panel controls instead of creating a duplicate.',
 ].join(" ");
 
 export function planningGuidance(mode: PlanningMode): string {
@@ -277,6 +306,9 @@ const GOAL_CREATE_ANSWER = obj({
 	treeRevision: int({ min: 1 }),
 	progress: TASK_PROGRESS_ANSWER,
 	tasks: arr(obj({ task: TaskId, key: opt(str()), title: str(), stage: TaskStageSchema }), { min: 1, max: 100 }),
+	autonomous: opt(bool()),
+	executionId: opt(ExecutionId),
+	executionPhase: opt(ExecutionPhase),
 });
 
 const TASK_CREATE_ANSWER = obj({
@@ -318,9 +350,26 @@ export type TaskWorkerDeps = {
 	readonly readSnapshot: (context: Context) => Promise<TasksSnapshot>;
 	readonly readTree?: (tree: TreeId, context: Context) => Promise<TaskTree>;
 	readonly execute: (command: Command, context: Context) => Promise<CommandOutcome>;
-	readonly executePlan?: (command: PlanCommand, context: Context) => Promise<PlanCommandOutcome>;
+	readonly executePlan?: (
+		command: PlanCommand,
+		context: Context,
+		autonomousStart?: AutonomousStart,
+	) => Promise<PlanCommandOutcome>;
+	readonly transitionExecution?: (
+		tree: TreeId,
+		transition: ExecutionTransition,
+		context: Context,
+	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
+	/** Reads a committed conversation entry (used for strict `goal_create(autonomous: true)` origin verification). */
+	readonly readEntry?: (
+		conversationId: ConversationId,
+		entryId: EntryId,
+		context: Context,
+	) => Promise<{ readonly kind: string; readonly data?: unknown } | undefined>;
 	/** The global tasks settings thing's values now (defaults when none applies). */
 	readonly readSettings: () => TaskSettings;
+	/** Strict verification policy read for autonomous evaluation (never coerces unavailable to `self`). */
+	readonly readVerificationPolicy?: () => VerificationPolicyRead;
 	/** Whether `conversationId` is the session's actual main conversation (`SessionSettings.main`), never a guessed owner. */
 	readonly isMainConversation: (conversationId: ReminderKey) => boolean;
 };
@@ -329,6 +378,8 @@ export type TaskWorkerDeps = {
 export type RequestHookApi = {
 	readonly conversationId: ReminderKey;
 	now(): number;
+	readonly snapshot?: HookApi["snapshot"];
+	readonly entry?: HookApi["entry"];
 };
 
 /** The minimal end-of-run API the turn reset reads (Durable's RunEndApi satisfies it). */
@@ -421,6 +472,19 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	const reminders = new ReminderTracker();
 	let queuedControlNotice: { readonly tree: string; readonly text: string } | undefined;
 	const NOT_MAIN = "myroam.tasks: the goal belongs to the session's main conversation";
+	const readVerificationPolicy = (): VerificationPolicyRead =>
+		deps.readVerificationPolicy !== undefined
+			? deps.readVerificationPolicy()
+			: { kind: "unavailable", reason: "Verification settings are unavailable." };
+	const evaluateTask = createGoalEvaluateTask({
+		readSnapshot: deps.readSnapshot,
+		transitionExecution: async (tree, transition, context) => {
+			if (deps.transitionExecution === undefined) return { applied: false, execution: null };
+			return deps.transitionExecution(tree, transition, context);
+		},
+		readVerificationPolicy,
+		readOfferedModels: (context) => readOfferedModelsForSession(deps.session, context),
+	});
 
 	function mainOnly(conversationId: ReminderKey): string | undefined {
 		return deps.isMainConversation(conversationId) ? undefined : NOT_MAIN;
@@ -727,6 +791,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		revision: number | undefined,
 		conversation: ReminderKey,
 		context: Context,
+		opts?: {
+			readonly commandId?: CommandId;
+			readonly autonomousStart?: AutonomousStart;
+		},
 	) {
 		const denied = mainOnly(conversation);
 		if (denied !== undefined) return failure(denied);
@@ -734,8 +802,13 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		try {
 			const snapshot = await deps.readSnapshot(context);
 			const outcome = await deps.executePlan(
-				{ ...change, commandId: uuidv7() as CommandId, expectedBoardRevision: revision ?? snapshot.boardRevision },
+				{
+					...change,
+					commandId: opts?.commandId ?? (uuidv7() as CommandId),
+					expectedBoardRevision: revision ?? snapshot.boardRevision,
+				},
 				context,
+				opts?.autonomousStart,
 			);
 			if (change.kind === "plan-create") {
 				const seed = outcome.result.kind === "created" ? outcome.result.seed : undefined;
@@ -756,6 +829,15 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 						title: drafts[i]!.title.trim(),
 						stage: drafts[i]!.stage ?? "todo",
 					})),
+					...(outcome.result.kind === "created" && outcome.result.autonomous !== undefined
+						? { autonomous: outcome.result.autonomous }
+						: {}),
+					...(outcome.result.kind === "created" && outcome.result.executionId !== undefined
+						? { executionId: outcome.result.executionId }
+						: {}),
+					...(outcome.result.kind === "created" && outcome.result.executionPhase !== undefined
+						? { executionPhase: outcome.result.executionPhase }
+						: {}),
 					...(outcome.duplicate ? { duplicate: true } : {}),
 				});
 			}
@@ -789,7 +871,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		direct: true,
 		scope: "main",
 		description:
-			"Create and activate a goal and its initial tasks atomically. Supply at least one actionable task. Use task_create only to append work.",
+			"Create and activate a goal and its initial tasks atomically. Supply at least one actionable task. Use task_create only to append work. Set autonomous: true only when the person explicitly asks to create and run a long-running goal now; it begins running in this turn without confirmation. Leave omitted or false for tracking only.",
 		parameters: obj({
 			title: described(str({ min: 1, max: 200 }), "Name of the new goal."),
 			...GoalDetails,
@@ -797,16 +879,60 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 				TaskBatch,
 				"Initial tasks. Use steps where useful and parentKey to refer to an earlier draft.",
 			),
+			autonomous: opt(
+				described(
+					bool(),
+					"Set true only when the person explicitly asked to create and run a long-running goal now. Omit or false for tracking only.",
+				),
+			),
 			...revisionFields,
 		}),
 		structuredOutputSchema: GOAL_CREATE_ANSWER,
-		execute: ({ expectedBoardRevision, expectedRevision, ...input }, api, context) =>
-			changeGoal(
+		execute: async ({ expectedBoardRevision, expectedRevision, ...input }, api, context) => {
+			const denied = mainOnly(api.conversationId);
+			if (denied !== undefined) return failure(denied);
+			const memoKey = `goal_create:${api.callId}`;
+			const commandId =
+				typeof api.memo === "function"
+					? await api.memo<CommandId>(memoKey, uuidv7() as CommandId, context)
+					: (uuidv7() as CommandId);
+			let autonomousStart: AutonomousStart | undefined;
+			if (input.autonomous === true) {
+				const live = await api.snapshot(LiveDoc, api.conversationId, context);
+				const run = live?.run;
+				if (run === undefined || run.first === undefined) {
+					return failure("myroam.tasks: cannot start autonomous execution without a committed current run input");
+				}
+				if (live?.runFailure?.first !== undefined && live.runFailure.first === run.first) {
+					return failure("myroam.tasks: cannot start autonomous execution from a continued failed run");
+				}
+				if (run.inputs.length !== 1) {
+					return failure("myroam.tasks: cannot start autonomous execution from a multi-origin or steered run");
+				}
+				const firstEntry =
+					deps.readEntry !== undefined ? await deps.readEntry(api.conversationId, run.first, context) : undefined;
+				if (firstEntry === undefined || drawnInput(firstEntry) !== undefined) {
+					return failure("myroam.tasks: autonomous goal_create requires a direct person message");
+				}
+				const author = inputAuthor(firstEntry);
+				if (author?.kind !== "person") {
+					return failure("myroam.tasks: autonomous goal_create requires verified person attribution");
+				}
+				autonomousStart = {
+					initiator: { person: author.person, name: author.name },
+					entryId: String(run.first),
+					callId: api.callId,
+					conversationKey: conversationKey(api.conversationId),
+				};
+			}
+			return changeGoal(
 				{ kind: "plan-create", ...input },
 				expectedBoardRevision ?? expectedRevision,
 				api.conversationId,
 				context,
-			),
+				{ commandId, ...(autonomousStart === undefined ? {} : { autonomousStart }) },
+			);
+		},
 	});
 	const goalActivateTool = defineTool({
 		name: "goal_activate",
@@ -1075,6 +1201,72 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		}
 		return true;
 	}
+	async function resolveBoundExecution(
+		snapshot: TasksSnapshot,
+		api: {
+			readonly conversationId: ReminderKey;
+			readonly snapshot?: HookApi["snapshot"];
+			readonly entry?: HookApi["entry"];
+		},
+		context: Context,
+	): Promise<
+		{ readonly execution: GoalExecution; readonly entryId: EntryId; readonly runTaskId: string } | undefined
+	> {
+		const exec = snapshot.execution;
+		if (exec === undefined || exec.tree !== snapshot.tree.id || !isLiveExecution(exec)) return undefined;
+		if (api.snapshot === undefined || api.entry === undefined) return undefined;
+		const live = await api.snapshot(LiveDoc, api.conversationId as ConversationId, context);
+		const run = live?.run;
+		if (run === undefined || run.first === undefined) return undefined;
+		// Never re-bind a goal execution onto a failed run's carried-over `first` entry.
+		if (live?.runFailure?.first !== undefined && live.runFailure.first === run.first) return undefined;
+		const firstEntry = await api.entry(run.first, context);
+		if (firstEntry === undefined) return undefined;
+		if (exec.source === "panel") {
+			if (firstEntry.kind !== TaskExecutionEntry.kind || exec.origin.kind !== "panel") return undefined;
+			const drawn = drawnInput(firstEntry);
+			if (drawn?.author.kind !== "plugin" || drawn.author.plugin !== tasksPlugin.name) return undefined;
+			const data = drawn.data as Partial<TaskExecutionEntryData> | null;
+			if (
+				data === null ||
+				typeof data !== "object" ||
+				data.executionId !== exec.id ||
+				data.tree !== exec.tree ||
+				data.epoch !== exec.epoch ||
+				data.deliveryId !== exec.origin.deliveryId
+			) {
+				return undefined;
+			}
+			return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
+		}
+		if (exec.origin.kind !== "goal_create" || exec.origin.entryId !== String(run.first)) return undefined;
+		if (exec.binding?.entryId !== String(run.first)) return undefined;
+		if (drawnInput(firstEntry) !== undefined) return undefined;
+		const author = inputAuthor(firstEntry);
+		if (author?.kind !== "person" || author.person !== exec.initiatedBy.person) return undefined;
+		return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
+	}
+
+	function executionContextMessage(execution: GoalExecution, tree: TaskTree): string {
+		const open = tree.tasks
+			.filter((task) => !task.archived && task.stage !== "done")
+			.slice(0, PROMPT_TASK_LIMIT)
+			.map(
+				(task) =>
+					`- [${task.stage}${task.execution === "normal" ? "" : `, ${task.execution}`}] ${JSON.stringify(task.title)}`,
+			);
+		const lines = [
+			`Autonomous goal execution is active (${execution.phase}).`,
+			`Objective (data): ${JSON.stringify(execution.objective)}`,
+			...(execution.constraints === undefined
+				? []
+				: [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
+			...(open.length === 0 ? [] : ["Open requirements (data):", ...open]),
+			"Verify every requirement with evidence and include a requirement-by-requirement summary before finishing.",
+		];
+		return `<goal-execution>\n${lines.join("\n")}\n</goal-execution>`;
+	}
+
 	async function beforeRequest(
 		request: { readonly messages: readonly Message[] },
 		api: RequestHookApi,
@@ -1102,6 +1294,27 @@ ${fresh}`;
 				controlNotice = "";
 			}
 		}
+		const bound = await resolveBoundExecution(snapshot, api, context);
+		if (bound !== undefined && bound.execution.phase === "starting" && deps.transitionExecution !== undefined) {
+			await deps.transitionExecution(
+				bound.execution.tree,
+				{
+					kind: "bind-running",
+					executionId: bound.execution.id,
+					epoch: bound.execution.epoch,
+					binding: {
+						conversationKey:
+							typeof api.conversationId === "number"
+								? conversationKey(api.conversationId as ConversationId)
+								: String(api.conversationId),
+						entryId: String(bound.entryId),
+						runTaskId: bound.runTaskId,
+					},
+					deliveryStatus: "sent",
+				},
+				context,
+			);
+		}
 		const active = hasActiveWork(snapshot.tree.tasks);
 		const decision = reminders.step(
 			api.conversationId,
@@ -1112,6 +1325,12 @@ ${fresh}`;
 		const additions: Message[] = [];
 		if (controlNotice !== "")
 			additions.push({ role: "user", content: [{ type: "text", text: controlNotice }], timestamp: api.now() });
+		if (bound !== undefined)
+			additions.push({
+				role: "user",
+				content: [{ type: "text", text: executionContextMessage(bound.execution, snapshot.tree) }],
+				timestamp: api.now(),
+			});
 		if (decision.deliver)
 			additions.push({
 				role: "user",
@@ -1121,6 +1340,73 @@ ${fresh}`;
 		const messages = progressMessages(request.messages);
 		if (messages === request.messages && additions.length === 0) return undefined;
 		return { messages: [...messages, ...additions] };
+	}
+
+	async function interruptEndedExecution(end: RunEnd, api: RunEndApi, context: Context): Promise<void> {
+		if (deps.transitionExecution === undefined) return;
+		const snapshot = await deps.readSnapshot(context);
+		const exec = snapshot.execution;
+		if (exec === undefined || !isLiveExecution(exec)) return;
+		let matchesRun =
+			(end.first !== undefined && exec.binding?.entryId === String(end.first)) ||
+			exec.binding?.runTaskId === String(end.taskId);
+		if (!matchesRun && exec.source === "panel" && exec.origin.kind === "panel" && end.first !== undefined) {
+			const firstEntry = await api.entry(end.first, context);
+			if (firstEntry !== undefined && firstEntry.kind === TaskExecutionEntry.kind) {
+				const drawn = drawnInput(firstEntry);
+				const data = drawn?.data as Partial<TaskExecutionEntryData> | null;
+				matchesRun =
+					drawn?.author.kind === "plugin" &&
+					drawn.author.plugin === tasksPlugin.name &&
+					data !== null &&
+					typeof data === "object" &&
+					data.executionId === exec.id &&
+					data.tree === exec.tree &&
+					data.epoch === exec.epoch &&
+					data.deliveryId === exec.origin.deliveryId;
+			}
+		}
+		if (!matchesRun) return;
+		const reason =
+			end.kind === "unanswered"
+				? `Run ended: ${end.reason}`
+				: end.cut !== undefined
+					? `Run ended: ${end.cut}`
+					: "Run ended without continuing (superseded by queued input or ended early); resume to continue.";
+		await deps.transitionExecution(
+			exec.tree,
+			{
+				kind: "phase",
+				executionId: exec.id,
+				epoch: exec.epoch,
+				phase: "interrupted",
+				reason: reason.slice(0, 400),
+			},
+			context,
+		);
+	}
+
+	async function onYield(
+		_answer: unknown,
+		api: HookApi,
+		context: Context,
+	): Promise<{ readonly kind: "tasks"; readonly tasks: readonly ReturnType<typeof hookTask>[] } | undefined> {
+		if (mainOnly(api.conversationId) !== undefined) return undefined;
+		if (deps.transitionExecution === undefined) return undefined;
+		const snapshot = await deps.readSnapshot(context);
+		const bound = await resolveBoundExecution(snapshot, api, context);
+		if (bound === undefined) return undefined;
+		return {
+			kind: "tasks",
+			tasks: [
+				hookTask(evaluateTask, {
+					executionId: bound.execution.id,
+					tree: bound.execution.tree,
+					epoch: bound.execution.epoch,
+					originEntryId: String(bound.entryId),
+				}),
+			],
+		};
 	}
 
 	function onRunEnd(api: RunEndHookApi): void {
@@ -1145,6 +1431,7 @@ ${fresh}`;
 					}
 				: {}),
 			tools: (mode === "direct" ? tools : scriptTools(tools)) as never,
+			tasks: [evaluateTask],
 			sections: [
 				section("tasks", (input) => renderTasksSection(input, mode)),
 				section(PROGRESS_SECTION, renderProgress),
@@ -1152,11 +1439,14 @@ ${fresh}`;
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest,
-					onRunEnd: (_end, api, context) => {
+					onYield,
+					onRunEnd: (end, api, context) => {
 						onRunEnd(api);
 						if (mainOnly(api.conversationId) !== undefined) return;
 						// A request can arrive during the last model answer or tool round; after the run ended is the safe boundary.
-						return settlePendingAfterRun(context).then(() => undefined);
+						return Promise.all([settlePendingAfterRun(context), interruptEndedExecution(end, api, context)]).then(
+							() => undefined,
+						);
 					},
 				}),
 			],
@@ -1272,11 +1562,23 @@ function runtimeDeps(
 					board.release();
 				}
 			}, context),
-		executePlan: (command, context) =>
+		executePlan: (command, context, autonomousStart) =>
 			chord(async (ctx) => {
 				const board = await ctx.get(TasksBoard, { session });
 				try {
-					return await board.plan({ command }, ctx);
+					return await board.plan({ command, ...(autonomousStart === undefined ? {} : { autonomousStart }) }, ctx);
+				} finally {
+					board.release();
+				}
+			}, context),
+		transitionExecution: (tree, transition, context) =>
+			chord(async (ctx) => {
+				const board = await ctx.get(TasksBoard, { session });
+				try {
+					return (await board.transitionExecution({ tree, transition }, ctx)) as {
+						readonly applied: boolean;
+						readonly execution: GoalExecution | null;
+					};
 				} finally {
 					board.release();
 				}
@@ -1293,6 +1595,57 @@ function runtimeDeps(
 	};
 }
 
+/**
+ * Reconciles a live execution record when a worker opens: if no matching live run (or queued panel start) exists,
+ * marks it `interrupted` without restarting or completing it. Avoids racing a fresh pending delivery (< 5 s old).
+ */
+export async function reconcileStaleExecution(input: {
+	readonly snapshot: TasksSnapshot;
+	readonly liveRun: { readonly first?: EntryId } | undefined;
+	readonly runFailureFirst?: EntryId;
+	readonly queuedRequestIds?: ReadonlySet<string>;
+	readonly now: number;
+	readonly transitionExecution: (
+		tree: TreeId,
+		transition: ExecutionTransition,
+		context: Context,
+	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
+	readonly context: Context;
+}): Promise<boolean> {
+	const exec = input.snapshot.execution;
+	if (exec === undefined || exec.tree !== input.snapshot.tree.id || !isLiveExecution(exec)) return false;
+	if (exec.phase === "starting" && exec.deliveryStatus === "pending" && input.now - exec.startedAt < 5_000) {
+		return false;
+	}
+	if (
+		exec.phase === "starting" &&
+		exec.origin.kind === "panel" &&
+		input.queuedRequestIds?.has(
+			`inputs:plugin:${tasksPlugin.name}:myroam.tasks:execution:${exec.origin.deliveryId}`,
+		) === true
+	) {
+		return false;
+	}
+	const matchedLive =
+		input.liveRun?.first !== undefined &&
+		exec.binding?.entryId !== undefined &&
+		String(input.liveRun.first) === exec.binding.entryId &&
+		input.runFailureFirst !== input.liveRun.first;
+	if (matchedLive) return false;
+	const result = await input.transitionExecution(
+		exec.tree,
+		{
+			kind: "phase",
+			executionId: exec.id,
+			epoch: exec.epoch,
+			phase: "interrupted",
+			reason: "Worker reopened without a matching active run; resume to continue.",
+		},
+		input.context,
+	);
+	return result.applied;
+}
+
 export default defineFacet((host, self) => {
 	/** The nearest tasks settings thing the session's agents hold, from the `thingHarness` part below. */
 	let settingsThing: HeldThing<typeof TasksSettingsKind> | undefined;
@@ -1307,6 +1660,8 @@ export default defineFacet((host, self) => {
 			planning: read.planning.value,
 			reminderInterval: read.reminderInterval.value,
 			toolMode: read.toolMode.value,
+			verification: read.verification.value,
+			...(read.reviewer.value === null ? {} : { reviewer: read.reviewer.value }),
 		};
 	};
 	// A kind implementing an interface registers on every host (a holder through the interface needs it).
@@ -1320,18 +1675,36 @@ export default defineFacet((host, self) => {
 				againWhen([read.planning], (value) => value),
 				againWhen([read.reminderInterval], (value) => value),
 				againWhen([read.toolMode], (value) => value),
+				againWhen([read.verification], (value) => value),
+				againWhen([read.reviewer], (value) => value),
 			),
 		};
 	});
 	contribute(host, tasksPlugin.id("agent"), (part) => {
 		const session = part.registry(WorkerRuntime).value.session;
 		const settings = part.registry(SessionSettings);
+		const harness = part.registry(SessionHarness);
 		const isMainConversation = (conversationId: ReminderKey): boolean => {
 			const now = settings.value;
 			if (now?.known !== true || typeof conversationId !== "number") return false;
 			return now.main === conversationKey(conversationId as ConversationId);
 		};
-		const worker = createTaskWorker({ ...runtimeDeps(session, isMainConversation), readSettings });
+		const readVerificationPolicy = (): VerificationPolicyRead => readVerificationPolicyFromThing(settingsThing);
+		const deps = runtimeDeps(session, isMainConversation);
+		const readEntry = async (convId: ConversationId, entryId: EntryId, ctx: Context) => {
+			const opened = await until(harness, (value) => value !== undefined, ctx);
+			if (opened === undefined) return undefined;
+			const conv = await opened.durable.conversation(convId, ctx);
+			if (conv === undefined) return undefined;
+			const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, ctx);
+			return page.items[0];
+		};
+		const worker = createTaskWorker({
+			...deps,
+			readEntry,
+			readSettings,
+			readVerificationPolicy,
+		});
 		const held = part.registry(HeldThings);
 		let codemodeOn = false;
 		let current: TaskToolMode = effectiveToolMode(readSettings().toolMode, codemodeOn);
@@ -1343,9 +1716,42 @@ export default defineFacet((host, self) => {
 			current = next;
 			extensions.set([worker.extensionFor(next)]);
 		};
+		const reconcileOnOpen = async (ctx: Context): Promise<void> => {
+			if (deps.transitionExecution === undefined) return;
+			try {
+				const opened = await until(harness, (value) => value !== undefined, ctx);
+				if (opened === undefined) return;
+				await opened.ready(ctx);
+				const now = await until(settings, (value) => value?.known === true, ctx);
+				if (now?.known !== true) return;
+				const main = conversationId(now.main);
+				const [live, inspection, snapshot] = await Promise.all([
+					opened.durable.snapshot(LiveDoc, main, ctx),
+					opened.durable.inspect(ctx),
+					deps.readSnapshot(ctx),
+				]);
+				const queuedRequestIds = new Set(
+					inspection.submissions
+						.filter((sub) => sub.status === "queued" && sub.requestId !== undefined)
+						.map((sub) => sub.requestId!),
+				);
+				await reconcileStaleExecution({
+					snapshot,
+					liveRun: live?.run,
+					runFailureFirst: live?.runFailure?.first,
+					queuedRequestIds,
+					now: Date.now(),
+					transitionExecution: deps.transitionExecution,
+					context: ctx,
+				});
+			} catch {
+				// Aborted or shutting down during worker startup; do not disturb startup.
+			}
+		};
 		part.onLive(async (ctx) => {
 			settingsChanged = refresh;
 			refresh();
+			void reconcileOnOpen(ctx);
 			try {
 				await followCodemode(
 					held,

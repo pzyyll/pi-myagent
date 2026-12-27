@@ -351,3 +351,35 @@ it("keeps a long plan title and its picker inside a phone viewport in dark mode"
 	const box = menu.getBoundingClientRect();
 	assert.ok(box.left >= -1 && box.right <= document.documentElement.clientWidth + 1, "the menu fits the viewport");
 });
+
+it("shows autonomous goal controls on the active goal, transitions through stop/start, and hides them in history", async () => {
+	const { page, session, planA, planB } = await openPlans();
+	// Active goal Beta has tasks and no execution yet: show Run until complete distinct from PlanControl.
+	const startBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]");
+	assert.ok(startBtn !== null, "active goal with tasks must show Run until complete");
+	assert.match(startBtn.textContent ?? "", /Run until complete/i);
+
+	// Browsing history hides autonomous execution controls completely.
+	await openPlanMenu(page);
+	await page.user.click(document.querySelector(`[data-plan-id="${planA}"]`)!);
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 10_000 });
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-history-banner]") !== null));
+	assert.equal(document.querySelector("[data-tasks-goal-control]"), null, "history hides GoalControl");
+	assert.equal(document.querySelector("[data-tasks-goal-start]"), null);
+	await page.user.click(page.screen.getByRole("button", { name: "Return to active goal" }));
+	await waitFor(() => assert.equal(planTitle(), "/ Beta plan"));
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-start]") !== null));
+	await page.user.click(document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]")!);
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-stop]") !== null), { timeout: 10_000 });
+	const phaseEl = document.querySelector("[data-tasks-goal-phase]");
+	assert.ok(phaseEl !== null, "execution phase badge must be shown");
+
+	const stopBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-stop]")!;
+	await page.user.click(stopBtn);
+	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-start]") !== null), { timeout: 10_000 });
+	const afterStop = await boardSnapshot(session, page.person, page.name);
+	assert.equal(afterStop.active, planB);
+	assert.equal(afterStop.execution?.phase, "stopped");
+	assert.equal(afterStop.tree.tasks.length, 2, "stopping retains tasks");
+});

@@ -37,6 +37,7 @@ import {
 import { measureTree } from "../domain/progress.ts";
 import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
+import { GoalControl } from "./GoalControl.tsx";
 import { Kanban } from "./Kanban.tsx";
 import { PlanControl } from "./PlanControl.tsx";
 import { PlanPicker } from "./PlanPicker.tsx";
@@ -537,6 +538,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		<div className={styles.panel} data-tasks-panel="">
 			{header}
 			<ProgressBar control={planControl} measure={measure} waiting={waiting} />
+			<GoalControl activeView={isActiveView} plain={plain} snapshot={snapshot} />
 			{historyBanner}
 			{planErrorBanner}
 			{confirmBanner}

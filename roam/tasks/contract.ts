@@ -26,6 +26,18 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type EpochMs, EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/v1";
 import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
+import {
+	activeExecutionOf,
+	EXECUTION_RECEIPTS_MAX,
+	ExecutionCommand,
+	ExecutionId,
+	ExecutionInitiator,
+	ExecutionOutcome,
+	ExecutionPhase,
+	ExecutionReceipt,
+	ExecutionTransition,
+	GoalExecution,
+} from "./domain/execution.ts";
 import { measureTree } from "./domain/progress.ts";
 import {
 	type CommentId,
@@ -38,6 +50,7 @@ import {
 	REMINDER_INTERVAL_MAX,
 	REMINDER_INTERVAL_MIN,
 	RequestId as RequestIdSchema,
+	ReviewerRef,
 	StepId as StepIdSchema,
 	type TaskId,
 	TaskId as TaskIdSchema,
@@ -52,6 +65,7 @@ import {
 	type TreeId,
 	TreeId as TreeIdSchema,
 	CommandId as CommandIdSchema,
+	VerificationMode,
 } from "./domain/task.ts";
 import { MyAgent } from "../my-agent-setting/contract.ts";
 import { messages } from "./messages.ts";
@@ -59,6 +73,7 @@ import { tasksPlugin } from "./plugin.ts";
 
 export * from "./domain/task.ts";
 export * from "./domain/events.ts";
+export * from "./domain/execution.ts";
 
 /** What a command answered, kept on its receipt so a retry answers the same: the created tasks, the updated task... */
 export const CreatedTask = obj({
@@ -131,6 +146,15 @@ const GoalSeed = obj({
 /** How many plan-command receipts one session board keeps (oldest dropped first). */
 export const PLAN_RECEIPTS_MAX = 200;
 
+/** Server-verified attribution for an atomic `goal_create(autonomous: true)` call (never taken from model args). */
+export const AutonomousStart = obj({
+	initiator: ExecutionInitiator,
+	entryId: str({ min: 1, max: 160 }),
+	callId: str({ min: 1, max: 200 }),
+	conversationKey: opt(str({ min: 1, max: 64 })),
+});
+export type AutonomousStart = Static<typeof AutonomousStart>;
+
 /** One plan command's idempotency receipt: what it asked and the board revision it answered with. */
 export const PlanCommandReceipt = obj({
 	command: CommandIdSchema,
@@ -142,16 +166,23 @@ export const PlanCommandReceipt = obj({
 	seedDigest: opt(str({ max: 64 })),
 	tree: TreeIdSchema,
 	title: opt(str({ max: 200 })),
+	autonomous: opt(bool()),
+	executionId: opt(ExecutionId),
+	executionPhase: opt(ExecutionPhase),
+	entryId: opt(str({ min: 1, max: 160 })),
+	callId: opt(str({ min: 1, max: 200 })),
 });
 export type PlanCommandReceipt = Static<typeof PlanCommandReceipt>;
 
-/** One session's persisted boards: its active tree, every tree by id, board revision, plan use times and receipts. */
+/** One session's persisted boards: its active tree, every tree by id, board revision, plan use times, receipts, and per-tree executions. */
 export const SessionBoard = obj({
 	active: TreeIdSchema,
 	trees: map(TaskTree),
 	revision: int({ min: 0 }),
 	usedAt: map(EpochMsSchema),
 	planReceipts: arr(PlanCommandReceipt, { max: PLAN_RECEIPTS_MAX }),
+	executions: opt(map(GoalExecution)),
+	executionReceipts: opt(arr(ExecutionReceipt, { max: EXECUTION_RECEIPTS_MAX })),
 });
 export type SessionBoard = Static<typeof SessionBoard>;
 
@@ -160,7 +191,7 @@ export function isPlanComplete(summary: Pick<TreeSummary, "completed" | "total">
 	return summary.total > 0 && summary.completed === summary.total;
 }
 
-/** What the page and the worker read of one session: the active tree and every tree's summary. */
+/** What the page and the worker read of one session: the active tree, its execution if any, and every tree's summary. */
 export const TasksSnapshot = obj({
 	session: SessionIdSchema,
 	active: TreeIdSchema,
@@ -168,6 +199,7 @@ export const TasksSnapshot = obj({
 	tree: TaskTree,
 	revision: int({ min: 0 }),
 	boardRevision: int({ min: 0 }),
+	execution: opt(GoalExecution),
 });
 export type TasksSnapshot = Static<typeof TasksSnapshot>;
 
@@ -307,11 +339,12 @@ export const Command = union([
 ]);
 export type Command = Static<typeof Command>;
 
-/** People may start empty. Agent commands must include an initial task batch. */
+/** People may start empty. Agent commands must include an initial task batch. Only `goal_create` may set `autonomous`. */
 export const CreatePlanCommand = obj({
 	kind: lit("plan-create"),
 	...GoalDetails,
 	tasks: opt(TaskBatch),
+	autonomous: opt(bool()),
 	commandId: CommandIdSchema,
 	expectedBoardRevision: int({ min: 0 }),
 	title: str({ min: 1, max: 200 }),
@@ -341,7 +374,15 @@ export type PlanCommand = Static<typeof PlanCommand>;
 /** What a plan command did. */
 export const PlanCommandResult = union([
 	obj({ kind: lit("updated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
-	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }), seed: opt(GoalSeed) }),
+	obj({
+		kind: lit("created"),
+		tree: TreeIdSchema,
+		title: str({ max: 200 }),
+		seed: opt(GoalSeed),
+		autonomous: opt(bool()),
+		executionId: opt(ExecutionId),
+		executionPhase: opt(ExecutionPhase),
+	}),
 	obj({ kind: lit("activated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 ]);
 export type PlanCommandResult = Static<typeof PlanCommandResult>;
@@ -383,20 +424,41 @@ export type TaskCommentEntryData = {
 /** A comment explicitly sent to the session's agent (placed as its own transcript entry kind). */
 export const TaskCommentEntry = tasksPlugin.entry<TaskCommentEntryData>("comment");
 
+/** Data carried on the typed plugin entry that starts or resumes an autonomous goal execution. */
+export type TaskExecutionEntryData = {
+	readonly executionId: string;
+	readonly tree: TreeId;
+	readonly epoch: number;
+	readonly action: "start" | "resume";
+	readonly deliveryId: string;
+};
+
+/** Typed entry kind placed for panel-initiated autonomous goal start/resume deliveries. */
+export const TaskExecutionEntry = tasksPlugin.entry<TaskExecutionEntryData>("execution");
+
+/** Version 1 settings change and snapshot shape, kept for evolving `TasksSettingsKind` cleanly. */
+const TasksSettingsChangeV1 = obj({
+	planning: opt(PlanningModeSchema),
+	reminderInterval: opt(int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX })),
+	toolMode: opt(TaskToolMode),
+});
+const TaskSettingsV1 = obj({
+	planning: PlanningModeSchema,
+	reminderInterval: int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX }),
+	toolMode: TaskToolMode,
+});
+
 /** A change of the tasks settings: each field given replaces its own, each left out is kept. */
 export const TasksSettingsChange = obj({
 	planning: opt(PlanningModeSchema),
 	reminderInterval: opt(int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX })),
 	toolMode: opt(TaskToolMode),
+	verification: opt(VerificationMode),
+	reviewer: opt(ReviewerRef),
 });
 export type TasksSettingsChange = Static<typeof TasksSettingsChange>;
 
-/**
- * The tasks plugin's global settings thing (kind `myroam.tasks.settings`, seeded once in Pi): the plan's planning
- * guidance, its active-step reminder interval and how its four tools are offered (`planning`, `reminderInterval`,
- * `toolMode`). People at Editor change the values through `configure`; a session's worker reads them.
- */
-export const TasksSettingsKind = tasksPlugin.thing("settings", {
+const TasksSettingsKindV1 = tasksPlugin.thing("settings", {
 	implements: MyAgent,
 	version: 1,
 	state: {
@@ -405,8 +467,7 @@ export const TasksSettingsKind = tasksPlugin.thing("settings", {
 		toolMode: TaskToolMode,
 	},
 	methods: {
-		/** Changes the fields given in the value's transaction, the others kept. Answers all values then. */
-		configure: method(TasksSettingsChange, TaskSettings),
+		configure: method(TasksSettingsChangeV1, TaskSettingsV1),
 	},
 	ticks: {
 		read: {
@@ -421,9 +482,24 @@ export const TasksSettingsKind = tasksPlugin.thing("settings", {
 			atLeast: editor,
 		},
 	},
-	input: TasksSettingsChange,
+	input: TasksSettingsChangeV1,
 	seed: { name: "Tasks settings", input: {} },
 });
+
+/**
+ * The tasks plugin's global settings thing (kind `myroam.tasks.settings`, seeded once in Pi): planning guidance,
+ * active-step reminder interval, tool run mode, and autonomous verification policy (`verification`, optional
+ * `reviewer`). People at Editor change the values through `configure`; a session's worker reads them.
+ */
+export const TasksSettingsKind = TasksSettingsKindV1.evolve((e) =>
+	e
+		.addState("verification", VerificationMode)
+		.addState("reviewer", union([ReviewerRef, nul()]))
+		.method("configure", TasksSettingsChange, TaskSettings)
+		.changeTick("read", {
+			gives: ["planning", "reminderInterval", "toolMode", "verification", "reviewer"],
+		}),
+);
 export type TasksSettingsId = IdOf<typeof TasksSettingsKind>;
 export const TasksSettingsId = str<TasksSettingsId>();
 
@@ -432,7 +508,7 @@ export const TasksSettingsId = str<TasksSettingsId>();
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 2,
+	version: 3,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -441,7 +517,14 @@ export const TasksBoard = tasksPlugin.remote("board", {
 		/** Applies one command; answers its outcome (a repeated command id answers the receipt without a new event). */
 		execute: method(obj({ command: Command }), CommandOutcome),
 		/** Applies one plan command; answers the active plan and resulting board revision. */
-		plan: method(obj({ command: PlanCommand }), PlanCommandOutcome),
+		plan: method(obj({ command: PlanCommand, autonomousStart: opt(AutonomousStart) }), PlanCommandOutcome),
+		/** Applies one person-only goal execution command (start, pause, resume, stop). */
+		execution: method(obj({ command: ExecutionCommand }), ExecutionOutcome),
+		/** Applies one worker-only execution state transition guarded by (executionId, epoch). */
+		transitionExecution: method(
+			obj({ tree: TreeIdSchema, transition: ExecutionTransition }),
+			obj({ applied: bool(), execution: union([GoalExecution, nul()]) }),
+		),
 		/** Reads one stored plan tree (including inactive history) after session access is admitted. */
 		readTree: method(obj({ tree: TreeIdSchema }), TaskTree),
 	},
@@ -463,7 +546,15 @@ export function emptyTree(id: TreeId): TaskTree {
 
 /** An empty session board: no stored trees, the default tree id active. */
 export function emptyBoard(): SessionBoard {
-	return { active: DEFAULT_TREE, trees: {}, revision: 0, usedAt: {}, planReceipts: [] };
+	return {
+		active: DEFAULT_TREE,
+		trees: {},
+		revision: 0,
+		usedAt: {},
+		planReceipts: [],
+		executions: {},
+		executionReceipts: [],
+	};
 }
 
 /** One tree's summary from its stored tasks and the board's last-use timestamp. */
@@ -489,5 +580,14 @@ export function snapshotOf(session: SessionId, board: SessionBoard): TasksSnapsh
 		.map((stored) => summarizeTree(board, stored))
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	if (!Object.hasOwn(board.trees, active)) trees.push(summarizeTree(board, tree));
-	return { session, active, trees, tree, revision: tree.revision, boardRevision: board.revision };
+	const execution = activeExecutionOf(active, board.executions);
+	return {
+		session,
+		active,
+		trees,
+		tree,
+		revision: tree.revision,
+		boardRevision: board.revision,
+		...(execution === undefined ? {} : { execution }),
+	};
 }

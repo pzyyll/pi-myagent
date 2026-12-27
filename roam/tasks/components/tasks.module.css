@@ -476,6 +476,118 @@
 	);
 }
 
+.settingsReviewerRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	min-inline-size: 0;
+}
+
+.settingsReviewerHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.settingsReviewerMeta {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.settingsReviewerLabel {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-typography-ui-primary-font-weight);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+}
+
+.settingsReviewerDesc {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.settingsReviewerTrigger {
+	flex: none;
+	max-inline-size: 100%;
+}
+
+.reviewerPopup {
+	min-inline-size: min(
+		calc(var(--semantic-dimension-size-max-width-content-small) * 0.72),
+		calc(100vw - var(--semantic-dimension-space-padding-medium) * 2)
+	);
+	max-block-size: calc(var(--semantic-dimension-size-max-width-content-small) * 0.85);
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.reviewerList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	overflow-y: auto;
+	min-block-size: 0;
+}
+
+.reviewerGroup {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.reviewerGroupLabel {
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.reviewerOption {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: none;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.reviewerOption:hover,
+.reviewerOptionActive {
+	background: color-mix(in oklch, var(--semantic-color-text-primary) 8%, transparent);
+}
+
+.reviewerOption[aria-selected="true"] {
+	color: var(--semantic-color-text-link);
+}
+
+.reviewerOptionName {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.reviewerOptionId {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
 .popupTitle {
 	padding-block-end: var(--semantic-dimension-space-padding-medium);
 	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
@@ -3349,4 +3461,71 @@
 	align-items: flex-start;
 	min-inline-size: 0;
 	padding-block: var(--semantic-dimension-space-padding-large);
+}
+
+.goalControl {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.goalControlRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.goalControlActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-inline-start: auto;
+}
+
+.goalPhase {
+	display: inline-flex;
+	align-items: center;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.goalPhase[data-phase="running"],
+.goalPhase[data-phase="starting"],
+.goalPhase[data-phase="evaluating"] {
+	color: var(--semantic-color-text-link);
+	background: color-mix(in oklch, var(--semantic-color-background-fill-primary) 12%, transparent);
+}
+
+.goalPhase[data-phase="completed"] {
+	color: var(--semantic-color-text-positive);
+	background: color-mix(in oklch, var(--semantic-color-text-positive) 12%, transparent);
+}
+
+.goalPhase[data-phase="paused"] {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	background: color-mix(in oklch, var(--semantic-color-text-on-secondary-fill-warning) 12%, transparent);
+}
+
+.goalPhase[data-phase="blocked"],
+.goalPhase[data-phase="interrupted"] {
+	color: var(--semantic-color-text-negative);
+	background: color-mix(in oklch, var(--semantic-color-text-negative) 12%, transparent);
+}
+
+.goalReviewer,
+.goalReason {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	overflow-wrap: anywhere;
 }

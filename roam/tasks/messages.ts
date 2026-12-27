@@ -49,12 +49,19 @@ export type TaskErrorKey =
 	| "duplicateStep"
 	| "taskLimit"
 	| "invalidReminderInterval"
+	| "invalidReviewer"
 	| "invalidCommand"
 	| "planTitleRequired"
 	| "planCommandConflict"
 	| "pendingControls"
 	| "planNotFound"
-	| "planNotActive";
+	| "planNotActive"
+	| "executionLive"
+	| "executionStateInvalid"
+	| "executionObjectiveRequired"
+	| "executionOnlyPerson"
+	| "executionSessionBusy"
+	| "executionReviewerUnavailable";
 
 export const messages = tasksPlugin.messages({
 	en: {
@@ -103,12 +110,33 @@ export const messages = tasksPlugin.messages({
 		duplicateStep: "Two steps share the same id.",
 		taskLimit: "This goal has reached its task limit.",
 		invalidReminderInterval: "The reminder interval must be an integer from 1 to 1000.",
+		invalidReviewer: "Select a reviewer provider and model before enabling independent verification.",
 		invalidCommand: "Unknown task command.",
 		planTitleRequired: "A goal needs a title.",
 		planCommandConflict: "This command ID was already used for a different goal request.",
 		pendingControls: "Resolve pending pause or resume requests before switching goals.",
 		planNotFound: "That goal does not exist.",
 		planNotActive: "That goal is not active. Switch to it first.",
+		executionLive: "Another autonomous goal execution is already running in this session.",
+		executionStateInvalid: "This goal execution cannot perform that action in its current state.",
+		executionObjectiveRequired:
+			"Set an expected outcome, description, or meaningful goal title before running autonomously.",
+		executionOnlyPerson: "Only an authorized person may control goal execution from Tasks.",
+		executionSessionBusy: "The session is busy. Wait for the current run to finish before starting a goal.",
+		executionReviewerUnavailable: "The configured reviewer model is unavailable in this session.",
+		goalRunUntilComplete: "Run until complete",
+		goalPause: "Pause",
+		goalResume: "Resume",
+		goalStop: "Stop",
+		goalPhaseStarting: "Starting",
+		goalPhaseRunning: "Running",
+		goalPhaseEvaluating: "Evaluating",
+		goalPhasePaused: "Paused",
+		goalPhaseBlocked: "Blocked",
+		goalPhaseInterrupted: "Interrupted",
+		goalPhaseStopped: "Stopped",
+		goalPhaseCompleted: "Verified complete",
+		goalReviewerUsed: (provider: string, model: string) => `Reviewer: ${provider} / ${model}`,
 
 		// Panel.
 		title: "Tasks",
@@ -349,6 +377,23 @@ export const messages = tasksPlugin.messages({
 		runModeHint:
 			"Code mode: task tools are called in Code Mode scripts. If Code Mode is off, they fall back to direct tools.",
 		reminderLabel: "Reminder interval (active steps)",
+		verificationLabel: "Completion verification",
+		verificationSelf: "Agent self-check",
+		verificationIndependent: "Independent model",
+		verificationHint:
+			"Self-check uses the active session. Independent verification makes an extra tool-free call to the selected reviewer model without changing the working model.",
+		reviewerLabel: "Reviewer model",
+		reviewerHint:
+			"Evaluation evidence is sent to this provider and model. This adds one extra call per completion claim.",
+		reviewerPendingHint: "Self-check stays active until you select a reviewer model.",
+		reviewerChoose: "Choose a reviewer model…",
+		reviewerSearchLabel: "Search reviewer models",
+		reviewerSearchPlaceholder: "Search by provider or model…",
+		reviewerLoading: "Loading available models…",
+		reviewerEmpty: "No models are available to select here.",
+		reviewerNoMatches: "No matching models.",
+		reviewerMissing: (provider: string, model: string) =>
+			`Saved reviewer ${provider} / ${model} is not offered here. Evaluations will block until a reachable model is selected.`,
 		miniAria: (title: string, percent: string) => `Open task: ${title}, ${percent}`,
 		commentEntryLabel: "Task comment",
 		cardPlanList: "Listed goals",
@@ -409,12 +454,32 @@ export const messages = tasksPlugin.messages({
 		duplicateStep: "两个步骤使用了相同的 ID。",
 		taskLimit: "目标中的任务数已达上限。",
 		invalidReminderInterval: "提醒间隔必须是 1 到 1000 之间的整数。",
+		invalidReviewer: "启用独立模型验证前，请先选择审核 provider 和模型。",
 		invalidCommand: "未知的任务命令。",
 		planTitleRequired: "目标需要一个名称。",
 		planCommandConflict: "该命令 ID 已用于另一个目标请求。",
 		pendingControls: "请先处理待确认的暂停或继续请求，再切换目标。",
 		planNotFound: "该目标不存在。",
 		planNotActive: "该目标当前未激活，请先切换。",
+		executionLive: "此会话已有另一个自动执行的目标正在运行。",
+		executionStateInvalid: "当前执行状态不支持此操作。",
+		executionObjectiveRequired: "启动自动执行前，请填写预期结果、说明或有意义的目标标题。",
+		executionOnlyPerson: "只有有权限的成员可以在 Tasks 面板控制目标执行。",
+		executionSessionBusy: "当前会话正在运行，请等待结束后再启动目标。",
+		executionReviewerUnavailable: "配置的独立审核模型在当前会话不可用。",
+		goalRunUntilComplete: "运行至完成",
+		goalPause: "暂停",
+		goalResume: "继续",
+		goalStop: "停止",
+		goalPhaseStarting: "启动中",
+		goalPhaseRunning: "运行中",
+		goalPhaseEvaluating: "验收中",
+		goalPhasePaused: "已暂停",
+		goalPhaseBlocked: "已阻塞",
+		goalPhaseInterrupted: "已中断",
+		goalPhaseStopped: "已停止",
+		goalPhaseCompleted: "已验证完成",
+		goalReviewerUsed: (provider: string, model: string) => `审核模型：${provider} / ${model}`,
 
 		title: "任务",
 		brand: "Tasks",
@@ -651,6 +716,21 @@ export const messages = tasksPlugin.messages({
 		runModeCodemode: "Code Mode",
 		runModeHint: "Code Mode：任务工具在 Code Mode 脚本中调用；Code Mode 关闭时自动回退为直接调用。",
 		reminderLabel: "提醒间隔（活跃步数）",
+		verificationLabel: "完成验证",
+		verificationSelf: "Agent 自检",
+		verificationIndependent: "独立模型",
+		verificationHint: "自检在当前会话内完成。独立验证会对所选审核模型额外发起一次无工具调用，不改变当前工作模型。",
+		reviewerLabel: "审核模型",
+		reviewerHint: "验证证据会发送给该 provider 与模型；每次声明完成时会额外产生一次模型调用。",
+		reviewerPendingHint: "选择审核模型前，Agent 自检仍保持生效。",
+		reviewerChoose: "选择审核模型…",
+		reviewerSearchLabel: "搜索审核模型",
+		reviewerSearchPlaceholder: "按 provider 或模型搜索…",
+		reviewerLoading: "正在加载可用模型…",
+		reviewerEmpty: "当前没有可供选择的模型。",
+		reviewerNoMatches: "没有匹配的模型。",
+		reviewerMissing: (provider: string, model: string) =>
+			`已保存的审核模型 ${provider} / ${model} 当前不可用；重新选择可用模型前验收会阻塞。`,
 		miniAria: (title: string, percent: string) => `打开任务：${title}，${percent}`,
 		commentEntryLabel: "任务留言",
 		cardPlanList: "查看了目标列表",
