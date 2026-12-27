@@ -89,7 +89,7 @@ export const CommandReceipt = obj({
 });
 export type CommandReceipt = Static<typeof CommandReceipt>;
 
-const GoalDetails = {
+export const GoalDetails = {
 	description: opt(str({ max: NOTE_MAX })),
 	expectedOutcome: opt(str({ max: NOTE_MAX })),
 };
@@ -109,6 +109,25 @@ export const TaskTree = obj({
 });
 export type TaskTree = Static<typeof TaskTree>;
 
+/** One tree's summary in the session snapshot: progress, waiting reviews and last-use time. */
+const summaryFields = {
+	id: TreeIdSchema,
+	title: str({ max: 200 }),
+	percent: num({ min: 0, max: 100 }),
+	completed: int({ min: 0 }),
+	total: int({ min: 0 }),
+	waiting: int({ min: 0 }),
+	lastUsed: EpochMsSchema,
+};
+export const TreeSummary = obj(summaryFields);
+export const GoalDetailSummary = obj({ ...summaryFields, ...GoalDetails });
+export type TreeSummary = Static<typeof TreeSummary>;
+
+const GoalSeed = obj({
+	summary: TreeSummary,
+	treeRevision: int({ min: 1 }),
+	tasks: arr(CreatedTask, { min: 1, max: 100 }),
+});
 /** How many plan-command receipts one session board keeps (oldest dropped first). */
 export const PLAN_RECEIPTS_MAX = 200;
 
@@ -119,6 +138,8 @@ export const PlanCommandReceipt = obj({
 	at: EpochMsSchema,
 	action: oneOf("create", "activate", "update"),
 	changes: opt(obj(GoalPatch)),
+	seed: opt(GoalSeed),
+	seedDigest: opt(str({ max: 64 })),
 	tree: TreeIdSchema,
 	title: opt(str({ max: 200 })),
 });
@@ -133,20 +154,6 @@ export const SessionBoard = obj({
 	planReceipts: arr(PlanCommandReceipt, { max: PLAN_RECEIPTS_MAX }),
 });
 export type SessionBoard = Static<typeof SessionBoard>;
-
-/** One tree's summary in the session snapshot: progress, waiting reviews and last-use time. */
-const summaryFields = {
-	id: TreeIdSchema,
-	title: str({ max: 200 }),
-	percent: num({ min: 0, max: 100 }),
-	completed: int({ min: 0 }),
-	total: int({ min: 0 }),
-	waiting: int({ min: 0 }),
-	lastUsed: EpochMsSchema,
-};
-export const TreeSummary = obj(summaryFields);
-export const GoalDetailSummary = obj({ ...summaryFields, ...GoalDetails });
-export type TreeSummary = Static<typeof TreeSummary>;
 
 /** A plan is complete only when it has counted top-level tasks and all of them are done. */
 export function isPlanComplete(summary: Pick<TreeSummary, "completed" | "total">): boolean {
@@ -189,13 +196,14 @@ export const TaskDraft = obj({
 	result: opt(str({ max: 2000 })),
 });
 export type TaskDraft = Static<typeof TaskDraft>;
+export const TaskBatch = arr(TaskDraft, { min: 1, max: 100 });
 
 export const CreateCommand = obj({
 	kind: lit("create"),
 	commandId: CommandIdSchema,
 	tree: TreeIdSchema,
 	expectedRevision: int({ min: 0 }),
-	tasks: arr(TaskDraft, { min: 1, max: 100 }),
+	tasks: TaskBatch,
 });
 export type CreateCommand = Static<typeof CreateCommand>;
 
@@ -299,9 +307,11 @@ export const Command = union([
 ]);
 export type Command = Static<typeof Command>;
 
-/** Create and activate a new empty plan, or retry the same plan command id. */
+/** People may start empty. Agent commands must include an initial task batch. */
 export const CreatePlanCommand = obj({
 	kind: lit("plan-create"),
+	...GoalDetails,
+	tasks: opt(TaskBatch),
 	commandId: CommandIdSchema,
 	expectedBoardRevision: int({ min: 0 }),
 	title: str({ min: 1, max: 200 }),
@@ -331,7 +341,7 @@ export type PlanCommand = Static<typeof PlanCommand>;
 /** What a plan command did. */
 export const PlanCommandResult = union([
 	obj({ kind: lit("updated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
-	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }) }),
+	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }), seed: opt(GoalSeed) }),
 	obj({ kind: lit("activated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 ]);
 export type PlanCommandResult = Static<typeof PlanCommandResult>;

@@ -2,6 +2,7 @@
 // its tree id), the read model the page and the worker hold, and the one command path both write through. Each
 // accepted command and its events commit in one document transaction; stale revisions and refusals write nothing.
 
+import { createHash } from "node:crypto";
 import {
 	type Admission,
 	type AdmitSelf,
@@ -67,6 +68,7 @@ import {
 	TasksSettingsKind,
 	TreeId as TreeIdSchema,
 	snapshotOf,
+	summarizeTree,
 } from "./contract.ts";
 import { errorMessage, type TaskErrorKey } from "./messages.ts";
 import { applyCommand } from "./domain/transitions.ts";
@@ -76,7 +78,7 @@ import { tasksPlugin } from "./plugin.ts";
 /** One persisted document per session: its active tree and every goal by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 6,
+	version: 7,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -93,7 +95,8 @@ export const Boards = tasksPlugin.document("boards", {
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	// Version 6 only adds optional goal metadata and a new receipt variant.
-	if (from === 5) return old as unknown as SessionBoard;
+	// Version 7 adds optional initial task receipts.
+	if (from === 5 || from === 6) return old as unknown as SessionBoard;
 	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
@@ -192,13 +195,38 @@ function nextUseTime(board: Pick<SessionBoard, "usedAt">, now: EpochMs): EpochMs
 	return Math.max(now, latest + 1) as EpochMs;
 }
 
+// An empty main snapshot is a UI placeholder, not a stored goal.
+function requireAgentGoal(board: SessionBoard, tree: TreeId, actor: Actor) {
+	if (actor.kind === "agent" && !Object.hasOwn(board.trees, tree))
+		fail("invalid", "goalRequired", "myroam.tasks: use goal_create with initial tasks first");
+}
+
+function initialTaskDigest(command: Extract<PlanCommand, { kind: "plan-create" }>) {
+	const { description, expectedOutcome, tasks } = command;
+	if (tasks === undefined && description === undefined && expectedOutcome === undefined) return undefined;
+	// Ignore object key order on retry. Keep array order because it sets the order of tasks and steps.
+	const input = JSON.stringify([description, expectedOutcome, tasks], (_key, value: unknown) => {
+		if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+		return Object.fromEntries(
+			Object.keys(value)
+				.sort()
+				.map((key) => [key, (value as Record<string, unknown>)[key]]),
+		);
+	});
+	return createHash("sha256").update(input).digest("hex");
+}
+
 /** Applies one goal command to a plain board copy; never mutates `board`. */
 export function applyPlanCommand(
 	board: SessionBoard,
 	command: PlanCommand,
-	meta: { readonly now: EpochMs; readonly newId: () => string },
+	meta: { readonly actor: Actor; readonly now: EpochMs; readonly newId: () => string },
 ): { readonly board: SessionBoard; readonly outcome: PlanCommandOutcome } {
 	const title = command.kind === "plan-create" ? command.title.trim() : undefined;
+	if (command.kind === "plan-create" && meta.actor.kind === "agent" && !command.tasks?.length)
+		fail("invalid", "emptyBatch", "myroam.tasks: goal_create requires at least one initial task");
+	// Match retries without copying the full drafts into each receipt.
+	const seedDigest = command.kind === "plan-create" ? initialTaskDigest(command) : undefined;
 	const existing = board.planReceipts.find((receipt) => receipt.command === command.commandId);
 	if (existing !== undefined) {
 		const same =
@@ -209,7 +237,7 @@ export function applyPlanCommand(
 					existing.changes?.description === command.changes.description &&
 					existing.changes?.expectedOutcome === command.changes.expectedOutcome
 				: existing.action === "create"
-					? command.kind === "plan-create" && existing.title === title
+					? command.kind === "plan-create" && existing.title === title && existing.seedDigest === seedDigest
 					: command.kind === "plan-activate" && existing.tree === command.tree;
 		if (!same)
 			fail("invalid", "planCommandConflict", "myroam.tasks: this goal command id was used for another request");
@@ -222,6 +250,7 @@ export function applyPlanCommand(
 					kind: existing.action === "update" ? "updated" : existing.action === "create" ? "created" : "activated",
 					tree: existing.tree,
 					title: existing.title ?? board.trees[existing.tree]?.title ?? DEFAULT_TREE_TITLE,
+					...(existing.seed ? { seed: existing.seed } : {}),
 				},
 				duplicate: true,
 			},
@@ -238,6 +267,7 @@ export function applyPlanCommand(
 		if (tree !== board.active) fail("invalid", "planNotActive", "myroam.tasks: activate this goal before editing it");
 		if (changes.title === undefined && changes.description === undefined && changes.expectedOutcome === undefined)
 			fail("invalid", "invalidCommand", "myroam.tasks: supply at least one goal field");
+		requireAgentGoal(board, tree, meta.actor);
 		const current = board.trees[tree] ?? emptyTree(tree);
 		const title = changes.title?.trim() ?? current.title;
 		if (!title) fail("invalid", "planTitleRequired", "myroam.tasks: a goal needs a title");
@@ -270,14 +300,38 @@ export function applyPlanCommand(
 			fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching goals");
 		const id = meta.newId() as TreeId;
 		if (Object.hasOwn(board.trees, id)) fail("invalid", "invalidCommand", "myroam.tasks: duplicate goal id");
-		const created = { ...emptyTree(id), title };
+		let created: TaskTree = {
+			...emptyTree(id),
+			title,
+			...(command.description === undefined ? {} : { description: command.description }),
+			...(command.expectedOutcome === undefined ? {} : { expectedOutcome: command.expectedOutcome }),
+		};
+		const usedAt = { ...board.usedAt, [id]: nextUseTime(board, meta.now) };
+		let seed: PlanCommandReceipt["seed"];
+		if (command.tasks) {
+			const applied = applyCommand(
+				created,
+				{ kind: "create", commandId: command.commandId, tree: id, expectedRevision: 0, tasks: command.tasks },
+				meta,
+			);
+			if (applied.result.kind !== "created")
+				fail("invalid", "invalidCommand", "myroam.tasks: unexpected initial task result");
+			created = applied.tree;
+			seed = {
+				summary: summarizeTree({ usedAt }, created),
+				treeRevision: created.revision,
+				tasks: applied.result.tasks,
+			};
+		}
 		const revision = board.revision + 1;
-		const used = nextUseTime(board, meta.now);
+
 		const receipt: PlanCommandReceipt = {
 			command: command.commandId,
 			revision,
 			at: meta.now,
 			action: "create",
+			...(seed ? { seed } : {}),
+			...(seedDigest ? { seedDigest } : {}),
 			tree: id,
 			title,
 		};
@@ -286,12 +340,12 @@ export function applyPlanCommand(
 			active: id,
 			trees: { ...board.trees, [id]: created },
 			revision,
-			usedAt: { ...board.usedAt, [id]: used },
+			usedAt,
 			planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
 		};
 		return {
 			board: next,
-			outcome: { tree: id, revision, result: { kind: "created", tree: id, title } },
+			outcome: { tree: id, revision, result: { kind: "created", tree: id, title, ...(seed ? { seed } : {}) } },
 		};
 	}
 	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown goal command");
@@ -408,13 +462,11 @@ export default defineFacet((host) => {
 									`myroam.tasks: goal ${command.tree} is not active; switch to it first`,
 								),
 							);
-						if (!Object.hasOwn(current.trees, command.tree)) {
-							current.trees[command.tree] = emptyTree(command.tree);
-							if (Object.keys(current.trees).length === 1) current.active = command.tree;
-						}
-						const tree = current.trees[command.tree]!;
 						let applied;
+						const tree = current.trees[command.tree] ?? emptyTree(command.tree);
 						try {
+							requireAgentGoal(current, command.tree, actor);
+							if (Object.keys(current.trees).length === 0) current.active = command.tree;
 							applied = applyCommand(tree, command, {
 								actor,
 								now,
@@ -438,14 +490,14 @@ export default defineFacet((host) => {
 				);
 				return outcome;
 			},
-			plan: async ({ session, now, command }, ctx): Promise<PlanCommandOutcome> => {
+			plan: async ({ session, actor, now, command }, ctx): Promise<PlanCommandOutcome> => {
 				return boards.change(
 					session,
 					(draft) => {
 						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
 						let applied;
 						try {
-							applied = applyPlanCommand(current, command, { now, newId: () => uuidv7() });
+							applied = applyPlanCommand(current, command, { actor, now, newId: () => uuidv7() });
 						} catch (error) {
 							throw toChordError(error);
 						}

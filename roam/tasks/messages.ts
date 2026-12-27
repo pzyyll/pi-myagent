@@ -31,6 +31,7 @@ export type TaskErrorKey =
 	| "unknownParent"
 	| "conflictingParent"
 	| "parentArchived"
+	| "goalRequired"
 	| "emptyBatch"
 	| "nothingToChange"
 	| "invalidOrder"
@@ -84,6 +85,7 @@ export const messages = tasksPlugin.messages({
 		unknownParent: "A task names a parent draft that does not exist.",
 		conflictingParent: "A task names both a parent task and a parent draft.",
 		parentArchived: "The parent task is archived.",
+		goalRequired: "Use goal_create with at least one initial task first.",
 		emptyBatch: "Add at least one task.",
 		nothingToChange: "Nothing changed.",
 		invalidOrder: "The task order must be a finite number of zero or more.",
@@ -355,6 +357,7 @@ export const messages = tasksPlugin.messages({
 		cardPlanGet: "Read a goal",
 		cardPlanUpdate: "Updated a goal",
 		cardPlanCount: (count: number) => `${count} goal${count === 1 ? "" : "s"}`,
+		cardTaskCount: (count: number) => `${count} task${count === 1 ? "" : "s"}`,
 		cardPlanActive: (title: string) => `${title} (active)`,
 		cardCreate: "Created tasks",
 		cardUpdate: "Updated the task",
@@ -388,6 +391,7 @@ export const messages = tasksPlugin.messages({
 		unknownParent: "任务指向的父草稿不存在。",
 		conflictingParent: "任务同时指向了父任务和父草稿。",
 		parentArchived: "父任务已归档。",
+		goalRequired: "请先使用 goal_create 创建目标并提供至少一个初始任务。",
 		emptyBatch: "至少添加一个任务。",
 		nothingToChange: "没有需要保存的更改。",
 		invalidOrder: "任务顺序必须是大于等于 0 的有限数字。",
@@ -655,6 +659,7 @@ export const messages = tasksPlugin.messages({
 		cardPlanGet: "查看了目标",
 		cardPlanUpdate: "更新了目标",
 		cardPlanCount: (count: number) => `${count} 个目标`,
+		cardTaskCount: (count: number) => `${count} 个任务`,
 		cardPlanActive: (title: string) => `${title}（当前）`,
 		cardCreate: "创建了任务",
 		cardUpdate: "更新了任务",

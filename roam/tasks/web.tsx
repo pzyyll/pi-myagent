@@ -94,7 +94,11 @@ type TaskCardAnswer = {
  * shows the goal title and progress, and the expansion lists the tasks or goals the answer carried. Nothing outside
  * the call's own answer is read.
  */
-export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "output"> }) {
+export function TaskProgressCard({
+	call,
+}: {
+	readonly call: Pick<ToolCall, "output"> & Partial<Pick<ToolCall, "name">>;
+}) {
 	const { t } = useMessages(messages);
 	let answer: TaskCardAnswer | undefined;
 	try {
@@ -112,7 +116,9 @@ export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "outp
 	let summary: string | undefined;
 	if (progress !== undefined && typeof progress.percent === "number") {
 		const progressText = `${progress.percent}% · ${progress.completed ?? 0}/${progress.total ?? 0}`;
-		summary = goalTitle === "" ? progressText : `${goalTitle} · ${progressText}`;
+		const count =
+			call.name === "goal_create" && Array.isArray(answer.tasks) ? t("cardTaskCount", answer.tasks.length) : "";
+		summary = [goalTitle, count, progressText].filter(Boolean).join(" · ");
 	} else if (goalTitle !== "") summary = goalTitle;
 	else if (typeof activeGoal?.title === "string") summary = activeGoal.title;
 	else if (goals.length > 0) summary = t("cardPlanCount", goals.length);

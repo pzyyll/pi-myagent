@@ -154,7 +154,7 @@ function codeJson(result: Result): unknown {
 describe("task tool modes", () => {
 	it("offers direct tools by default and switches all task and goal tools behind Code Mode when selected", async () => {
 		await waitForTools(true);
-		const made = await askTool("task_create", { tasks: [{ title: "Direct first" }] });
+		const made = await askTool("goal_create", { title: "Direct", tasks: [{ title: "Direct first" }] });
 		assert.equal(made.isError, false, made.text);
 
 		await setToolMode("codemode");
@@ -190,7 +190,7 @@ describe("task tool modes", () => {
 		};
 		assert.ok(beforeGoals.goals.some((goal) => goal.id === beforeGoals.active));
 		const codeCreated = await askTool("codemode", {
-			code: `return await tools.goal_create({ title: "Code goal", expectedRevision: ${beforeGoals.revision} });`,
+			code: `return await tools.goal_create({ title: "Code goal", tasks:[{title:"Investigate"}], expectedRevision: ${beforeGoals.revision} });`,
 		});
 		assert.equal(codeCreated.isError, false, codeCreated.text);
 		const codeGoal = codeJson(codeCreated) as { active: string; goal: { id: string; title: string } };
@@ -212,7 +212,7 @@ describe("task tool modes", () => {
 			code: `return await tools.goal_activate({ goal: "${beforeGoals.active}", expectedRevision: ${afterCodeTask.revision} });`,
 		});
 		assert.equal(restored.isError, false, restored.text);
-		assert.equal((codeJson(restored) as { active: string }).active, "main");
+		assert.equal((codeJson(restored) as { active: string }).active, beforeGoals.active);
 		const history = await askTool("codemode", { code: `return await tools.goal_get({goal: "${codeGoal.active}"});` });
 		assert.equal(history.isError, false, history.text);
 		assert.match(history.text, /Updated from Code Mode/);

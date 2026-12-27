@@ -491,6 +491,30 @@ describe("TasksBoard reads and writes", () => {
 		assert.equal(snap.tree.tasks[0]!.execution, "normal");
 	});
 
+	it("requires agent tasks on the server and replays the same initial IDs exactly once", () => {
+		const meta = { actor: { kind: "agent" as const, name: "Agent" }, now: 10 as never, newId: () => `id-${++next}` };
+		let next = 0;
+		const command = {
+			kind: "plan-create" as const,
+			title: "Ship",
+			expectedBoardRevision: 0,
+			commandId: "init" as CommandId,
+		};
+		assert.throws(
+			() => applyPlanCommand(emptyBoard(), command, meta),
+			(error: unknown) => error instanceof TaskError && error.key === "emptyBatch",
+		);
+		const seeded = { ...command, tasks: [{ key: "a", title: "Test" }] };
+		const first = applyPlanCommand(emptyBoard(), seeded, meta);
+		const second = applyPlanCommand(first.board, { ...command, tasks: [{ title: "Test", key: "a" }] }, meta);
+		assert.equal(second.outcome.duplicate, true);
+		assert.deepEqual(second.outcome.result, first.outcome.result);
+		assert.equal(second.board.trees[second.board.active]!.tasks.length, 1);
+		assert.throws(
+			() => applyPlanCommand(first.board, { ...seeded, tasks: [{ title: "Other" }] }, meta),
+			(error: unknown) => error instanceof TaskError && error.key === "planCommandConflict",
+		);
+	});
 	it("refuses switching a plan with unresolved control requests in the transaction", () => {
 		const base = emptyBoard();
 		const board = {
@@ -529,7 +553,12 @@ describe("TasksBoard reads and writes", () => {
 			},
 		]) {
 			assert.throws(
-				() => applyPlanCommand(board as never, command, { now: 10 as never, newId: () => "new-id" }),
+				() =>
+					applyPlanCommand(board as never, command, {
+						actor: { kind: "person", name: "Ann" },
+						now: 10 as never,
+						newId: () => "new-id",
+					}),
 				(error: unknown) => error instanceof TaskError && error.key === "pendingControls",
 			);
 		}

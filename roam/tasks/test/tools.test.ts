@@ -77,12 +77,41 @@ async function create(fields: Record<string, unknown>[]): Promise<{ task: string
 }
 
 describe("task tools", () => {
-	it("task_create makes a batch with children and returns stable ids and a revision; task_list and task_get read it back", async () => {
-		const created = await create([
-			{ key: "p", title: "Build the goal", weight: 3, requiresReview: false },
-			{ key: "c", parentKey: "p", title: "Write tests", steps: [{ title: "First case" }] },
-			{ key: "other", title: "Launch", owner: "Ann", priority: "high" },
-		]);
+	it("rejects empty goals and implicit agent bootstrap without writing anything", async () => {
+		const before = await snapshot();
+		for (const [name, args] of [
+			["goal_create", { title: "Empty" }],
+			["goal_create", { title: "Empty", tasks: [] }],
+			["task_create", { tasks: [{ title: "Skip goal" }] }],
+			["goal_update", { goal: before.active, title: "Skip tasks" }],
+		] as const) {
+			const result = await tool(name, args);
+			assert.equal(result.isError, true, result.text);
+			assert.deepEqual(await snapshot(), before);
+		}
+	});
+	it("goal_create makes a batch with children and returns stable ids and a revision; task_list and task_get read it back", async () => {
+		const made = await tool("goal_create", {
+			title: "Build",
+			description: "Release",
+			expectedOutcome: "Shipped",
+			tasks: [
+				{ key: "p", title: "Build the goal", weight: 3, requiresReview: false },
+				{ key: "c", parentKey: "p", title: "Write tests", steps: [{ title: "First case" }] },
+				{ key: "other", title: "Launch", owner: "Ann", priority: "high" },
+			],
+		});
+		assert.equal(made.isError, false, made.text);
+		const response = jsonOf(made) as {
+			tasks: { task: string; key?: string; title: string; stage: string }[];
+			progress: { total: number };
+			treeRevision: number;
+		};
+		const created = response.tasks;
+		assert.equal(response.progress.total, 2);
+		assert.equal(response.treeRevision, 1);
+		assert.equal(created[1]!.title, "Write tests");
+		assert.equal(created[1]!.stage, "todo");
 		assert.deepEqual(
 			created.map((entry) => entry.key),
 			["p", "c", "other"],
@@ -92,6 +121,9 @@ describe("task tools", () => {
 		const snap = await snapshot();
 		assert.equal(snap.revision, 1);
 		assert.equal(snap.tree.tasks.length, 3);
+		assert.equal(snap.tree.description, "Release");
+		assert.equal(snap.tree.expectedOutcome, "Shipped");
+		assert.equal(snap.tree.tasks[1]!.steps[0]!.title, "First case");
 		assert.equal(snap.tree.tasks[0]!.id, parent);
 		assert.equal(snap.tree.tasks[1]!.parentId, parent);
 		assert.equal(snap.tree.tasks[1]!.id, child);
@@ -149,6 +181,17 @@ describe("task tools", () => {
 		assert.deepEqual(detail.discussion, []);
 	});
 
+	it("keeps the previous goal when an initial child or sign-off is invalid", async () => {
+		const before = await snapshot();
+		for (const task of [
+			{ title: "Bad", parentKey: "missing" },
+			{ title: "Bad", stage: "done", requiresReview: true, evidence: ["ok"] },
+		]) {
+			const result = await tool("goal_create", { title: "Rejected", tasks: [{ title: "Good" }, task] });
+			assert.equal(result.isError, true, result.text);
+			assert.deepEqual(await snapshot(), before);
+		}
+	});
 	it("rejects the entire batch when one child is bad", async () => {
 		const before = (await snapshot()).tree.tasks.length;
 		const result = await tool("task_create", {
@@ -262,7 +305,11 @@ describe("task tools", () => {
 		const firstTitle = list.goals.find((goal) => goal.id === list.active)!.title;
 		assert.equal(typeof list.goals[0]!.lastUsed, "number");
 
-		const createdResult = await tool("goal_create", { title: "Launch goal", expectedRevision: list.revision });
+		const createdResult = await tool("goal_create", {
+			title: "Launch goal",
+			tasks: [{ title: "Start", stage: "in_progress" }],
+			expectedRevision: list.revision,
+		});
 		assert.equal(createdResult.isError, false, createdResult.text);
 		const created = jsonOf(createdResult) as {
 			active: string;
@@ -273,7 +320,7 @@ describe("task tools", () => {
 		assert.notEqual(created.goal.id, list.active);
 		assert.equal(created.active, created.goal.id);
 		assert.equal(created.revision, list.revision + 1);
-		assert.deepEqual([created.goal.percent, created.goal.completed, created.goal.total], [0, 0, 0]);
+		assert.deepEqual([created.goal.percent, created.goal.completed, created.goal.total], [0, 0, 1]);
 
 		const addedResult = await tool("task_create", { tasks: [{ title: "B only task" }] });
 		assert.equal(addedResult.isError, false, addedResult.text);
@@ -284,7 +331,7 @@ describe("task tools", () => {
 		};
 		assert.equal(added.tree, created.goal.id);
 		assert.deepEqual(added.goal, { id: created.goal.id, title: "Launch goal" });
-		assert.equal(added.progress.total, 1);
+		assert.equal(added.progress.total, 2);
 
 		const edited = await tool("goal_update", {
 			goal: created.active,
@@ -325,7 +372,7 @@ describe("task tools", () => {
 		assert.equal(history.goal.expectedOutcome, "Package delivered");
 		assert.deepEqual(
 			history.tasks.map((t) => t.title),
-			["B only task"],
+			["Start", "B only task"],
 		);
 		assert.equal((await tool("goal_update", { goal: created.active, title: "History" })).isError, true);
 		const tasksResult = await tool("task_list", {});

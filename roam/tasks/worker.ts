@@ -83,7 +83,8 @@ import {
 	TaskStage as TaskStageSchema,
 	type TaskToolMode,
 	TasksSettingsKind,
-	TaskDraft,
+	TaskBatch,
+	GoalDetails,
 	type TasksSnapshot,
 	TasksBoard,
 	StepInput,
@@ -102,7 +103,8 @@ export const TASKS_NAMESPACE = "myroam__tasks__agent";
 const PROMPT_TASK_LIMIT = 12;
 const PROMPT_STEP_LIMIT = 8;
 const PROGRESS_SECTION = "task-progress";
-const TASK_ID_DESCRIPTION = "Stable ID from task_create or task_list. Display numbers such as #01 are not IDs.";
+const TASK_ID_DESCRIPTION =
+	"Stable ID from goal_create, task_create or task_list. Display numbers such as #01 are not IDs.";
 const PAUSE_RULE = "Do not start work on paused tasks or advance them until a resume request is acknowledged.";
 const PROGRESS_RULE =
 	"Keep this goal current: mark each completed step done as work finishes, and update the task's stage, result, and evidence before ending your turn.";
@@ -111,7 +113,7 @@ const PROGRESS_GUIDANCE =
 
 /** What the planner is told about the session's planning mode. English: prompts are never translated. */
 const GOAL_GUIDANCE = [
-	"Organize work by goal. Break each goal into actionable tasks and steps. Each goal has its own progress and history. Reuse the active goal for related additions, fixes and follow-up validation, even after it is complete. Name each goal for its intended outcome. Inspect history without activating it.",
+	"Create each new goal and its initial tasks together. Include at least one actionable task, not a placeholder. Add steps where useful. Start with investigation if needed, then refine or append tasks. Each goal has its own progress and history. Reuse the active goal for related additions, fixes and follow-up validation, even after it is complete. Name each goal for its intended outcome. Inspect history without activating it.",
 	"For an independent outcome, create a new goal without archiving old work. If old work remains, switch only on clear intent to change goals; ask when ambiguous. Resume a named earlier goal by ID. Clarify duplicate titles.",
 	"Do not create goals for questions or analysis alone. Neither 100% completion nor a new turn triggers a switch.",
 ].join(" ");
@@ -262,12 +264,19 @@ const GOAL_LIST_ANSWER = obj({
 	boardRevision: int({ min: 0 }),
 	goals: arr(TreeSummary, { max: 100 }),
 });
-const GOAL_CHANGE_ANSWER = obj({
+const goalChangeFields = {
 	active: TreeIdSchema,
 	revision: int({ min: 0 }),
 	boardRevision: int({ min: 0 }),
 	goal: TreeSummary,
 	duplicate: opt(bool()),
+};
+const GOAL_CHANGE_ANSWER = obj(goalChangeFields);
+const GOAL_CREATE_ANSWER = obj({
+	...goalChangeFields,
+	treeRevision: int({ min: 1 }),
+	progress: TASK_PROGRESS_ANSWER,
+	tasks: arr(obj({ task: TaskId, key: opt(str()), title: str(), stage: TaskStageSchema }), { min: 1, max: 100 }),
 });
 
 const TASK_CREATE_ANSWER = obj({
@@ -471,10 +480,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		name: "task_create",
 		direct: true,
 		scope: "main",
-		description: "Create one or more tasks atomically and return stable task IDs. Use steps for checklists.",
+		description: "Append tasks to an existing active goal. For a new goal use goal_create with initial tasks.",
 		parameters: obj({
 			tasks: described(
-				arr(TaskDraft, { min: 1, max: 100 }),
+				TaskBatch,
 				"Use parentId for an existing task or parentKey for a draft in this batch. Weight defaults to 1.",
 			),
 		}),
@@ -728,6 +737,28 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 				{ ...change, commandId: uuidv7() as CommandId, expectedBoardRevision: revision ?? snapshot.boardRevision },
 				context,
 			);
+			if (change.kind === "plan-create") {
+				const seed = outcome.result.kind === "created" ? outcome.result.seed : undefined;
+				if (!seed || !change.tasks) return failure("myroam.tasks: missing initial task receipt");
+				const drafts = change.tasks;
+				const { percent, completed, total } = seed.summary;
+				queuedControlNotice = undefined;
+				reminders.reset(conversation);
+				return answered({
+					active: outcome.tree,
+					revision: outcome.revision,
+					boardRevision: outcome.revision,
+					treeRevision: seed.treeRevision,
+					goal: seed.summary,
+					progress: { percent, completed, total },
+					tasks: seed.tasks.map((task, i) => ({
+						...task,
+						title: drafts[i]!.title.trim(),
+						stage: drafts[i]!.stage ?? "todo",
+					})),
+					...(outcome.duplicate ? { duplicate: true } : {}),
+				});
+			}
 			let latest: TasksSnapshot | undefined;
 			try {
 				latest = await deps.readSnapshot(context);
@@ -757,13 +788,22 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		name: "goal_create",
 		direct: true,
 		scope: "main",
-		description: "Create and activate a new empty goal for an independent outcome without archiving old work.",
-		parameters: obj({ title: described(str({ min: 1, max: 200 }), "Name of the new goal."), ...revisionFields }),
-		structuredOutputSchema: GOAL_CHANGE_ANSWER,
-		execute: (args, api, context) =>
+		description:
+			"Create and activate a goal and its initial tasks atomically. Supply at least one actionable task. Use task_create only to append work.",
+		parameters: obj({
+			title: described(str({ min: 1, max: 200 }), "Name of the new goal."),
+			...GoalDetails,
+			tasks: described(
+				TaskBatch,
+				"Initial tasks. Use steps where useful and parentKey to refer to an earlier draft.",
+			),
+			...revisionFields,
+		}),
+		structuredOutputSchema: GOAL_CREATE_ANSWER,
+		execute: ({ expectedBoardRevision, expectedRevision, ...input }, api, context) =>
 			changeGoal(
-				{ kind: "plan-create", title: args.title },
-				args.expectedBoardRevision ?? args.expectedRevision,
+				{ kind: "plan-create", ...input },
+				expectedBoardRevision ?? expectedRevision,
 				api.conversationId,
 				context,
 			),

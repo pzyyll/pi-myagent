@@ -132,3 +132,32 @@ it("shows goal details, updates and lists in transcript cards", async () => {
 	assert.ok(page.screen.getByText("New title"));
 	assert.ok(page.screen.getByText("1 goal"));
 });
+
+it("summarizes a created goal and expands its initial tasks", async () => {
+	const page = await componentPage({
+		facets: [{ name: "tasks", facet: tasksWeb }],
+		builtIns: ["things", "transcript", "preferences"],
+	});
+	page.render(
+		<TaskProgressCard
+			call={{
+				name: "goal_create",
+				output: JSON.stringify({
+					goal: { id: "g1", title: "Release", percent: 0, completed: 0, total: 2 },
+					tasks: [
+						{ task: "t1", key: "build", title: "Build", stage: "in_progress" },
+						{ task: "t2", title: "Publish", stage: "todo" },
+					],
+					progress: { percent: 0, completed: 0, total: 2 },
+				}),
+			}}
+		/>,
+	);
+	const summary = await page.screen.findByText(/Release/);
+	assert.equal(summary.textContent, "Release · 2 tasks · 0% · 0/2");
+	await page.user.click(summary);
+	assert.deepEqual(
+		page.screen.getAllByRole("listitem").map((item) => item.textContent),
+		["Build · in_progress", "Publish · todo"],
+	);
+});
