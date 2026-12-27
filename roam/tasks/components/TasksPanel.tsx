@@ -21,14 +21,25 @@ import {
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
-import { type Command, type CommandId, STAGES, type TaskId, TasksBoard, type TasksSnapshot } from "../contract.ts";
+import {
+	type Command,
+	type CommandId,
+	type PlanCommand,
+	STAGES,
+	type TaskId,
+	type TaskTree,
+	TasksBoard,
+	type TasksSnapshot,
+	type TreeId,
+} from "../contract.ts";
 import { measureTree } from "../domain/progress.ts";
 import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
 import { Kanban } from "./Kanban.tsx";
 import { PlanControl } from "./PlanControl.tsx";
+import { PlanPicker } from "./PlanPicker.tsx";
 import { List } from "./List.tsx";
 import {
 	type BoardPlain,
@@ -86,7 +97,6 @@ export function TasksPanel({ session }: SidePartProps<undefined>) {
 
 function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snapshot: TasksSnapshot }) {
 	const { t } = useMessages(messages);
-	const tree = snapshot.tree;
 	const [view, setView] = useState<View>("timeline");
 	const [timelineMode, setTimelineMode] = useState<"tree" | "activity">("tree");
 	const [search, setSearch] = useState("");
@@ -101,15 +111,318 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const [now, setNow] = useState(() => Date.now());
 	const [selectedTask, setSelectedTask] = useState<TaskId | null>(null);
 	const filtersPopup = usePopup();
+	const controlAction = useAction(plain);
+
+	// Plan navigation: the panel follows the live active plan by default and keeps a viewed history id locally.
+	const [selectedPlanId, setSelectedPlanId] = useState<TreeId | null>(null);
+	const targetId = selectedPlanId ?? snapshot.active;
+	const isActiveView = targetId === snapshot.active;
+	const [historyState, setHistoryState] = useState<
+		{ readonly id: TreeId; readonly loading: boolean; readonly tree?: TaskTree; readonly error?: string } | undefined
+	>(undefined);
+	const [historyReload, setHistoryReload] = useState(0);
+	const historySeq = useRef(0);
+	const readTreeAction = useAction(plain);
+	const readTreeOverlap = useRef(readTreeAction.overlap);
+	readTreeOverlap.current = readTreeAction.overlap;
+	const plainRef = useRef(plain);
+	plainRef.current = plain;
+	const snapshotRef = useRef(snapshot);
+	snapshotRef.current = snapshot;
+	const [confirmPlan, setConfirmPlan] = useState<
+		| { readonly kind: "create"; readonly title: string }
+		| { readonly kind: "activate"; readonly id: TreeId; readonly title: string }
+		| null
+	>(null);
+	const [planError, setPlanError] = useState<string | undefined>(undefined);
+	const planAction = useAction(plain);
+
+	useEffect(() => {
+		if (isActiveView) {
+			historySeq.current++;
+			setHistoryState(undefined);
+			return;
+		}
+		const seq = ++historySeq.current;
+		setHistoryState({ id: targetId, loading: true });
+		void readTreeOverlap
+			.current((ctx) => plainRef.current.readTree({ tree: targetId }, ctx))
+			.then((result) => {
+				if (seq !== historySeq.current) return;
+				if (result.kind === "done") {
+					setHistoryState({ id: targetId, loading: false, tree: result.value as TaskTree });
+				} else {
+					setHistoryState({
+						id: targetId,
+						loading: false,
+						error: result.kind === "failed" ? result.error : t("planHistoryError"),
+					});
+				}
+			});
+		return () => {
+			if (historySeq.current === seq) historySeq.current++;
+		};
+	}, [targetId, snapshot.active, historyReload]);
+
+	useEffect(() => {
+		setSelectedTask(null);
+		setDetail(null);
+		setFolded(new Set());
+		setSearch("");
+		setStage("all");
+		setOwner("");
+		setPriority("");
+	}, [targetId]);
+
+	const viewedSummary = snapshot.trees.find((row) => row.id === targetId);
+	const history = historyState?.id === targetId ? historyState : undefined;
+	const historyReady = !isActiveView && history !== undefined && !history.loading && history.tree !== undefined;
+	const tree = isActiveView ? snapshot.tree : historyReady ? history!.tree! : undefined;
+	const viewedTitle = tree?.title ?? viewedSummary?.title ?? "";
+	const activeTitle = snapshot.tree.title || snapshot.trees.find((row) => row.id === snapshot.active)?.title || "";
+	const activeHasUnfinishedWork = snapshot.tree.tasks.some((task) => !task.archived && task.stage !== "done");
+	const historyLoading = !isActiveView && tree === undefined && history?.error === undefined;
+	const historyError = !isActiveView && tree === undefined ? history?.error : undefined;
+
 	useEffect(() => {
 		setNow(Date.now());
-	}, [tree.revision]);
+	}, [tree?.revision, targetId]);
 	useEffect(() => {
 		const timer = setInterval(() => setNow(Date.now()), 30_000);
 		return () => clearInterval(timer);
 	}, []);
 
-	const controlAction = useAction(plain);
+	const runPlan = async (command: PlanCommand, onSuccess: () => void): Promise<void> => {
+		setPlanError(undefined);
+		const result = await planAction.run((ctx) => plainRef.current.plan({ command }, ctx));
+		if (result.kind === "done") {
+			setConfirmPlan(null);
+			onSuccess();
+		} else if (result.kind === "failed") {
+			setConfirmPlan(null);
+			setPlanError(result.error);
+		}
+	};
+
+	const runPlanCreate = (title: string) =>
+		runPlan(
+			{
+				kind: "plan-create",
+				commandId: uuidv7() as CommandId,
+				expectedBoardRevision: snapshotRef.current.boardRevision,
+				title,
+			},
+			() => setSelectedPlanId(null),
+		);
+
+	const runPlanActivate = (id: TreeId) =>
+		runPlan(
+			{
+				kind: "plan-activate",
+				commandId: uuidv7() as CommandId,
+				expectedBoardRevision: snapshotRef.current.boardRevision,
+				tree: id,
+			},
+			() => setSelectedPlanId(null),
+		);
+
+	const requestCreate = (title: string) => {
+		const trimmed = title.trim();
+		if (trimmed === "") return;
+		setPlanError(undefined);
+		if (activeHasUnfinishedWork) {
+			setConfirmPlan({ kind: "create", title: trimmed });
+			return;
+		}
+		void runPlanCreate(trimmed);
+	};
+
+	const requestActivate = (id: TreeId, title: string) => {
+		if (id === snapshot.active) {
+			setSelectedPlanId(null);
+			return;
+		}
+		setPlanError(undefined);
+		if (activeHasUnfinishedWork) {
+			setConfirmPlan({ kind: "activate", id, title });
+			return;
+		}
+		void runPlanActivate(id);
+	};
+
+	const refreshPlanView = () => {
+		setPlanError(undefined);
+		setHistoryReload((value) => value + 1);
+	};
+
+	const header = (
+		<header className={styles.head}>
+			<span aria-hidden="true" className={styles.logo} data-tasks-logo="">
+				<span className={styles.logoBar} />
+				<span className={styles.logoBar} />
+				<span className={styles.logoBar} />
+			</span>
+			<h2 className={styles.title}>{t("brand")}</h2>
+			<PlanPicker
+				activeId={snapshot.active}
+				currentTitle={viewedTitle}
+				onBrowse={(id) => {
+					setPlanError(undefined);
+					setSelectedPlanId(id === snapshot.active ? null : id);
+				}}
+				onRequestCreate={requestCreate}
+				onReturnActive={() => {
+					setPlanError(undefined);
+					setSelectedPlanId(null);
+				}}
+				plans={snapshot.trees}
+				viewedId={targetId}
+			/>
+			<div className={styles.grow} />
+			<Button
+				className={styles.newTaskButton}
+				data-tasks-new-task=""
+				disabled={!isActiveView}
+				hierarchy="primary"
+				iconStart={<AddIcon aria-hidden="true" />}
+				onClick={() => {
+					setSelectedTask(null);
+					setDetail({ kind: "new" });
+				}}
+				type="button"
+			>
+				{t("newTask")}
+			</Button>
+		</header>
+	);
+
+	const historyBanner = isActiveView ? null : (
+		<div className={styles.planHistoryBanner} data-tasks-history-banner="" role="status">
+			<span className={styles.planHistoryText}>{t("planHistoryLabel")}</span>
+			<div className={styles.planHistoryActions}>
+				<Button
+					data-plan-return-active=""
+					density="compact"
+					hierarchy="tertiary"
+					onClick={() => {
+						setPlanError(undefined);
+						setSelectedPlanId(null);
+					}}
+					type="button"
+				>
+					{t("planReturnActive")}
+				</Button>
+				<Button
+					className={styles.planConfirmAct}
+					data-plan-make-active=""
+					density="compact"
+					disabled={planAction.pending}
+					hierarchy="secondary"
+					onClick={() => requestActivate(targetId, viewedTitle)}
+					type="button"
+				>
+					{t("planMakeActive")}
+				</Button>
+			</div>
+		</div>
+	);
+
+	const planErrorBanner =
+		planError === undefined ? null : (
+			<div className={styles.planError} data-plan-error="" role="alert">
+				<div className={styles.planErrorText}>
+					<ErrorLine text={planError} />
+				</div>
+				<Button
+					data-plan-refresh=""
+					density="compact"
+					hierarchy="secondary"
+					onClick={refreshPlanView}
+					type="button"
+				>
+					{t("planRefresh")}
+				</Button>
+			</div>
+		);
+
+	const confirmTitle =
+		confirmPlan === null
+			? ""
+			: confirmPlan.kind === "create"
+				? t("planConfirmCreateTitle", confirmPlan.title)
+				: t("planConfirmSwitchTitle", confirmPlan.title);
+	const confirmText = confirmPlan === null ? "" : t("planConfirmSwitchText", activeTitle, confirmPlan.title);
+	const confirmAct =
+		confirmPlan === null ? "" : confirmPlan.kind === "create" ? t("planCreateSubmit") : t("planConfirmSwitchAct");
+	const confirmBanner =
+		confirmPlan === null ? null : (
+			<div aria-label={confirmTitle} className={styles.planConfirm} data-plan-confirm="" role="alertdialog">
+				<b className={styles.planConfirmTitle}>{confirmTitle}</b>
+				<span className={styles.planConfirmText}>{confirmText}</span>
+				<div className={styles.planConfirmActions}>
+					<Button
+						data-plan-keep-current=""
+						density="compact"
+						disabled={planAction.pending}
+						hierarchy="tertiary"
+						onClick={() => setConfirmPlan(null)}
+						type="button"
+					>
+						{t("planKeepCurrent")}
+					</Button>
+					<Button
+						className={styles.planConfirmAct}
+						data-plan-confirm-act=""
+						density="compact"
+						disabled={planAction.pending}
+						hierarchy="secondary"
+						onClick={() => {
+							if (confirmPlan.kind === "create") void runPlanCreate(confirmPlan.title);
+							else void runPlanActivate(confirmPlan.id);
+						}}
+						type="button"
+					>
+						{confirmAct}
+					</Button>
+				</div>
+			</div>
+		);
+
+	if (tree === undefined) {
+		return (
+			<div className={styles.panel} data-tasks-panel="">
+				{header}
+				{historyBanner}
+				{planErrorBanner}
+				{confirmBanner}
+				<div
+					className={styles.planHistoryState}
+					data-tasks-history-error={historyError !== undefined ? "" : undefined}
+					data-tasks-history-loading={historyLoading ? "" : undefined}
+				>
+					{historyError === undefined ? (
+						<TasksEmpty title={t("planHistoryLoading")} />
+					) : (
+						<>
+							<ErrorLine text={historyError} />
+							<div className={styles.planHistoryActions}>
+								<Button
+									data-plan-retry=""
+									density="compact"
+									hierarchy="secondary"
+									onClick={refreshPlanView}
+									type="button"
+								>
+									{t("planRetry")}
+								</Button>
+							</div>
+						</>
+					)}
+				</div>
+			</div>
+		);
+	}
+
 	const filter: TaskFilter = { ...NO_FILTER, search, stage, owner, priority };
 	const numbers = taskNumbers(tree);
 	const measure = measureTree(tree);
@@ -169,9 +482,9 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		setPriority("");
 	};
 
-	const pendingTreeRequest = tree.controlRequests.find(
-		(request) => request.status === "pending" && request.scope.task === undefined,
-	);
+	const pendingTreeRequest = isActiveView
+		? tree.controlRequests.find((request) => request.status === "pending" && request.scope.task === undefined)
+		: undefined;
 	const hasActive = activeCount > 0;
 	const hasPaused = tree.tasks.some((task) => !task.archived && task.execution === "paused");
 	const requestTreeControl = async (action: "pause" | "resume") => {
@@ -187,7 +500,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const actionError = controlAction.error;
 	const planControlAction: "pause" | "resume" = pendingTreeRequest?.action ?? (hasPaused ? "resume" : "pause");
 	const planControl =
-		pendingTreeRequest === undefined && !hasActive && !hasPaused ? undefined : (
+		!isActiveView || (pendingTreeRequest === undefined && !hasActive && !hasPaused) ? undefined : (
 			<PlanControl
 				action={planControlAction}
 				busy={controlAction.pending}
@@ -206,6 +519,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 					numbers={numbers}
 					onClose={() => setDetail(null)}
 					plain={plain}
+					readOnly={!isActiveView}
 					task={detailTask}
 					tree={tree}
 				/>
@@ -221,32 +535,11 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 
 	return (
 		<div className={styles.panel} data-tasks-panel="">
-			<header className={styles.head}>
-				<span aria-hidden="true" className={styles.logo} data-tasks-logo="">
-					<span className={styles.logoBar} />
-					<span className={styles.logoBar} />
-					<span className={styles.logoBar} />
-				</span>
-				<h2 className={styles.title}>{t("brand")}</h2>
-				<span className={styles.context} data-tasks-context="">
-					{t("sessionContext")}
-				</span>
-				<div className={styles.grow} />
-				<Button
-					className={styles.newTaskButton}
-					data-tasks-new-task=""
-					hierarchy="primary"
-					iconStart={<AddIcon aria-hidden="true" />}
-					onClick={() => {
-						setSelectedTask(null);
-						setDetail({ kind: "new" });
-					}}
-					type="button"
-				>
-					{t("newTask")}
-				</Button>
-			</header>
+			{header}
 			<ProgressBar control={planControl} measure={measure} waiting={waiting} />
+			{historyBanner}
+			{planErrorBanner}
+			{confirmBanner}
 			<div className={styles.tools} data-tasks-toolbar="">
 				<SegmentedControl.Root<View>
 					aria-label={t("viewsLabel")}
@@ -451,6 +744,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				) : view === "kanban" ? (
 					<Kanban
 						numbers={numbers}
+						readOnly={!isActiveView}
 						onOpen={openTask}
 						onSelect={setSelectedTask}
 						plain={plain}

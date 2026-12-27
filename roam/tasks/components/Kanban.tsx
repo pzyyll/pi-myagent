@@ -41,13 +41,14 @@ export type KanbanProps = {
 	readonly selected?: TaskId | null;
 	readonly onSelect?: (task: TaskId) => void;
 	readonly onOpen: (task: TaskId) => void;
+	readonly readOnly?: boolean;
 };
 
 // Keep adjacent lanes together when the board wraps from four columns to two.
 const LANE_PAIRS = [STAGES.slice(0, 2), STAGES.slice(2)];
 
 /** The board: one lane per stage, cards ordered by their sibling order. */
-export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen }: KanbanProps) {
+export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen, readOnly = false }: KanbanProps) {
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
 	const [over, setOver] = useState<TaskStage | null>(null);
@@ -55,6 +56,7 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 	const dropped = useRef<TaskId | null>(null);
 
 	const drop = (stage: TaskStage, id: string | null, clientY: number, lane: HTMLElement) => {
+		if (readOnly) return;
 		const taskId = (id || dropped.current) as TaskId | null;
 		setOver(null);
 		setDragging(null);
@@ -101,12 +103,13 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 									key={stage}
 									onDragLeave={() => setOver((now) => (now === stage ? null : now))}
 									onDragOver={(event) => {
-										if (dragging === null && dropped.current === null) return;
+										if (readOnly || (dragging === null && dropped.current === null)) return;
 										event.preventDefault();
 										setOver(stage);
 									}}
 									onDrop={(event) => {
 										event.preventDefault();
+										if (readOnly) return;
 										drop(
 											stage,
 											event.dataTransfer.getData("text/plain"),
@@ -139,6 +142,7 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 												setOver(null);
 											}}
 											plain={plain}
+											readOnly={readOnly}
 											selected={selected === task.id}
 											task={task}
 											tasks={tasks}
@@ -180,6 +184,7 @@ type TaskCardProps = {
 	readonly tasks: readonly Task[];
 	readonly numbers: ReadonlyMap<TaskId, number>;
 	readonly plain: BoardPlain;
+	readonly readOnly: boolean;
 	readonly selected: boolean;
 	readonly onSelect?: (task: TaskId) => void;
 	readonly onOpen: (task: TaskId) => void;
@@ -227,6 +232,7 @@ function TaskCard({
 	tasks,
 	numbers,
 	plain,
+	readOnly,
 	selected,
 	onSelect,
 	onOpen,
@@ -242,6 +248,7 @@ function TaskCard({
 	const previousStage = stageIndex > 0 ? STAGES[stageIndex - 1] : undefined;
 	const nextStage = stageIndex >= 0 && stageIndex < STAGES.length - 1 ? STAGES[stageIndex + 1] : undefined;
 	const runMove = (input: { readonly stage?: TaskStage; readonly order?: number }) => {
+		if (readOnly) return;
 		const command = {
 			kind: "move",
 			commandId: uuidv7() as CommandId,
@@ -253,7 +260,7 @@ function TaskCard({
 		void action.run((ctx) => plain.execute({ command }, ctx));
 	};
 	const moveUp = () => {
-		if (index <= 0) return;
+		if (readOnly || index <= 0) return;
 		const previous = lane[index - 1]!;
 		const before = lane[index - 2];
 		const order = before === undefined ? Math.max(0, previous.order - 10) : (before.order + previous.order) / 2;
@@ -261,7 +268,7 @@ function TaskCard({
 		runMove({ order });
 	};
 	const moveDown = () => {
-		if (index < 0 || index >= lane.length - 1) return;
+		if (readOnly || index < 0 || index >= lane.length - 1) return;
 		const next = lane[index + 1]!;
 		const after = lane[index + 2];
 		runMove({ order: after === undefined ? next.order + 10 : (next.order + after.order) / 2 });
@@ -282,13 +289,19 @@ function TaskCard({
 			data-task-id={task.id}
 			data-task-stage={task.stage}
 			data-tasks-kanban-card=""
-			draggable={!task.archived}
+			draggable={!task.archived && !readOnly}
 			onClick={(event) => {
 				if ((event.target as HTMLElement).closest("button,a,input,textarea,select") !== null) return;
 				openCard();
 			}}
 			onDragEnd={onDragEnd}
-			onDragStart={(event) => onDragStart(task.id, event)}
+			onDragStart={(event) => {
+				if (readOnly) {
+					event.preventDefault();
+					return;
+				}
+				onDragStart(task.id, event);
+			}}
 		>
 			<div className={styles.cardTop} data-tasks-card-meta="">
 				<span className={styles.meta}>{numberText(number)}</span>
@@ -370,7 +383,7 @@ function TaskCard({
 					<IconButton
 						aria-label={`${t("movePrev")}: ${task.title}`}
 						density="compact"
-						disabled={task.archived || previousStage === undefined || action.pending}
+						disabled={readOnly || task.archived || previousStage === undefined || action.pending}
 						hierarchy="tertiary"
 						onClick={() => previousStage !== undefined && runMove({ stage: previousStage })}
 					>
@@ -379,7 +392,7 @@ function TaskCard({
 					<IconButton
 						aria-label={`${t("moveNext")}: ${task.title}`}
 						density="compact"
-						disabled={task.archived || nextStage === undefined || action.pending}
+						disabled={readOnly || task.archived || nextStage === undefined || action.pending}
 						hierarchy="tertiary"
 						onClick={() => nextStage !== undefined && runMove({ stage: nextStage })}
 					>
@@ -388,7 +401,7 @@ function TaskCard({
 					<IconButton
 						aria-label={`${t("moveUp")}: ${task.title}`}
 						density="compact"
-						disabled={task.archived || index <= 0 || action.pending}
+						disabled={readOnly || task.archived || index <= 0 || action.pending}
 						hierarchy="tertiary"
 						onClick={moveUp}
 					>
@@ -397,7 +410,7 @@ function TaskCard({
 					<IconButton
 						aria-label={`${t("moveDown")}: ${task.title}`}
 						density="compact"
-						disabled={task.archived || index < 0 || index >= lane.length - 1 || action.pending}
+						disabled={readOnly || task.archived || index < 0 || index >= lane.length - 1 || action.pending}
 						hierarchy="tertiary"
 						onClick={moveDown}
 					>

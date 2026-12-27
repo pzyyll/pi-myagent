@@ -49,6 +49,7 @@ export type TaskDetailsProps = {
 	readonly numbers: ReadonlyMap<TaskId, number>;
 	readonly measure?: TreeMeasure;
 	readonly plain: BoardPlain;
+	readonly readOnly?: boolean;
 	readonly onClose: () => void;
 };
 
@@ -91,7 +92,7 @@ function formatShortTime(at: number): string {
 }
 
 /** The embedded secondary detail page for one task or a new one. */
-export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: TaskDetailsProps) {
+export function TaskDetails({ tree, task, numbers, measure, plain, readOnly = false, onClose }: TaskDetailsProps) {
 	const { t } = useMessages(messages);
 	const saveAction = useAction(plain);
 	const commentAction = useAction(plain);
@@ -128,7 +129,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 	const archived = task?.archived === true;
 	const done = stage === "done";
 	const reviewLocked = stage === "review";
-	const editLocked = archived || done;
+	const editLocked = archived || done || readOnly;
 	const error = localError ?? saveAction.error ?? commentAction.error ?? controlAction.error ?? archiveAction.error;
 	const stageOptions = STAGES.map((value) => ({ value, label: stageLabel(value, t) }));
 	const priorityOptions = (["low", "normal", "high"] as const).map((value) => ({
@@ -203,6 +204,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 	};
 
 	const save = async () => {
+		if (readOnly) return;
 		setLocalError(undefined);
 		const nextTitle = title.trim();
 		if (nextTitle === "") {
@@ -280,7 +282,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 	};
 
 	const postComment = async (deliver: boolean) => {
-		if (task === null) return;
+		if (task === null || readOnly) return;
 		setLocalError(undefined);
 		const text = commentText.trim();
 		if (text === "") {
@@ -301,7 +303,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 	};
 
 	const requestControl = async (action: "pause" | "resume") => {
-		if (task === null) return;
+		if (task === null || readOnly) return;
 		setLocalError(undefined);
 		const command = {
 			kind: "request-control",
@@ -315,7 +317,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 	};
 
 	const setArchived = async (next: boolean) => {
-		if (task === null) return;
+		if (task === null || readOnly) return;
 		setLocalError(undefined);
 		const command = {
 			kind: "archive",
@@ -348,6 +350,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 					? displayPercent(doneSteps / steps.length, false)
 					: 0;
 	const showControl =
+		!readOnly &&
 		task !== null &&
 		!archived &&
 		(pendingRequest !== undefined ||
@@ -379,7 +382,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 					<Input
 						aria-label={t("fieldTitle")}
 						className={styles.titleInput}
-						disabled={archived}
+						disabled={archived || readOnly}
 						maxLength={120}
 						onChange={(event) => setTitle(event.currentTarget.value)}
 						placeholder={t("fieldTitle")}
@@ -396,6 +399,11 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 						<span className={`${styles.detailPill} ${styles.pillNegative}`}>{t("blockedBadge")}</span>
 					) : null}
 					{archived ? <span className={styles.detailPill}>{t("archivedBadge")}</span> : null}
+					{readOnly ? (
+						<span className={styles.detailPill} data-detail-readonly="">
+							{t("planHistoryLabel")}
+						</span>
+					) : null}
 					<span className={`${styles.detailPill} ${stagePillTone(stage)}`} data-detail-stage-pill={stage}>
 						<span aria-hidden="true" className={styles.stagePillDot} data-stage={stage} />
 						<span>{stageLabel(stage, t)}</span>
@@ -411,7 +419,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 					<TextArea
 						aria-label={t("fieldNote")}
 						className={styles.cardNoteArea}
-						disabled={archived}
+						disabled={archived || readOnly}
 						maxLength={1500}
 						onValueChange={(value: string) => setNote(value)}
 						rows={3}
@@ -438,7 +446,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<Input
 								aria-label={t("fieldWeight")}
 								className={styles.weightBox}
-								disabled={archived}
+								disabled={archived || readOnly}
 								inputMode="numeric"
 								onChange={(event) => setWeight(event.currentTarget.value)}
 								value={weight}
@@ -451,7 +459,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<span className={styles.metaFieldLabel}>{t("fieldStage")}</span>
 							<SelectMenu
 								className={styles.fieldSelect}
-								disabled={archived}
+								disabled={archived || readOnly}
 								label={t("fieldStage")}
 								onChange={(next) => {
 									setStage(next);
@@ -465,7 +473,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<span className={styles.metaFieldLabel}>{t("fieldPriority")}</span>
 							<SelectMenu
 								className={styles.fieldSelect}
-								disabled={archived}
+								disabled={archived || readOnly}
 								label={t("fieldPriority")}
 								onChange={setPriority}
 								options={priorityOptions}
@@ -477,7 +485,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<Input
 								aria-label={t("fieldOwner")}
 								className={styles.fieldInput}
-								disabled={archived}
+								disabled={archived || readOnly}
 								maxLength={40}
 								onChange={(event) => setOwner(event.currentTarget.value)}
 								placeholder={t("ownerPlaceholder")}
@@ -496,7 +504,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<Switch.Root
 								aria-label={t("fieldRequiresReview")}
 								checked={requiresReview || reviewLocked}
-								disabled={archived || reviewLocked}
+								disabled={archived || reviewLocked || readOnly}
 								onCheckedChange={(next) => {
 									if (!reviewLocked) setRequiresReview(next);
 								}}
@@ -530,7 +538,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 									<Input
 										aria-label={t("fieldBlockReason")}
 										className={styles.blockInput}
-										disabled={editLocked || reviewLocked}
+										disabled={editLocked || reviewLocked || readOnly}
 										maxLength={180}
 										onChange={(event) => setBlockReason(event.currentTarget.value)}
 										placeholder={t("blockReasonPlaceholder")}
@@ -543,7 +551,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 									<Button
 										className={styles.metaBlockButton}
 										density="compact"
-										disabled={done || reviewLocked}
+										disabled={done || reviewLocked || readOnly}
 										hierarchy="secondary"
 										onClick={() => setBlockExpanded(true)}
 										type="button"
@@ -657,7 +665,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<Button
 								className={styles.addStepRow}
 								density="compact"
-								disabled={done}
+								disabled={done || readOnly}
 								hierarchy="tertiary"
 								onClick={() => setSteps((previous) => [...previous, { title: "", done: false }])}
 								type="button"
@@ -677,7 +685,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 							<Button
 								className={styles.detailBlockAction}
 								density="compact"
-								disabled={done}
+								disabled={done || readOnly}
 								hierarchy="tertiary"
 								onClick={() => setEditingEvidence((prev) => !prev)}
 								type="button"
@@ -779,53 +787,55 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 								</div>
 							))}
 						</div>
-						<div className={styles.commentComposer}>
-							<TextArea
-								aria-label={t("commentLabel")}
-								className={styles.commentInput}
-								maxLength={1500}
-								onValueChange={(value: string) => setCommentText(value)}
-								placeholder={t("commentPlaceholder")}
-								rows={2}
-								value={commentText}
-							/>
-							<div className={styles.commentActions}>
-								<Button
-									className={styles.commentOnlyButton}
-									density="compact"
-									disabled={commentAction.pending}
-									hierarchy="secondary"
-									onClick={() => void postComment(false)}
-									type="button"
-								>
-									{t("postOnly")}
-								</Button>
-								<Button
-									className={styles.commentSendButton}
-									density="compact"
-									disabled={commentAction.pending}
-									hierarchy="primary"
-									onClick={() => void postComment(true)}
-									type="button"
-								>
-									<svg
-										aria-hidden="true"
-										className={styles.inlineIcon}
-										fill="none"
-										focusable="false"
-										viewBox="0 0 16 16"
+						{readOnly ? null : (
+							<div className={styles.commentComposer}>
+								<TextArea
+									aria-label={t("commentLabel")}
+									className={styles.commentInput}
+									maxLength={1500}
+									onValueChange={(value: string) => setCommentText(value)}
+									placeholder={t("commentPlaceholder")}
+									rows={2}
+									value={commentText}
+								/>
+								<div className={styles.commentActions}>
+									<Button
+										className={styles.commentOnlyButton}
+										density="compact"
+										disabled={commentAction.pending}
+										hierarchy="secondary"
+										onClick={() => void postComment(false)}
+										type="button"
 									>
-										<path
-											d="M2.5 3.2 13.5 8 2.5 12.8l1.6-4.1L8.5 8 4.1 7.3 2.5 3.2Z"
-											stroke="currentColor"
-											strokeLinejoin="round"
-											strokeWidth="1.3"
-										/>
-									</svg>
-									<span>{t("postAndSend")}</span>
-								</Button>
+										{t("postOnly")}
+									</Button>
+									<Button
+										className={styles.commentSendButton}
+										density="compact"
+										disabled={commentAction.pending}
+										hierarchy="primary"
+										onClick={() => void postComment(true)}
+										type="button"
+									>
+										<svg
+											aria-hidden="true"
+											className={styles.inlineIcon}
+											fill="none"
+											focusable="false"
+											viewBox="0 0 16 16"
+										>
+											<path
+												d="M2.5 3.2 13.5 8 2.5 12.8l1.6-4.1L8.5 8 4.1 7.3 2.5 3.2Z"
+												stroke="currentColor"
+												strokeLinejoin="round"
+												strokeWidth="1.3"
+											/>
+										</svg>
+										<span>{t("postAndSend")}</span>
+									</Button>
+								</div>
 							</div>
-						</div>
+						)}
 					</section>
 				)}
 
@@ -906,7 +916,7 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 				) : null}
 
 				<footer className={styles.formActions} data-detail-actions="">
-					{task === null ? null : (
+					{task === null || readOnly ? null : (
 						<Button
 							className={task.archived ? undefined : styles.archiveButton}
 							density="compact"
@@ -924,18 +934,20 @@ export function TaskDetails({ tree, task, numbers, measure, plain, onClose }: Ta
 						</span>
 					) : null}
 					<div className={styles.grow} />
-					<Button density="compact" hierarchy="tertiary" onClick={requestClose} type="button">
-						{t("cancel")}
+					<Button data-detail-close="" density="compact" hierarchy="tertiary" onClick={requestClose} type="button">
+						{readOnly ? t("close") : t("cancel")}
 					</Button>
-					<Button
-						density="compact"
-						disabled={archived || saveAction.pending}
-						hierarchy="primary"
-						onClick={() => void save()}
-						type="button"
-					>
-						{task === null ? t("createTask") : t("save")}
-					</Button>
+					{readOnly ? null : (
+						<Button
+							density="compact"
+							disabled={archived || saveAction.pending}
+							hierarchy="primary"
+							onClick={() => void save()}
+							type="button"
+						>
+							{task === null ? t("createTask") : t("save")}
+						</Button>
+					)}
 				</footer>
 			</div>
 		</section>

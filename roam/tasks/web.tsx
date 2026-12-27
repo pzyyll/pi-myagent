@@ -33,6 +33,9 @@ export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "below", part: tasksPlugin.id("mini"), component: TasksMini });
 	entryRenderer(self, TaskCommentEntry, TaskCommentBody);
 	for (const [tool, label] of [
+		["plan_list", "cardPlanList"],
+		["plan_create", "cardPlanCreate"],
+		["plan_activate", "cardPlanActivate"],
 		["task_create", "cardCreate"],
 		["task_update", "cardUpdate"],
 		["task_list", "cardList"],
@@ -55,22 +58,32 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 });
 
-/** The progress fields a task tool's answer carries (task_create, task_update, task_list, task_get). */
+/** The progress and plan fields a task or plan tool's answer carries. */
 type TaskCardAnswer = {
 	readonly progress?: { readonly percent?: number; readonly completed?: number; readonly total?: number };
+	readonly plan?: { readonly id?: string; readonly title?: string };
+	readonly active?: string;
+	readonly plans?: readonly {
+		readonly id?: string;
+		readonly title?: string;
+		readonly percent?: number;
+		readonly completed?: number;
+		readonly total?: number;
+		readonly waiting?: number;
+	}[][];
 	readonly tasks?: readonly {
 		readonly title?: string;
 		readonly stage?: string;
 		readonly task?: string;
 		readonly key?: string;
-	}[];
+	}[][];
 	readonly task?: { readonly title?: string; readonly stage?: string };
 };
 
 /**
- * An expandable transcript progress card for a task tool call, through the verified `toolCard` registry: its summary
- * shows the plan's progress and the expansion lists the tasks the answer carried. Nothing outside the call's own
- * answer is read.
+ * An expandable transcript card for a task or plan tool call, through the verified `toolCard` registry: its summary
+ * shows the plan title and progress, and the expansion lists the tasks or plans the answer carried. Nothing outside
+ * the call's own answer is read.
  */
 export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "output"> }) {
 	let answer: TaskCardAnswer | undefined;
@@ -79,8 +92,22 @@ export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "outp
 	} catch {
 		return null;
 	}
-	const progress = answer?.progress;
-	if (progress === undefined || typeof progress.percent !== "number") return null;
+	if (answer === null || typeof answer !== "object") return null;
+	const progress = answer.progress;
+	const planTitle = typeof answer.plan?.title === "string" ? answer.plan.title.trim() : "";
+	const activePlan =
+		Array.isArray(answer.plans) && typeof answer.active === "string"
+			? answer.plans.find((row) => row.id === answer.active)
+			: undefined;
+	const plans = Array.isArray(answer.plans) ? answer.plans : [];
+	let summary: string | undefined;
+	if (progress !== undefined && typeof progress.percent === "number") {
+		const progressText = `${progress.percent}% · ${progress.completed ?? 0}/${progress.total ?? 0}`;
+		summary = planTitle === "" ? progressText : `${planTitle} · ${progressText}`;
+	} else if (planTitle !== "") summary = planTitle;
+	else if (typeof activePlan?.title === "string") summary = activePlan.title;
+	else if (plans.length > 0) summary = `${plans.length} plan${plans.length === 1 ? "" : "s"}`;
+	if (summary === undefined) return null;
 	const lines: string[] = [];
 	if (Array.isArray(answer.tasks)) {
 		for (const row of answer.tasks) {
@@ -93,11 +120,18 @@ export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "outp
 	if (answer.task !== undefined && typeof answer.task === "object" && answer.task !== null) {
 		if (typeof answer.task.title === "string" && answer.task.title !== "") lines.push(answer.task.title);
 	}
+	for (const row of plans) {
+		if (typeof row.title !== "string" || row.title === "") continue;
+		const share = typeof row.percent === "number" ? `${row.percent}% · ${row.completed ?? 0}/${row.total ?? 0}` : "";
+		const waiting = typeof row.waiting === "number" && row.waiting > 0 ? `${row.waiting} waiting` : "";
+		const parts = [row.id === answer.active ? `${row.title} (active)` : row.title, share, waiting].filter(
+			(part) => part !== "",
+		);
+		lines.push(parts.join(" · "));
+	}
 	return (
 		<details className={styles.progressCard} data-tasks-card="">
-			<summary className={styles.progressCardSummary}>
-				{`${progress.percent}% · ${progress.completed ?? 0}/${progress.total ?? 0}`}
-			</summary>
+			<summary className={styles.progressCardSummary}>{summary}</summary>
 			{lines.length > 0 ? (
 				<ul className={styles.progressCardList}>
 					{lines.map((line, index) => (

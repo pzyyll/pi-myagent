@@ -2979,3 +2979,251 @@
 	color: var(--semantic-color-text-secondary);
 	overflow-wrap: anywhere;
 }
+
+/* Plan picker, history banner and plan confirmations */
+.planPicker {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	min-block-size: 0;
+	block-size: auto;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.planPicker:hover {
+	background: color-mix(in oklch, currentColor 8%, transparent);
+	color: var(--semantic-color-text-primary);
+}
+
+.planPicker:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
+	outline-offset: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.planPickerTitle {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.planPickerChevron {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.planTriggerWaiting {
+	flex: none;
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+	font-variant-numeric: tabular-nums;
+}
+
+.planPopup {
+	min-inline-size: min(
+		calc(var(--semantic-dimension-size-max-width-content-small) * 0.72),
+		calc(100vw - var(--semantic-dimension-space-padding-medium) * 2)
+	);
+	max-block-size: 60vh;
+	overflow-y: auto;
+	gap: var(--semantic-dimension-space-padding-medium);
+}
+
+.planList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.planGroupLabel {
+	padding-block-start: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.planOption {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-block-size: 0;
+	block-size: auto;
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	text-align: start;
+}
+
+.planOption:hover {
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.planOption[data-plan-active="true"] {
+	background: color-mix(in oklch, var(--semantic-color-background-fill-primary) 14%, transparent);
+}
+
+.planOption:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-ring));
+}
+
+.planOptionMain {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.planOptionTitle {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.planActiveBadge {
+	flex: none;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-icon-on-primary-fill);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.planOptionMeta {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.planWaitingBadge {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.planAllButton,
+.planNewButton {
+	align-self: flex-start;
+}
+
+.planNewButton {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.planCreateForm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.planFormActions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.planHistoryBanner,
+.planConfirm,
+.planError {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+}
+
+.planConfirm {
+	align-items: stretch;
+	flex-direction: column;
+	border-color: color-mix(in oklch, var(--semantic-color-text-on-secondary-fill-warning) 28%, transparent);
+	background: color-mix(in oklch, var(--semantic-color-text-on-secondary-fill-warning) 10%, transparent);
+}
+
+.planHistoryText,
+.planConfirmText {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.planConfirmTitle {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-typography-ui-label-font-weight);
+}
+
+.planHistoryActions,
+.planConfirmActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.planConfirmActions {
+	justify-content: flex-end;
+}
+
+.planHistoryActions .planConfirmAct,
+.planConfirm .planConfirmAct {
+	color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.planError {
+	align-items: flex-start;
+	border-color: color-mix(in oklch, var(--semantic-color-text-negative) 28%, transparent);
+	background: color-mix(in oklch, var(--semantic-color-text-negative) 8%, transparent);
+	color: var(--semantic-color-text-primary);
+}
+
+.planError .planErrorText {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.planHistoryState {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	align-items: flex-start;
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-large);
+}

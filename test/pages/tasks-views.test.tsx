@@ -68,3 +68,41 @@ it("shows the plan control as one icon toggle before the progress bar", async ()
 	assert.equal(pending.getAttribute("aria-label"), "Pause requested — waiting for the agent");
 	assert.equal(pending.textContent?.trim(), "");
 });
+
+it("shows plan titles on task progress cards and plan list cards", async () => {
+	const page = await componentPage({
+		facets: [{ name: "tasks", facet: tasksWeb }],
+		builtIns: ["things", "transcript", "preferences"],
+	});
+	page.render(
+		<div>
+			<TaskProgressCard
+				call={{
+					output: JSON.stringify({
+						plan: { id: "plan-1", title: "Launch" },
+						progress: { percent: 75, completed: 1, total: 2 },
+						tasks: [{ title: "Build", stage: "done" }],
+					}),
+				}}
+			/>
+			<TaskProgressCard
+				call={{
+					output: JSON.stringify({
+						active: "plan-1",
+						plans: [
+							{ id: "plan-1", title: "Launch", percent: 60, completed: 1, total: 2, waiting: 0 },
+							{ id: "plan-2", title: "Old", percent: 100, completed: 1, total: 1, waiting: 1 },
+						],
+					}),
+				}}
+			/>
+		</div>,
+	);
+	await page.screen.findByText("Launch · 75% · 1/2");
+	const cards = [...document.querySelectorAll("[data-tasks-card]")];
+	assert.equal(cards.length, 2);
+	assert.match(cards[0]?.textContent ?? "", /Launch · 75% · 1\/2/);
+	await page.user.click(cards[1]!.querySelector("summary")!);
+	assert.match(cards[1]?.textContent ?? "", /Launch \(active\) · 60% · 1\/2/);
+	assert.match(cards[1]?.textContent ?? "", /Old · 100% · 1\/1 · 1 waiting/);
+});
