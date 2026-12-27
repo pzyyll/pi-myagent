@@ -15,7 +15,7 @@ import {
 	useAction,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import {
 	type Command,
@@ -47,6 +47,525 @@ export type KanbanProps = {
 // Keep adjacent lanes together when the board wraps from four columns to two.
 const LANE_PAIRS = [STAGES.slice(0, 2), STAGES.slice(2)];
 
+const JUMP_DURATION_MS = 520;
+const NEIGHBOR_DURATION_MS = 340;
+const LANDING_FLASH_MS = 380;
+const LANDING_LEAD_RATIO = 0.78;
+const STAGGER_STEP_MS = 80;
+const MAX_TOTAL_STAGGER_MS = 320;
+const MIN_ARC_LIFT_PX = 28;
+const MAX_ARC_LIFT_PX = 72;
+const ARC_LIFT_RATIO = 0.18;
+const HORIZONTAL_TILT_DEG = 4.5;
+const VERTICAL_TILT_DEG = 3.5;
+const MOTION_EPSILON_PX = 0.5;
+const NEIGHBOR_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+const LIFT_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+type RelativeRect = {
+	readonly left: number;
+	readonly top: number;
+	readonly width: number;
+	readonly height: number;
+};
+
+type BoardSnapshot = {
+	readonly treeId: TaskTree["id"];
+	readonly lastEventSeq: number;
+	readonly stages: Map<TaskId, TaskStage>;
+	readonly rects: Map<TaskId, RelativeRect>;
+};
+
+type ActiveFlight = {
+	readonly taskId: TaskId;
+	readonly ghost: HTMLElement;
+	readonly animation: Animation;
+	readonly cardEl: HTMLElement;
+	landingTimer?: ReturnType<typeof setTimeout>;
+	landingAnimation?: Animation;
+	cancelled: boolean;
+};
+
+function stripCloneInteractivity(clone: HTMLElement): void {
+	clone.removeAttribute("data-task-id");
+	clone.removeAttribute("data-tasks-kanban-card");
+	clone.removeAttribute("data-selected");
+	clone.removeAttribute("id");
+	clone.removeAttribute("draggable");
+	clone.setAttribute("aria-hidden", "true");
+	clone.setAttribute("inert", "");
+	clone.inert = true;
+	for (const node of clone.querySelectorAll<HTMLElement>(
+		"[id], [data-task-id], [data-tasks-kanban-card], [data-selected], [draggable], [tabindex]",
+	)) {
+		node.removeAttribute("id");
+		node.removeAttribute("data-task-id");
+		node.removeAttribute("data-tasks-kanban-card");
+		node.removeAttribute("data-selected");
+		node.removeAttribute("draggable");
+		node.removeAttribute("tabindex");
+	}
+}
+
+function isValidRect(rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): boolean {
+	return (
+		Number.isFinite(rect.left) &&
+		Number.isFinite(rect.top) &&
+		Number.isFinite(rect.width) &&
+		Number.isFinite(rect.height) &&
+		rect.width > 0 &&
+		rect.height > 0
+	);
+}
+
+function prefersReducedMotion(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(prefers-reduced-motion: reduce)").matches
+	);
+}
+
+function isElementVisible(element: HTMLElement): boolean {
+	if (element.getClientRects().length === 0) return false;
+	const style = getComputedStyle(element);
+	return style.display !== "none" && style.visibility !== "hidden";
+}
+
+function maxEventSeqOf(events: TaskTree["events"]): number {
+	let max = 0;
+	for (const event of events) {
+		if (event.seq > max) max = event.seq;
+	}
+	return max;
+}
+
+function isAgentStageTransition(
+	events: TaskTree["events"],
+	sinceSeq: number,
+	taskId: TaskId,
+	toStage: TaskStage,
+): boolean {
+	for (let i = events.length - 1; i >= 0; i--) {
+		const event = events[i]!;
+		if (event.seq <= sinceSeq) break;
+		if (event.kind === "stage" && event.task === taskId && event.to === toStage) {
+			return event.actor.kind === "agent";
+		}
+	}
+	return false;
+}
+
+function readCardElements(board: HTMLElement): Map<TaskId, HTMLElement> {
+	const map = new Map<TaskId, HTMLElement>();
+	for (const element of board.querySelectorAll<HTMLElement>("[data-task-id]")) {
+		const id = element.dataset.taskId as TaskId | undefined;
+		if (id !== undefined) map.set(id, element);
+	}
+	return map;
+}
+
+function captureSnapshot(tree: TaskTree, tasks: readonly Task[], board: HTMLElement): BoardSnapshot {
+	const boardRect = board.getBoundingClientRect();
+	const elements = readCardElements(board);
+	const stages = new Map<TaskId, TaskStage>();
+	const rects = new Map<TaskId, RelativeRect>();
+	for (const task of tasks) {
+		stages.set(task.id, task.stage);
+		const el = elements.get(task.id);
+		if (el === undefined) continue;
+		const r = el.getBoundingClientRect();
+		if (!isValidRect(r)) continue;
+		rects.set(task.id, {
+			left: r.left - boardRect.left,
+			top: r.top - boardRect.top,
+			width: r.width,
+			height: r.height,
+		});
+	}
+	return { treeId: tree.id, lastEventSeq: maxEventSeqOf(tree.events), stages, rects };
+}
+
+function readLiveTransform(element: HTMLElement): { rotateDeg: number; scaleX: number; scaleY: number } {
+	const raw = getComputedStyle(element).transform;
+	if (!raw || raw === "none") return { rotateDeg: 0, scaleX: 1, scaleY: 1 };
+	const m = new DOMMatrixReadOnly(raw);
+	return {
+		rotateDeg: (Math.atan2(m.b, m.a) * 180) / Math.PI,
+		scaleX: Math.hypot(m.a, m.b),
+		scaleY: Math.hypot(m.c, m.d),
+	};
+}
+
+function buildJumpKeyframes(
+	dx: number,
+	dy: number,
+	startScaleX: number,
+	startScaleY: number,
+	startRotateDeg: number,
+	restingShadow: string,
+	liftedShadow: string,
+	midShadow: string,
+): Keyframe[] {
+	const travelX = -dx;
+	const travelY = -dy;
+	const distance = Math.hypot(travelX, travelY);
+	const arcLift = Math.min(MAX_ARC_LIFT_PX, Math.max(MIN_ARC_LIFT_PX, distance * ARC_LIFT_RATIO));
+	const isMostlyVertical = Math.abs(travelX) < 16;
+	const dir = isMostlyVertical ? (travelY >= 0 ? 1 : -1) : travelX >= 0 ? 1 : -1;
+	const tiltDeg = (isMostlyVertical ? VERTICAL_TILT_DEG : HORIZONTAL_TILT_DEG) * dir;
+	return [
+		{
+			offset: 0,
+			transform: `translate(${dx}px, ${dy}px) rotate(${startRotateDeg}deg) scale(${startScaleX}, ${startScaleY})`,
+			boxShadow: restingShadow,
+			easing: LIFT_EASING,
+		},
+		{
+			offset: 0.22,
+			transform: `translate(${dx * 0.72}px, ${dy * 0.72 - arcLift * 0.78}px) rotate(${tiltDeg * 0.92}deg) scale(1.045, 1.045)`,
+			boxShadow: liftedShadow,
+			easing: "ease-out",
+		},
+		{
+			offset: 0.48,
+			transform: `translate(${dx * 0.36}px, ${dy * 0.36 - arcLift}px) rotate(${tiltDeg}deg) scale(1.06, 1.06)`,
+			boxShadow: liftedShadow,
+			easing: "ease-in-out",
+		},
+		{
+			offset: 0.74,
+			transform: `translate(${dx * 0.06}px, ${dy * 0.06 - arcLift * 0.16}px) rotate(${tiltDeg * 0.25}deg) scale(1.025, 1.025)`,
+			boxShadow: midShadow,
+			easing: "ease-in",
+		},
+		{
+			offset: 0.84,
+			transform: "translate(0px, 2px) rotate(0deg) scale(1.03, 0.955)",
+			boxShadow: midShadow,
+			easing: "ease-out",
+		},
+		{
+			offset: 0.93,
+			transform: "translate(0px, -4px) rotate(0deg) scale(0.992, 1.015)",
+			boxShadow: restingShadow,
+			easing: "ease-in-out",
+		},
+		{
+			offset: 1,
+			transform: "translate(0px, 0px) rotate(0deg) scale(1, 1)",
+			boxShadow: restingShadow,
+		},
+	];
+}
+
+function useKanbanJumpMotion(
+	boardRef: React.RefObject<HTMLDivElement | null>,
+	tree: TaskTree,
+	tasks: readonly Task[],
+): void {
+	const previousRef = useRef<BoardSnapshot | null>(null);
+	const overlayRef = useRef<HTMLDivElement | null>(null);
+	const flightsRef = useRef<Map<TaskId, ActiveFlight>>(new Map());
+	const neighborAnimsRef = useRef<Map<TaskId, Animation>>(new Map());
+	const scrollListenerRef = useRef<(() => void) | null>(null);
+
+	const detachScrollListener = () => {
+		if (scrollListenerRef.current !== null && typeof window !== "undefined") {
+			window.removeEventListener("scroll", scrollListenerRef.current, true);
+			scrollListenerRef.current = null;
+		}
+	};
+
+	const syncGhostAnchors = () => {
+		for (const flight of flightsRef.current.values()) {
+			if (flight.cancelled || !flight.ghost.isConnected || !flight.cardEl.isConnected) continue;
+			const rect = flight.cardEl.getBoundingClientRect();
+			if (!isValidRect(rect)) continue;
+			flight.ghost.style.left = `${rect.left}px`;
+			flight.ghost.style.top = `${rect.top}px`;
+		}
+	};
+
+	const ensureScrollListener = () => {
+		if (scrollListenerRef.current !== null || typeof window === "undefined") return;
+		const onScroll = () => syncGhostAnchors();
+		window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+		scrollListenerRef.current = onScroll;
+	};
+
+	const ensureOverlay = (): HTMLDivElement => {
+		if (overlayRef.current !== null && overlayRef.current.isConnected) return overlayRef.current;
+		const layer = document.createElement("div");
+		layer.className = styles.motionLayer!;
+		layer.setAttribute("aria-hidden", "true");
+		layer.setAttribute("data-tasks-kanban-motion-layer", "");
+		document.body.appendChild(layer);
+		overlayRef.current = layer;
+		return layer;
+	};
+
+	const removeOverlayIfEmpty = () => {
+		if (flightsRef.current.size === 0) {
+			detachScrollListener();
+			if (overlayRef.current !== null) {
+				overlayRef.current.remove();
+				overlayRef.current = null;
+			}
+		}
+	};
+
+	const clearFlight = (taskId: TaskId) => {
+		const flight = flightsRef.current.get(taskId);
+		if (flight === undefined) return;
+		flight.cancelled = true;
+		if (flight.landingTimer !== undefined) clearTimeout(flight.landingTimer);
+		flight.landingAnimation?.cancel();
+		flight.animation.cancel();
+		flight.ghost.remove();
+		flight.cardEl.classList.remove(styles.cardInFlight!, styles.cardLanding!);
+		flightsRef.current.delete(taskId);
+		removeOverlayIfEmpty();
+	};
+
+	const cancelAll = () => {
+		for (const taskId of flightsRef.current.keys()) clearFlight(taskId);
+		for (const anim of neighborAnimsRef.current.values()) anim.cancel();
+		neighborAnimsRef.current.clear();
+		detachScrollListener();
+		if (overlayRef.current !== null) {
+			overlayRef.current.remove();
+			overlayRef.current = null;
+		}
+	};
+
+	useLayoutEffect(() => {
+		const board = boardRef.current;
+		if (board === null || typeof document === "undefined") return;
+		const prev = previousRef.current;
+		const nextSnapshot = captureSnapshot(tree, tasks, board);
+
+		if (prev === null || prev.treeId !== tree.id) {
+			cancelAll();
+			previousRef.current = nextSnapshot;
+			return;
+		}
+
+		if (
+			typeof Element.prototype.animate !== "function" ||
+			document.visibilityState === "hidden" ||
+			prefersReducedMotion()
+		) {
+			cancelAll();
+			previousRef.current = nextSnapshot;
+			return;
+		}
+
+		const boardRect = board.getBoundingClientRect();
+		const elements = readCardElements(board);
+		const jumped: Array<{
+			readonly taskId: TaskId;
+			readonly fromStage: TaskStage;
+			readonly toStage: TaskStage;
+			readonly first: RelativeRect;
+			readonly last: DOMRect;
+			readonly cardEl: HTMLElement;
+			readonly retargeted: boolean;
+			readonly startScaleX: number;
+			readonly startScaleY: number;
+			readonly startRotateDeg: number;
+		}> = [];
+
+		for (const task of tasks) {
+			const fromStage = prev.stages.get(task.id);
+			if (fromStage === undefined || fromStage === task.stage) continue;
+			if (!isAgentStageTransition(tree.events, prev.lastEventSeq, task.id, task.stage)) continue;
+			const prevRel = prev.rects.get(task.id);
+			const cardEl = elements.get(task.id);
+			if (prevRel === undefined || cardEl === undefined || !isElementVisible(cardEl)) continue;
+			const last = cardEl.getBoundingClientRect();
+			if (!isValidRect(prevRel) || !isValidRect(last)) continue;
+
+			const active = flightsRef.current.get(task.id);
+			const useLiveGhost = active !== undefined && !active.cancelled && active.ghost.isConnected;
+			const liveRect = useLiveGhost ? active.ghost.getBoundingClientRect() : undefined;
+			if (liveRect !== undefined && isValidRect(liveRect)) {
+				const liveTransform = readLiveTransform(active!.ghost);
+				jumped.push({
+					taskId: task.id,
+					fromStage,
+					toStage: task.stage,
+					first: {
+						left: liveRect.left,
+						top: liveRect.top,
+						width: liveRect.width,
+						height: liveRect.height,
+					},
+					last,
+					cardEl,
+					retargeted: true,
+					startScaleX: liveTransform.scaleX,
+					startScaleY: liveTransform.scaleY,
+					startRotateDeg: liveTransform.rotateDeg,
+				});
+				continue;
+			}
+			jumped.push({
+				taskId: task.id,
+				fromStage,
+				toStage: task.stage,
+				first: {
+					left: boardRect.left + prevRel.left,
+					top: boardRect.top + prevRel.top,
+					width: prevRel.width,
+					height: prevRel.height,
+				},
+				last,
+				cardEl,
+				retargeted: false,
+				startScaleX: prevRel.width / last.width,
+				startScaleY: prevRel.height / last.height,
+				startRotateDeg: 0,
+			});
+		}
+
+		if (jumped.length > 0) {
+			const affectedStages = new Set<TaskStage>();
+			const jumpedIds = new Set<TaskId>();
+			for (const item of jumped) {
+				affectedStages.add(item.fromStage);
+				affectedStages.add(item.toStage);
+				jumpedIds.add(item.taskId);
+			}
+
+			// Animate neighbor cards in affected lanes so vacated and target slots glide smoothly.
+			for (const task of tasks) {
+				if (jumpedIds.has(task.id)) continue;
+				const fromStage = prev.stages.get(task.id);
+				if (fromStage === undefined) continue;
+				if (!affectedStages.has(fromStage) && !affectedStages.has(task.stage)) continue;
+				const prevRel = prev.rects.get(task.id);
+				const el = elements.get(task.id);
+				if (prevRel === undefined || el === undefined || !isElementVisible(el)) continue;
+				const last = el.getBoundingClientRect();
+				if (!isValidRect(prevRel) || !isValidRect(last)) continue;
+				const dx = boardRect.left + prevRel.left - last.left;
+				const dy = boardRect.top + prevRel.top - last.top;
+				if (Math.abs(dx) <= MOTION_EPSILON_PX && Math.abs(dy) <= MOTION_EPSILON_PX) continue;
+				neighborAnimsRef.current.get(task.id)?.cancel();
+				const anim = el.animate(
+					[{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0px, 0px)" }],
+					{ duration: NEIGHBOR_DURATION_MS, easing: NEIGHBOR_EASING },
+				);
+				neighborAnimsRef.current.set(task.id, anim);
+				anim.onfinish = () => {
+					if (neighborAnimsRef.current.get(task.id) === anim) neighborAnimsRef.current.delete(task.id);
+				};
+				anim.oncancel = () => {
+					if (neighborAnimsRef.current.get(task.id) === anim) neighborAnimsRef.current.delete(task.id);
+				};
+			}
+
+			const rootStyles = getComputedStyle(board);
+			const stickyShadow = rootStyles.getPropertyValue("--semantic-shadow-sticky").trim();
+			const popupShadow = rootStyles.getPropertyValue("--semantic-shadow-popup").trim();
+
+			jumped.sort((a, b) => a.first.left - b.first.left || a.first.top - b.first.top);
+			let staggerIndex = 0;
+			for (const item of jumped) {
+				clearFlight(item.taskId);
+				const layer = ensureOverlay();
+				const cardStyles = getComputedStyle(item.cardEl);
+				const existingShadow = cardStyles.boxShadow && cardStyles.boxShadow !== "none" ? cardStyles.boxShadow : "";
+				const baseShadow = existingShadow || stickyShadow || "none";
+				const liftedShadow = [existingShadow, stickyShadow, popupShadow].filter(Boolean).join(", ") || baseShadow;
+				const midShadow = [existingShadow, stickyShadow].filter(Boolean).join(", ") || baseShadow;
+
+				const ghost = item.cardEl.cloneNode(true) as HTMLElement;
+				stripCloneInteractivity(ghost);
+				ghost.classList.add(styles.cardGhost!);
+				ghost.setAttribute("data-tasks-kanban-ghost", item.taskId);
+				ghost.style.left = `${item.last.left}px`;
+				ghost.style.top = `${item.last.top}px`;
+				ghost.style.width = `${item.last.width}px`;
+				ghost.style.height = `${item.last.height}px`;
+				layer.appendChild(ghost);
+
+				const dx = item.first.left + item.first.width / 2 - (item.last.left + item.last.width / 2);
+				const dy = item.first.top + item.first.height / 2 - (item.last.top + item.last.height / 2);
+				const delay = item.retargeted ? 0 : Math.min(staggerIndex++ * STAGGER_STEP_MS, MAX_TOTAL_STAGGER_MS);
+				const keyframes = buildJumpKeyframes(
+					dx,
+					dy,
+					item.startScaleX,
+					item.startScaleY,
+					item.startRotateDeg,
+					baseShadow,
+					liftedShadow,
+					midShadow,
+				);
+
+				item.cardEl.classList.add(styles.cardInFlight!);
+				const animation = ghost.animate(keyframes, {
+					duration: JUMP_DURATION_MS,
+					delay,
+					fill: "both",
+					easing: "linear",
+				});
+				const flight: ActiveFlight = {
+					taskId: item.taskId,
+					ghost,
+					animation,
+					cardEl: item.cardEl,
+					cancelled: false,
+				};
+				flightsRef.current.set(item.taskId, flight);
+				ensureScrollListener();
+
+				flight.landingTimer = setTimeout(() => {
+					if (flight.cancelled || !flight.cardEl.isConnected) return;
+					flight.cardEl.classList.add(styles.cardLanding!);
+					const flash = flight.cardEl.animate(
+						[
+							{ opacity: 0, offset: 0 },
+							{ opacity: 0.92, offset: 0.25 },
+							{ opacity: 0, offset: 1 },
+						],
+						{ pseudoElement: "::after", duration: LANDING_FLASH_MS, easing: "ease-out" },
+					);
+					flight.landingAnimation = flash;
+					flash.onfinish = () => {
+						if (!flight.cancelled) flight.cardEl.classList.remove(styles.cardLanding!);
+						if (flightsRef.current.get(item.taskId) === flight && flight.animation.playState === "finished") {
+							clearFlight(item.taskId);
+						}
+					};
+					flash.oncancel = () => {
+						flight.cardEl.classList.remove(styles.cardLanding!);
+					};
+				}, delay + Math.round(JUMP_DURATION_MS * LANDING_LEAD_RATIO));
+
+				animation.onfinish = () => {
+					if (flight.cancelled) return;
+					flight.ghost.remove();
+					flight.cardEl.classList.remove(styles.cardInFlight!);
+					if (flight.landingAnimation === undefined && flight.landingTimer !== undefined) {
+						return;
+					}
+					if (flight.landingAnimation === undefined || flight.landingAnimation.playState === "finished") {
+						flightsRef.current.delete(item.taskId);
+						removeOverlayIfEmpty();
+					}
+				};
+			}
+		}
+
+		previousRef.current = nextSnapshot;
+	});
+
+	useLayoutEffect(() => () => cancelAll(), []);
+}
+
 /** The board: one lane per stage, cards ordered by their sibling order. */
 export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen, readOnly = false }: KanbanProps) {
 	const { t } = useMessages(messages);
@@ -54,6 +573,8 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 	const [over, setOver] = useState<TaskStage | null>(null);
 	const dropAction = useBoardMove(plain);
 	const dropped = useRef<TaskId | null>(null);
+	const boardRef = useRef<HTMLDivElement | null>(null);
+	useKanbanJumpMotion(boardRef, tree, tasks);
 
 	const drop = (stage: TaskStage, id: string | null, clientY: number, lane: HTMLElement) => {
 		if (readOnly) return;
@@ -90,7 +611,7 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 
 	return (
 		<div className={styles.boardWrap} data-tasks-board="">
-			<div className={styles.board} data-tasks-view="kanban">
+			<div className={styles.board} data-tasks-view="kanban" ref={boardRef}>
 				{LANE_PAIRS.map((pair) => (
 					<div className={styles.lanePair} key={pair[0]}>
 						{pair.map((stage) => {

@@ -1544,6 +1544,65 @@
 	min-inline-size: 0;
 }
 
+.motionLayer {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	z-index: 1000;
+}
+
+.cardGhost {
+	position: fixed;
+	margin: 0;
+	box-sizing: border-box;
+	pointer-events: none;
+	transform-origin: center center;
+	will-change: transform, box-shadow;
+}
+
+.cardInFlight {
+	opacity: 0;
+}
+
+.card[data-task-stage="todo"] {
+	--kanban-landing-color: var(--semantic-color-border-primary);
+}
+
+.card[data-task-stage="in_progress"] {
+	--kanban-landing-color: var(--semantic-color-background-fill-primary);
+}
+
+.card[data-task-stage="review"] {
+	--kanban-landing-color: var(--semantic-color-text-on-secondary-fill-warning);
+}
+
+.card[data-task-stage="done"] {
+	--kanban-landing-color: var(--semantic-color-text-positive);
+}
+
+.cardLanding::after {
+	content: "";
+	position: absolute;
+	inset: calc(-1 * var(--semantic-dimension-border-width-default));
+	border: var(--semantic-dimension-border-width-medium) solid var(--kanban-landing-color);
+	border-radius: inherit;
+	box-shadow: 0 0 0 var(--semantic-dimension-border-width-focus-ring)
+		color-mix(in oklch, var(--kanban-landing-color) 28%, transparent);
+	opacity: 0;
+	pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cardInFlight {
+		opacity: 1;
+	}
+
+	.cardLanding::after {
+		display: none;
+	}
+}
+
 /* List */
 .list {
 	display: flex;
