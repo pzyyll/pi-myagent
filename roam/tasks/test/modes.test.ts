@@ -34,7 +34,15 @@ let h: TestHarness;
 let me: Awaited<ReturnType<typeof owner>>;
 let settingsThing: ThingId;
 
-const TASK_TOOLS = ["task_create", "task_update", "task_list", "task_get"] as const;
+const TASK_TOOLS = [
+	"plan_list",
+	"plan_create",
+	"plan_activate",
+	"task_create",
+	"task_update",
+	"task_list",
+	"task_get",
+] as const;
 
 before(async () => {
 	repository = mirroredRoamRepository(["tasks"]);
@@ -81,7 +89,7 @@ async function setToolMode(toolMode: TaskToolMode): Promise<void> {
 
 type ModeTool = { readonly name: string; readonly direct?: boolean };
 
-/** The four task tools in the harness's HarnessPlugins registry value, with their direct flag. */
+/** The task and plan tools in the harness's HarnessPlugins registry value, with their direct flag. */
 function taskToolsIn(plugins: ReadonlyMap<string, { readonly value: Extension }>): readonly ModeTool[] {
 	return [...plugins.values()]
 		.flatMap((entry) => entry.value.tools ?? [])
@@ -133,8 +141,16 @@ async function askTool(name: string, args: Record<string, unknown>): Promise<Res
 	return result;
 }
 
+/** The JSON a Code Mode script returned, after the harness's progress wrapper. */
+function codeJson(result: Result): unknown {
+	const marker = "Output:\n";
+	const at = result.text.indexOf(marker);
+	assert.ok(at >= 0, result.text);
+	return JSON.parse(result.text.slice(at + marker.length));
+}
+
 describe("task tool modes", () => {
-	it("offers direct tools by default and switches the four tools behind Code Mode when selected", async () => {
+	it("offers direct tools by default and switches all task and plan tools behind Code Mode when selected", async () => {
 		await waitForTools(true);
 		const made = await askTool("task_create", { tasks: [{ title: "Direct first" }] });
 		assert.equal(made.isError, false, made.text);
@@ -152,7 +168,7 @@ describe("task tool modes", () => {
 		const discovered = await askTool("codemode", { code: 'return api("myroam__tasks__agent");' });
 		assert.equal(discovered.isError, false, discovered.text);
 		assert.match(discovered.text, /tools\.task_create/);
-		assert.match(discovered.text, /Use tools\.task_create/);
+		assert.match(discovered.text, /Use tools\.plan_list.*tools\.task_create/);
 		for (const name of ["task_update", "task_get"]) {
 			const info = await askTool("codemode", { code: `return api("${name}");` });
 			assert.equal(info.isError, false, info.text);
@@ -164,6 +180,33 @@ describe("task tool modes", () => {
 		assert.equal(direct.isError, true);
 		assert.match(direct.text, /codemode script/i);
 		assert.equal(taskToolsIn((await h.host.registry(HarnessPlugins, context)).value).length, TASK_TOOLS.length);
+
+		const beforePlans = codeJson(await askTool("codemode", { code: "return await tools.plan_list({});" })) as {
+			active: string;
+			revision: number;
+			plans: { id: string }[];
+		};
+		assert.ok(beforePlans.plans.some((plan) => plan.id === beforePlans.active));
+		const codeCreated = await askTool("codemode", {
+			code: `return await tools.plan_create({ title: "Code plan", expectedRevision: ${beforePlans.revision} });`,
+		});
+		assert.equal(codeCreated.isError, false, codeCreated.text);
+		const codePlan = codeJson(codeCreated) as { active: string; plan: { id: string; title: string } };
+		assert.equal(codePlan.active, codePlan.plan.id);
+		assert.equal(codePlan.plan.title, "Code plan");
+		const codeTask = await askTool("codemode", {
+			code: 'return await tools.task_create({ tasks: [{ title: "Code plan task" }] });',
+		});
+		assert.equal(codeTask.isError, false, codeTask.text);
+		assert.match(codeTask.text, /Code plan/);
+		const afterCodeTask = codeJson(await askTool("codemode", { code: "return await tools.plan_list({});" })) as {
+			revision: number;
+		};
+		const restored = await askTool("codemode", {
+			code: `return await tools.plan_activate({ tree: "${beforePlans.active}", expectedRevision: ${afterCodeTask.revision} });`,
+		});
+		assert.equal(restored.isError, false, restored.text);
+		assert.equal((codeJson(restored) as { active: string }).active, "main");
 	});
 
 	it("falls back to direct tools while Code Mode is off, and returns to Code Mode when it is on again", async () => {
@@ -219,9 +262,20 @@ describe("task tool mode helpers", () => {
 			readSnapshot: async () => ({
 				session: "session" as never,
 				active: "main" as never,
-				trees: [{ id: "main" as never, title: "Plan" }],
+				trees: [
+					{
+						id: "main" as never,
+						title: "Plan",
+						percent: 0,
+						completed: 0,
+						total: 0,
+						waiting: 0,
+						lastUsed: 0 as never,
+					},
+				],
 				tree: tree as never,
 				revision: 0,
+				boardRevision: 0,
 			}),
 			execute: async () => {
 				throw new Error("not called");
@@ -231,7 +285,7 @@ describe("task tool mode helpers", () => {
 		const directOf = (extension: Extension): readonly (boolean | undefined)[] =>
 			(extension.tools ?? []).map((tool) => (tool as unknown as ModeTool).direct);
 		assert.ok(
-			directOf(worker.extension).length === 4 && directOf(worker.extension).every((direct) => direct === true),
+			directOf(worker.extension).length === 7 && directOf(worker.extension).every((direct) => direct === true),
 		);
 		assert.ok(directOf(worker.extensionFor("codemode")).every((direct) => direct !== true));
 		const directSection = await worker.extension.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);

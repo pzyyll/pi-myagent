@@ -10,6 +10,7 @@ import {
 	type Ctx,
 	defineFacet,
 	deny,
+	type EpochMs,
 	EpochMs as EpochMsSchema,
 	epochNow,
 	forbidden,
@@ -41,17 +42,27 @@ import {
 	type CommandOutcome,
 	CommandOutcome as CommandOutcomeSchema,
 	type DeliveryOutcome,
+	type PlanCommand,
+	PlanCommand as PlanCommandSchema,
+	type PlanCommandOutcome,
+	PlanCommandOutcome as PlanCommandOutcomeSchema,
+	type PlanCommandReceipt,
+	PLAN_RECEIPTS_MAX,
 	DEFAULT_PLANNING,
 	DEFAULT_TOOL_MODE,
 	defaultSettings,
 	emptyBoard,
 	emptyTree,
+	DEFAULT_TREE_TITLE,
 	REMINDER_INTERVAL_DEFAULT,
 	type SessionBoard,
 	SessionBoard as SessionBoardSchema,
 	type TaskCommentEntryData,
 	TaskCommentEntry,
 	TaskSettings,
+	TaskTree as TaskTreeSchema,
+	type TaskTree,
+	type TreeId,
 	TasksBoard,
 	TasksSettingsKind,
 	TreeId as TreeIdSchema,
@@ -59,13 +70,13 @@ import {
 } from "./contract.ts";
 import { errorMessage, type TaskErrorKey } from "./messages.ts";
 import { applyCommand } from "./domain/transitions.ts";
-import { TaskError } from "./domain/task.ts";
+import { fail, TaskError } from "./domain/task.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 /** One persisted document per session: its active tree and every plan by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 4,
+	version: 5,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -75,31 +86,46 @@ export const Boards = tasksPlugin.document("boards", {
 
 /**
  * Versions 1 and 2 stored each plan's settings on its tree (`settings`): version 1 had no tool mode. The settings
- * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here. Version 4 makes
- * Review imply a person's sign-off, so persisted Review tasks without `requiresReview` get the requirement.
+ * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here. Version 4 made
+ * Review imply a person's sign-off, so older persisted Review tasks without `requiresReview` get the requirement.
+ * Version 5 adds the board revision, plan use times and plan-command receipts; legacy recency falls back to the
+ * latest task update, or zero for an empty or never-updated plan.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
-	if (from !== 1 && from !== 2 && from !== 3)
+	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
 		readonly active: string;
 		readonly trees: Record<string, Record<string, unknown>>;
 	};
+	const usedAt: Record<string, EpochMs> = {};
 	const trees = Object.fromEntries(
 		Object.entries(board.trees).map(([id, tree]) => {
 			const copy = { ...tree };
-			if (from !== 3) delete copy.settings;
+			delete copy.settings;
 			if (Array.isArray(copy.tasks)) {
-				copy.tasks = copy.tasks.map((task) => {
-					if (task === null || typeof task !== "object") return task;
-					const row = task as Record<string, unknown>;
-					return row.stage === "review" && row.requiresReview !== true ? { ...row, requiresReview: true } : row;
-				});
+				const rows = copy.tasks as unknown[];
+				if (from !== 4) {
+					copy.tasks = rows.map((task) => {
+						if (task === null || typeof task !== "object") return task;
+						const row = task as Record<string, unknown>;
+						return row.stage === "review" && row.requiresReview !== true ? { ...row, requiresReview: true } : row;
+					});
+				}
+				let latest = 0;
+				for (const task of rows) {
+					if (task === null || typeof task !== "object") continue;
+					const updated = (task as { updatedAt?: unknown }).updatedAt;
+					if (typeof updated === "number" && Number.isFinite(updated)) latest = Math.max(latest, updated);
+				}
+				usedAt[id] = latest as EpochMs;
+			} else {
+				usedAt[id] = 0 as EpochMs;
 			}
 			return [id, copy];
 		}),
 	);
-	return { active: board.active, trees } as unknown as SessionBoard;
+	return { active: board.active, trees, revision: 0, usedAt, planReceipts: [] } as unknown as SessionBoard;
 }
 
 /**
@@ -130,7 +156,7 @@ export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		board: keyed(SessionBoardSchema),
@@ -143,9 +169,147 @@ const TasksStore = tasksPlugin.local("store", {
 			}),
 			CommandOutcomeSchema,
 		),
+		plan: method(
+			obj({
+				session: SessionIdSchema,
+				actor: ActorSchema,
+				now: EpochMsSchema,
+				command: PlanCommandSchema,
+			}),
+			PlanCommandOutcomeSchema,
+		),
+		readTree: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), TaskTreeSchema),
 		revision: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), int({ min: 0 })),
 	},
 });
+
+/** The next plan-use timestamp for this board: `now`, kept strictly after earlier use times for stable recency. */
+function nextUseTime(board: Pick<SessionBoard, "usedAt">, now: EpochMs): EpochMs {
+	let latest = 0;
+	for (const value of Object.values(board.usedAt)) latest = Math.max(latest, value);
+	return Math.max(now, latest + 1) as EpochMs;
+}
+
+/** Applies one plan command to a plain board copy; never mutates `board`. */
+export function applyPlanCommand(
+	board: SessionBoard,
+	command: PlanCommand,
+	meta: { readonly now: EpochMs; readonly newId: () => string },
+): { readonly board: SessionBoard; readonly outcome: PlanCommandOutcome } {
+	const title = command.kind === "plan-create" ? command.title.trim() : undefined;
+	const existing = board.planReceipts.find((receipt) => receipt.command === command.commandId);
+	if (existing !== undefined) {
+		const same =
+			existing.action === "create"
+				? command.kind === "plan-create" && existing.title === title
+				: command.kind === "plan-activate" && existing.tree === command.tree;
+		if (!same)
+			fail("invalid", "planCommandConflict", "myroam.tasks: this plan command id was used for another request");
+		return {
+			board,
+			outcome: {
+				tree: existing.tree,
+				revision: existing.revision,
+				result: {
+					kind: existing.action === "create" ? "created" : "activated",
+					tree: existing.tree,
+					title: existing.title ?? board.trees[existing.tree]?.title ?? DEFAULT_TREE_TITLE,
+				},
+				duplicate: true,
+			},
+		};
+	}
+	if (command.expectedBoardRevision !== board.revision)
+		fail(
+			"stale",
+			"staleRevision",
+			`myroam.tasks: board revision ${command.expectedBoardRevision} is stale; the board is at ${board.revision}`,
+		);
+	if (command.kind === "plan-create") {
+		if (title === undefined || title === "")
+			fail("invalid", "planTitleRequired", "myroam.tasks: a task plan needs a title");
+		if (title.length > 200) fail("invalid", "invalidCommand", "myroam.tasks: a plan title is too long");
+		const activeTree = board.trees[board.active];
+		if (activeTree?.controlRequests.some((request) => request.status === "pending"))
+			fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching plans");
+		const id = meta.newId() as TreeId;
+		if (Object.hasOwn(board.trees, id)) fail("invalid", "invalidCommand", "myroam.tasks: duplicate plan id");
+		const created = { ...emptyTree(id), title };
+		const revision = board.revision + 1;
+		const used = nextUseTime(board, meta.now);
+		const receipt: PlanCommandReceipt = {
+			command: command.commandId,
+			revision,
+			at: meta.now,
+			action: "create",
+			tree: id,
+			title,
+		};
+		const next: SessionBoard = {
+			...board,
+			active: id,
+			trees: { ...board.trees, [id]: created },
+			revision,
+			usedAt: { ...board.usedAt, [id]: used },
+			planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
+		};
+		return {
+			board: next,
+			outcome: { tree: id, revision, result: { kind: "created", tree: id, title } },
+		};
+	}
+	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown plan command");
+	if (command.tree === board.active) {
+		const titleNow = board.trees[command.tree]?.title ?? DEFAULT_TREE_TITLE;
+		const receipt: PlanCommandReceipt = {
+			command: command.commandId,
+			revision: board.revision,
+			at: meta.now,
+			action: "activate",
+			tree: command.tree,
+			title: titleNow,
+		};
+		return {
+			board: {
+				...board,
+				planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
+			},
+			outcome: {
+				tree: command.tree,
+				revision: board.revision,
+				result: { kind: "activated", tree: command.tree, title: titleNow },
+			},
+		};
+	}
+	const target = board.trees[command.tree];
+	if (target === undefined) fail("not-found", "planNotFound", `myroam.tasks: plan ${command.tree} does not exist`);
+	if (
+		board.trees[board.active]?.controlRequests.some((request) => request.status === "pending") ||
+		target.controlRequests.some((request) => request.status === "pending")
+	)
+		fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching plans");
+	const revision = board.revision + 1;
+	const used = nextUseTime(board, meta.now);
+	const receipt: PlanCommandReceipt = {
+		command: command.commandId,
+		revision,
+		at: meta.now,
+		action: "activate",
+		tree: target.id,
+		title: target.title,
+	};
+	const next: SessionBoard = {
+		...board,
+		active: target.id,
+		revision,
+		usedAt: { ...board.usedAt, [target.id]: used },
+		planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
+	};
+	return {
+		board: next,
+		outcome: { tree: target.id, revision, result: { kind: "activated", tree: target.id, title: target.title } },
+	};
+}
 
 export default defineFacet((host) => {
 	thingServer(host, TasksSettingsKind, {
@@ -196,6 +360,18 @@ export default defineFacet((host) => {
 					(draft) => {
 						// A plain copy of the stored board: the domain rules run on plain JSON and never on a draft proxy.
 						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
+						if (
+							actor.kind !== "plugin" &&
+							Object.hasOwn(current.trees, command.tree) &&
+							command.tree !== current.active
+						)
+							throw toChordError(
+								new TaskError(
+									"invalid",
+									"planNotActive",
+									`myroam.tasks: plan ${command.tree} is not active; switch to it first`,
+								),
+							);
 						if (!Object.hasOwn(current.trees, command.tree)) {
 							current.trees[command.tree] = emptyTree(command.tree);
 							if (Object.keys(current.trees).length === 1) current.active = command.tree;
@@ -226,6 +402,39 @@ export default defineFacet((host) => {
 				);
 				return outcome;
 			},
+			plan: async ({ session, now, command }, ctx): Promise<PlanCommandOutcome> => {
+				return boards.change(
+					session,
+					(draft) => {
+						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
+						let applied;
+						try {
+							applied = applyPlanCommand(current, command, { now, newId: () => uuidv7() });
+						} catch (error) {
+							throw toChordError(error);
+						}
+						if (applied.board !== current) {
+							draft.active = applied.board.active;
+							draft.trees = applied.board.trees;
+							draft.revision = applied.board.revision;
+							draft.usedAt = applied.board.usedAt;
+							draft.planReceipts = applied.board.planReceipts;
+						}
+						return applied.outcome;
+					},
+					ctx,
+				);
+			},
+			readTree: async ({ session, tree }, ctx): Promise<TaskTree> => {
+				const board = await boards.get(session, ctx);
+				const found = board?.trees[tree];
+				if (found === undefined) {
+					throw invalid("args", `myroam.tasks: plan ${tree} does not exist`, {
+						message: errorMessage("planNotFound"),
+					});
+				}
+				return found as TaskTree;
+			},
 			revision: async ({ session, tree }, ctx) => {
 				const board = await boards.get(session, ctx);
 				return board?.trees[tree]?.revision ?? 0;
@@ -242,6 +451,8 @@ export default defineFacet((host) => {
 			return {
 				snapshot: self.derive([board], ([value]) => snapshotOf(session, value as SessionBoard)),
 				execute: (args, ctx) => executeBoard(runtime.value, session, store, args.command, ctx),
+				plan: (args, ctx) => executePlan(session, store, args.command, ctx),
+				readTree: (args, ctx) => store.readTree({ session, tree: args.tree }, ctx) as Promise<TaskTree>,
 			};
 		},
 		{ admit },
@@ -288,7 +499,11 @@ function toChordError(error: unknown): unknown {
 const WRITE_TICKS = new Set(["send", "stop", "archive", "configure"]);
 
 /** Refuses task, review, control and settings writes from a viewer; discussion comments keep their own delivery check. */
-async function assertCanWrite(session: SessionId, command: Command, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+async function assertCanWrite(
+	session: SessionId,
+	command: Command | PlanCommand,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
 	const principal = ctx.principal;
 	if (principal?.kind !== "person" || command.kind === "comment") return;
 	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
@@ -405,6 +620,17 @@ async function executeBoard(
 		}
 	}
 	return { ...outcome, revision, delivery };
+}
+
+/** Checks write permission and applies one plan command atomically on the board. */
+async function executePlan(
+	session: SessionId,
+	store: Reference<typeof TasksStore>,
+	command: PlanCommand,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<PlanCommandOutcome> {
+	await assertCanWrite(session, command, ctx);
+	return store.plan({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
 }
 
 /**

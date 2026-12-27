@@ -14,6 +14,7 @@ import {
 	contribute,
 	defineFacet,
 	described,
+	type EpochMs,
 	EpochMs as EpochMsSchema,
 	int,
 	isChordError,
@@ -64,9 +65,14 @@ import {
 	ControlRequest,
 	defaultSettings,
 	ExecutionState,
+	type PlanCommand,
+	type PlanCommandOutcome,
 	type PlanningMode,
 	type Task,
 	Task as TaskSchema,
+	type TaskTree,
+	type TreeId,
+	type TreeSummary,
 	TaskComment as TaskCommentSchema,
 	TaskEvent as TaskEventSchema,
 	TaskId,
@@ -101,6 +107,12 @@ const PROGRESS_GUIDANCE =
 	"Track progress on the task board. Mark work in progress when started, update the plan as work changes, and complete tasks with evidence. Check off each completed step as work finishes and review the plan before ending your turn.";
 
 /** What the planner is told about the session's planning mode. English: prompts are never translated. */
+const GOAL_GUIDANCE = [
+	"Use task plans for work goals. Reuse the active plan for related additions, fixes and follow-up validation, even after it is complete. On first use, name the first real plan for the goal.",
+	"For an independent goal, create a new plan without archiving old work. If old work remains, switch plans only on clear intent to change goals; ask when ambiguous. Resume a named earlier goal by ID. Clarify duplicate titles.",
+	"Do not create plans for questions or analysis alone. Neither 100% completion nor a new turn triggers a switch.",
+].join(" ");
+
 export function planningGuidance(mode: PlanningMode): string {
 	switch (mode) {
 		case "auto":
@@ -108,10 +120,11 @@ export function planningGuidance(mode: PlanningMode): string {
 				"For work with multiple distinct steps, create or reuse a task plan before starting substantive work.",
 				"This includes multi-file changes, investigations followed by fixes, implementation with verification, and requests with multiple deliverables.",
 				PROGRESS_GUIDANCE,
+				GOAL_GUIDANCE,
 				"Skip planning only for simple, single-step requests.",
 			].join("\n\n");
 		case "always":
-			return `Create or reuse a task plan before starting every request, including single-step work.\n\n${PROGRESS_GUIDANCE}`;
+			return `Create or reuse a task plan before starting every request, including single-step work.\n\n${PROGRESS_GUIDANCE}\n\n${GOAL_GUIDANCE}`;
 	}
 }
 
@@ -169,35 +182,52 @@ export function reminderStep(state: ReminderStatus, input: ReminderInput): Remin
 	return { next: { iterations, queued: false }, deliver: false, count: iterations };
 }
 
-/** Reminder state per conversation in one worker. */
+/** Reminder state per conversation and active plan tree in one worker. */
 export type ReminderKey = string | number;
 
-export class ReminderTracker {
-	readonly #states = new Map<ReminderKey, ReminderStatus>();
+type ScopedReminder = { readonly tree?: string; readonly status: ReminderStatus };
 
-	/** One model request in conversation `conversation`. */
-	step(conversation: ReminderKey, active: boolean, interval: number): ReminderDecision {
-		const current = this.#states.get(conversation) ?? INITIAL_REMINDER;
-		const decision = reminderStep(current, { active, interval });
+export class ReminderTracker {
+	readonly #states = new Map<ReminderKey, ScopedReminder>();
+
+	/** One model request in conversation `conversation` for active plan `tree`. */
+	step(conversation: ReminderKey, active: boolean, interval: number, tree?: string): ReminderDecision {
+		let current = this.#states.get(conversation);
+		if (current !== undefined && tree !== undefined && current.tree !== undefined && current.tree !== tree) {
+			// A different plan is active: discard the old plan's counter and any queued reminder.
+			this.#states.delete(conversation);
+			current = undefined;
+		}
+		const decision = reminderStep(current?.status ?? INITIAL_REMINDER, { active, interval });
 		if (decision.next.iterations === 0 && !decision.next.queued) this.#states.delete(conversation);
-		else this.#states.set(conversation, decision.next);
+		else {
+			const scope = tree ?? current?.tree;
+			this.#states.set(conversation, { status: decision.next, ...(scope === undefined ? {} : { tree: scope }) });
+		}
 		return decision;
 	}
 
-	/** A successful task update resets the counter and drops a queued reminder. */
-	reset(conversation: ReminderKey): void {
+	/** A successful task update resets the counter and drops a queued reminder for that plan (or any plan without `tree`). */
+	reset(conversation: ReminderKey, tree?: string): void {
+		const current = this.#states.get(conversation);
+		if (tree !== undefined && current?.tree !== undefined && current.tree !== tree) return;
 		this.#states.delete(conversation);
 	}
 
 	/** A new turn clears an uncounted reminder counter; a queued reminder survives for the next active request. */
-	turnEnded(conversation: ReminderKey): void {
-		const state = this.#states.get(conversation);
-		if (state?.queued !== true) this.#states.delete(conversation);
+	turnEnded(conversation: ReminderKey, tree?: string): void {
+		const current = this.#states.get(conversation);
+		if (current === undefined) return;
+		if (tree !== undefined && current.tree !== undefined && current.tree !== tree) return;
+		if (current.status.queued !== true) this.#states.delete(conversation);
 	}
 
-	/** The counter for `conversation`, for tests. */
-	stateOf(conversation: ReminderKey): ReminderStatus {
-		return this.#states.get(conversation) ?? INITIAL_REMINDER;
+	/** The counter for `conversation` on `tree` (or the newest tree when omitted), for tests. */
+	stateOf(conversation: ReminderKey, tree?: string): ReminderStatus {
+		const current = this.#states.get(conversation);
+		if (current === undefined) return INITIAL_REMINDER;
+		if (tree !== undefined && current.tree !== undefined && current.tree !== tree) return INITIAL_REMINDER;
+		return current.status;
 	}
 }
 
@@ -222,27 +252,54 @@ const TASK_LIST_ROW = obj({
 type TaskListRow = Static<typeof TASK_LIST_ROW>;
 
 const TASK_PROGRESS_ANSWER = obj({ percent: num(), completed: int({ min: 0 }), total: int({ min: 0 }) });
+const PLAN_REF_ANSWER = obj({ id: TreeIdSchema, title: str() });
+const PLAN_SUMMARY_ANSWER = obj({
+	id: TreeIdSchema,
+	title: str(),
+	percent: num({ min: 0, max: 100 }),
+	completed: int({ min: 0 }),
+	total: int({ min: 0 }),
+	waiting: int({ min: 0 }),
+	lastUsed: EpochMsSchema,
+});
+const PLAN_LIST_ANSWER = obj({
+	active: TreeIdSchema,
+	revision: int({ min: 0 }),
+	boardRevision: int({ min: 0 }),
+	plans: arr(PLAN_SUMMARY_ANSWER, { max: 100 }),
+});
+const PLAN_CHANGE_ANSWER = obj({
+	active: TreeIdSchema,
+	revision: int({ min: 0 }),
+	boardRevision: int({ min: 0 }),
+	plan: PLAN_SUMMARY_ANSWER,
+	duplicate: opt(bool()),
+});
 
 const TASK_CREATE_ANSWER = obj({
 	tree: TreeIdSchema,
+	plan: PLAN_REF_ANSWER,
 	revision: int({ min: 0 }),
 	tasks: arr(obj({ task: TaskId, key: opt(str()) }), { max: 100 }),
 	progress: TASK_PROGRESS_ANSWER,
 });
 const TASK_UPDATE_ANSWER = obj({
 	tree: TreeIdSchema,
+	plan: PLAN_REF_ANSWER,
 	revision: int({ min: 0 }),
 	task: TaskId,
 	progress: TASK_PROGRESS_ANSWER,
 });
 const TASK_LIST_ANSWER = obj({
 	tree: TreeIdSchema,
+	plan: PLAN_REF_ANSWER,
 	revision: int({ min: 0 }),
 	progress: obj({ percent: num(), completed: int({ min: 0 }), total: int({ min: 0 }) }),
 	tasks: arr(TASK_LIST_ROW),
 });
 const TASK_GET_ANSWER = obj({
 	tree: TreeIdSchema,
+	plan: PLAN_REF_ANSWER,
 	revision: int({ min: 0 }),
 	task: TaskSchema,
 	progress: obj({ progress: num(), percent: num() }),
@@ -256,7 +313,9 @@ const TASK_GET_ANSWER = obj({
 export type TaskWorkerDeps = {
 	readonly session: SessionId;
 	readonly readSnapshot: (context: Context) => Promise<TasksSnapshot>;
+	readonly readTree?: (tree: TreeId, context: Context) => Promise<TaskTree>;
 	readonly execute: (command: Command, context: Context) => Promise<CommandOutcome>;
+	readonly executePlan?: (command: PlanCommand, context: Context) => Promise<PlanCommandOutcome>;
 	/** The global tasks settings thing's values now (defaults when none applies). */
 	readonly readSettings: () => TaskSettings;
 	/** Whether `conversationId` is the session's actual main conversation (`SessionSettings.main`), never a guessed owner. */
@@ -357,7 +416,7 @@ function progressMessages(messages: readonly Message[]): readonly Message[] {
 /** The tasks worker over `deps`: its four tools, prompt sections, request hook and turn-end hook. */
 export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	const reminders = new ReminderTracker();
-	let queuedControlNotice = "";
+	let queuedControlNotice: { readonly tree: string; readonly text: string } | undefined;
 	const NOT_MAIN = "myroam.tasks: the task plan belongs to the session's main conversation";
 
 	function mainOnly(conversationId: ReminderKey): string | undefined {
@@ -371,31 +430,58 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		| {
 				readonly ok: true;
 				readonly outcome: CommandOutcome;
+				readonly plan: { readonly id: TreeId; readonly title: string };
 				readonly progress: { percent: number; completed: number; total: number };
 		  }
 		| { readonly ok: false; readonly message: string }
 	> {
 		try {
 			const snapshot = await deps.readSnapshot(context);
+			const observed = snapshot.tree;
 			const command = {
 				...input,
 				commandId: uuidv7() as CommandId,
-				tree: snapshot.tree.id,
-				expectedRevision: snapshot.tree.revision,
+				tree: observed.id,
+				expectedRevision: observed.revision,
 			} as Command;
 			const outcome = await deps.execute(command, context);
-			let latest = snapshot;
+			let tree = observed;
 			try {
-				latest = await deps.readSnapshot(context);
+				if (deps.readTree !== undefined) tree = await deps.readTree(observed.id, context);
+				else {
+					const latest = await deps.readSnapshot(context);
+					if (latest.tree.id === observed.id) tree = latest.tree;
+				}
 			} catch {
-				// The write succeeded; the old snapshot's progress is still a sane summary for the card.
+				// The write succeeded; the observed tree is still the only plan this answer may describe.
 			}
-			const measure = measureTree(latest.tree);
+			const measure = measureTree(tree);
 			return {
 				ok: true,
 				outcome,
+				plan: { id: observed.id, title: tree.title },
 				progress: { percent: measure.percent, completed: measure.completed, total: measure.total },
 			};
+		} catch (error) {
+			return { ok: false, message: errorText(error) };
+		}
+	}
+
+	function planSummary(snapshot: TasksSnapshot, id: TreeId, title: string): TreeSummary {
+		const found = snapshot.trees.find((row) => row.id === id);
+		if (found !== undefined) return found;
+		return { id, title, percent: 0, completed: 0, total: 0, waiting: 0, lastUsed: 0 as EpochMs };
+	}
+
+	async function runPlanCommand(
+		command: PlanCommand,
+		context: Context,
+	): Promise<
+		{ readonly ok: true; readonly outcome: PlanCommandOutcome } | { readonly ok: false; readonly message: string }
+	> {
+		if (deps.executePlan === undefined) return { ok: false, message: "myroam.tasks: plan commands are unavailable" };
+		try {
+			return { ok: true, outcome: await deps.executePlan(command, context) };
 		} catch (error) {
 			return { ok: false, message: errorText(error) };
 		}
@@ -420,9 +506,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			if (!result.ok) return failure(result.message);
 			const { outcome } = result;
 			if (outcome.result.kind !== "created") return failure("myroam.tasks: unexpected result");
-			reminders.reset(api.conversationId);
+			reminders.reset(api.conversationId, result.plan.id);
 			return answered({
 				tree: outcome.tree,
+				plan: result.plan,
 				revision: outcome.revision,
 				tasks: outcome.result.tasks,
 				progress: result.progress,
@@ -490,9 +577,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 				context,
 			);
 			if (!result.ok) return failure(result.message);
-			reminders.reset(api.conversationId);
+			reminders.reset(api.conversationId, result.plan.id);
 			return answered({
 				tree: result.outcome.tree,
+				plan: result.plan,
 				revision: result.outcome.revision,
 				task: args.task,
 				progress: result.progress,
@@ -555,6 +643,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 				.map((task) => rowOf(task, tree.tasks));
 			return answered({
 				tree: tree.id,
+				plan: { id: tree.id, title: tree.title },
 				revision: snapshot.revision,
 				progress: { percent: measure.percent, completed: measure.completed, total: measure.total },
 				tasks,
@@ -589,6 +678,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			const node = measure.nodes[task.id] ?? { progress: 0, percent: 0 };
 			return answered({
 				tree: tree.id,
+				plan: { id: tree.id, title: tree.title },
 				revision: snapshot.revision,
 				task,
 				progress: { progress: node.progress, percent: node.percent },
@@ -605,7 +695,163 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		},
 	});
 
-	const tools: readonly HarnessTool[] = [createTool, updateTool, listTool, getTool];
+	const planListTool = defineTool({
+		name: "plan_list",
+		direct: true,
+		scope: "main",
+		replay: "safe",
+		description:
+			"List this session's task plans with stable IDs, the active plan, progress, waiting counts and board revision.",
+		parameters: obj({}),
+		structuredOutputSchema: PLAN_LIST_ANSWER,
+		execute: async (_args, api, context) => {
+			const denied = mainOnly(api.conversationId);
+			if (denied !== undefined) return failure(denied);
+			let snapshot: TasksSnapshot;
+			try {
+				snapshot = await deps.readSnapshot(context);
+			} catch (error) {
+				return failure(errorText(error));
+			}
+			const boardRevision = snapshot.boardRevision ?? 0;
+			return answered({
+				active: snapshot.active,
+				revision: boardRevision,
+				boardRevision,
+				plans: snapshot.trees.map((row) => ({
+					id: row.id,
+					title: row.title,
+					percent: row.percent ?? 0,
+					completed: row.completed ?? 0,
+					total: row.total ?? 0,
+					waiting: row.waiting ?? 0,
+					lastUsed: row.lastUsed ?? 0,
+				})),
+			});
+		},
+	});
+
+	const planCreateTool = defineTool({
+		name: "plan_create",
+		direct: true,
+		scope: "main",
+		description:
+			"Create and activate a new empty task plan. Choose a new plan for an independent goal instead of archiving old work.",
+		parameters: obj({
+			title: described(str({ min: 1, max: 200 }), "Name of the new task plan."),
+			expectedRevision: opt(
+				described(int({ min: 0 }), "Board revision from plan_list; omit to use the current revision."),
+			),
+			expectedBoardRevision: opt(
+				described(int({ min: 0 }), "Board revision from plan_list; same as expectedRevision."),
+			),
+		}),
+		structuredOutputSchema: PLAN_CHANGE_ANSWER,
+		execute: async (args, api, context) => {
+			const denied = mainOnly(api.conversationId);
+			if (denied !== undefined) return failure(denied);
+			let snapshot: TasksSnapshot;
+			try {
+				snapshot = await deps.readSnapshot(context);
+			} catch (error) {
+				return failure(errorText(error));
+			}
+			const expected = args.expectedBoardRevision ?? args.expectedRevision ?? snapshot.boardRevision ?? 0;
+			const result = await runPlanCommand(
+				{
+					kind: "plan-create",
+					commandId: uuidv7() as CommandId,
+					expectedBoardRevision: expected,
+					title: args.title,
+				},
+				context,
+			);
+			if (!result.ok) return failure(result.message);
+			const outcome = result.outcome;
+			let latest = snapshot;
+			try {
+				latest = await deps.readSnapshot(context);
+			} catch {
+				// The command answered the created plan; the pre-command snapshot gives the fallback summary.
+			}
+			const plan = planSummary(latest, outcome.tree, outcome.result.title);
+			queuedControlNotice = undefined;
+			reminders.reset(api.conversationId);
+			return answered({
+				active: latest.trees.some((row) => row.id === latest.active) ? latest.active : outcome.tree,
+				revision: outcome.revision,
+				boardRevision: outcome.revision,
+				plan,
+				...(outcome.duplicate ? { duplicate: true } : {}),
+			});
+		},
+	});
+
+	const planActivateTool = defineTool({
+		name: "plan_activate",
+		direct: true,
+		scope: "main",
+		description:
+			"Explicitly activate an existing task plan by its stable ID. Check the board revision first with plan_list.",
+		parameters: obj({
+			tree: described(TreeIdSchema, "Stable plan ID from plan_list."),
+			expectedRevision: opt(
+				described(int({ min: 0 }), "Board revision from plan_list; omit to use the current revision."),
+			),
+			expectedBoardRevision: opt(
+				described(int({ min: 0 }), "Board revision from plan_list; same as expectedRevision."),
+			),
+		}),
+		structuredOutputSchema: PLAN_CHANGE_ANSWER,
+		execute: async (args, api, context) => {
+			const denied = mainOnly(api.conversationId);
+			if (denied !== undefined) return failure(denied);
+			let snapshot: TasksSnapshot;
+			try {
+				snapshot = await deps.readSnapshot(context);
+			} catch (error) {
+				return failure(errorText(error));
+			}
+			const expected = args.expectedBoardRevision ?? args.expectedRevision ?? snapshot.boardRevision ?? 0;
+			const result = await runPlanCommand(
+				{
+					kind: "plan-activate",
+					commandId: uuidv7() as CommandId,
+					expectedBoardRevision: expected,
+					tree: args.tree,
+				},
+				context,
+			);
+			if (!result.ok) return failure(result.message);
+			const outcome = result.outcome;
+			let latest = snapshot;
+			try {
+				latest = await deps.readSnapshot(context);
+			} catch {
+				// The command answered the activated plan; the pre-command snapshot gives the fallback summary.
+			}
+			const plan = planSummary(latest, outcome.tree, outcome.result.title);
+			queuedControlNotice = undefined;
+			reminders.reset(api.conversationId);
+			return answered({
+				active: latest.trees.some((row) => row.id === latest.active) ? latest.active : outcome.tree,
+				revision: outcome.revision,
+				boardRevision: outcome.revision,
+				plan,
+				...(outcome.duplicate ? { duplicate: true } : {}),
+			});
+		},
+	});
+
+	const tools: readonly HarnessTool[] = [
+		planListTool,
+		planCreateTool,
+		planActivateTool,
+		createTool,
+		updateTool,
+		listTool,
+		getTool,
+	];
 
 	function renderTasksSection(input: { readonly conversationId?: ReminderKey }, mode: TaskToolMode) {
 		if (input.conversationId === undefined || mainOnly(input.conversationId) !== undefined) return undefined;
@@ -632,7 +878,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		if (!tree.tasks.some((task) => !task.archived)) return undefined;
 		const measure = measureTree(tree);
 		const lines = [
-			`Plan ${JSON.stringify(tree.title)}: ${measure.percent}% (${measure.completed}/${measure.total} top-level done), ${pendingReviewCount(tree.tasks)} pending review.`,
+			`Plan ${tree.id} ${JSON.stringify(tree.title)}: ${measure.percent}% (${measure.completed}/${measure.total} top-level done), ${pendingReviewCount(tree.tasks)} pending review.`,
 		];
 		const open = tree.tasks.filter((task) => !task.archived && task.stage !== "done");
 		if (open.some((task) => task.execution === "paused")) lines.push(PAUSE_RULE);
@@ -739,6 +985,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 					const key = errorKey(error);
 					if (key === "staleRevision") {
 						const fresh = await deps.readSnapshot(context);
+						if (fresh.tree.id !== tree) break;
 						revision = fresh.tree.revision;
 						continue;
 					}
@@ -777,6 +1024,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	async function settlePendingAfterRun(context: Context): Promise<boolean> {
 		const snapshot = await deps.readSnapshot(context);
 		if (!snapshot.tree.controlRequests.some((request) => request.status === "pending")) return false;
+		const settledTree = snapshot.tree.id;
 		const outcomes = await settlePending(snapshot, context);
 		if (outcomes.length === 0) return false;
 		let latest = snapshot;
@@ -785,12 +1033,16 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		} catch {
 			// The decision landed; the pre-decision snapshot still gives the notice its labels.
 		}
+		if (latest.tree.id !== settledTree) return true;
 		const notice = controlNoticeText(outcomes, latest);
-		if (notice !== "")
-			queuedControlNotice = queuedControlNotice === "" ? notice : `${queuedControlNotice}\n${notice}`;
+		if (notice !== "") {
+			if (queuedControlNotice !== undefined && queuedControlNotice.tree !== settledTree)
+				queuedControlNotice = undefined;
+			const existing = queuedControlNotice?.tree === settledTree ? `${queuedControlNotice.text}\n` : "";
+			queuedControlNotice = { tree: settledTree, text: `${existing}${notice}` };
+		}
 		return true;
 	}
-
 	async function beforeRequest(
 		request: { readonly messages: readonly Message[] },
 		api: RequestHookApi,
@@ -798,16 +1050,33 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	): Promise<{ readonly messages: readonly Message[] } | undefined> {
 		if (mainOnly(api.conversationId) !== undefined) return undefined;
 		let snapshot = await deps.readSnapshot(context);
-		let controlNotice = queuedControlNotice;
-		queuedControlNotice = "";
+		if (queuedControlNotice !== undefined && queuedControlNotice.tree !== snapshot.tree.id)
+			queuedControlNotice = undefined;
+		let controlNotice = queuedControlNotice?.text ?? "";
+		queuedControlNotice = undefined;
 		if (snapshot.tree.controlRequests.some((request) => request.status === "pending")) {
+			const settledTree = snapshot.tree.id;
 			const outcomes = await settlePending(snapshot, context);
 			snapshot = await deps.readSnapshot(context);
-			const fresh = controlNoticeText(outcomes, snapshot);
-			if (fresh !== "") controlNotice = controlNotice === "" ? fresh : `${controlNotice}\n${fresh}`;
+			if (snapshot.tree.id === settledTree) {
+				const fresh = controlNoticeText(outcomes, snapshot);
+				if (fresh !== "")
+					controlNotice =
+						controlNotice === ""
+							? fresh
+							: `${controlNotice}
+${fresh}`;
+			} else {
+				controlNotice = "";
+			}
 		}
 		const active = hasActiveWork(snapshot.tree.tasks);
-		const decision = reminders.step(api.conversationId, active, deps.readSettings().reminderInterval);
+		const decision = reminders.step(
+			api.conversationId,
+			active,
+			deps.readSettings().reminderInterval,
+			snapshot.tree.id,
+		);
 		const additions: Message[] = [];
 		if (controlNotice !== "")
 			additions.push({ role: "user", content: [{ type: "text", text: controlNotice }], timestamp: api.now() });
@@ -839,7 +1108,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 							name: TASKS_NAMESPACE,
 							description: "Manage this session's task plan.",
 							instructions:
-								'Use tools.task_create, tools.task_update, tools.task_list and tools.task_get. Inspect parameters with api("task_update").',
+								'Use tools.plan_list, tools.plan_create, tools.plan_activate, tools.task_create, tools.task_update, tools.task_list and tools.task_get. Inspect parameters with api("task_update").',
 						},
 					}
 				: {}),
@@ -967,6 +1236,24 @@ function runtimeDeps(
 				const board = await ctx.get(TasksBoard, { session });
 				try {
 					return await board.execute({ command }, ctx);
+				} finally {
+					board.release();
+				}
+			}, context),
+		executePlan: (command, context) =>
+			chord(async (ctx) => {
+				const board = await ctx.get(TasksBoard, { session });
+				try {
+					return await board.plan({ command }, ctx);
+				} finally {
+					board.release();
+				}
+			}, context),
+		readTree: (tree, context) =>
+			chord(async (ctx) => {
+				const board = await ctx.get(TasksBoard, { session });
+				try {
+					return await board.readTree({ tree }, ctx);
 				} finally {
 					board.release();
 				}

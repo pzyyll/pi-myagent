@@ -50,6 +50,7 @@ import {
 	type TaskTree,
 	type TreeId,
 	emptyTree,
+	summarizeTree,
 } from "../contract.ts";
 import { hasActiveWork } from "../domain/progress.ts";
 import { TaskError } from "../domain/task.ts";
@@ -93,13 +94,15 @@ function buildTree(inputs: Array<Record<string, unknown> & Pick<Command, "kind">
 	return tree;
 }
 
-function snapshotFrom(tree: TaskTree): TasksSnapshot {
+function snapshotFrom(tree: TaskTree, others: readonly TaskTree[] = []): TasksSnapshot {
+	const stored = [tree, ...others.filter((other) => other.id !== tree.id)];
 	return {
 		session: SESSION,
 		active: tree.id,
-		trees: [{ id: tree.id, title: tree.title }],
+		trees: stored.map((entry) => summarizeTree({ usedAt: {} }, entry)),
 		tree,
 		revision: tree.revision,
+		boardRevision: 0,
 	};
 }
 
@@ -252,6 +255,96 @@ describe("reminders: counting active iterations", () => {
 	});
 });
 
+describe("task tools pinned to an observed plan", () => {
+	it("pins a write to the observed tree and reports that tree's progress after a concurrent activation", async () => {
+		const planA = { ...emptyTree("plan-a" as TreeId), title: "Plan A" };
+		const planB = { ...emptyTree("plan-b" as TreeId), title: "Plan B" };
+		let treeA = buildTree([{ kind: "create", tasks: [{ title: "A task", stage: "in_progress" }] }], planA);
+		const treeB = buildTree([{ kind: "create", tasks: [{ title: "B one" }, { title: "B two" }] }], planB);
+		let activeId = treeA.id;
+		const seen: Command[] = [];
+		const worker = createTaskWorker({
+			session: SESSION,
+			readSettings: () => defaultSettings(),
+			isMainConversation: () => true,
+			readSnapshot: async () => snapshotFrom(activeId === treeA.id ? treeA : treeB, [treeA, treeB]),
+			readTree: async (tree) => {
+				assert.equal(tree, treeA.id);
+				return treeA;
+			},
+			execute: async (cmd) => {
+				seen.push(cmd);
+				assert.equal(cmd.tree, treeA.id, "the command keeps the observed plan id");
+				assert.equal(cmd.expectedRevision, treeA.revision, "the command keeps the observed tree revision");
+				const applied = applyCommand(treeA, cmd, { actor: AGENT, now: 1000 as never, newId: () => nextId() });
+				treeA = applied.tree;
+				activeId = treeB.id;
+				return { tree: applied.tree.id, revision: applied.tree.revision, result: applied.result };
+			},
+		});
+		const update = worker.extension.tools?.find((entry) => entry.name === "task_update");
+		assert.ok(update !== undefined);
+		const reply = (await update.execute(
+			{ task: treeA.tasks[0]!.id, stage: "done", evidence: ["verified"] } as never,
+			{ conversationId: 7 } as never,
+			{} as never,
+		)) as unknown as { isError?: boolean; output: { text: string }[] };
+		assert.notEqual(reply.isError, true);
+		const answer = JSON.parse(reply.output[0]!.text) as {
+			tree: string;
+			plan: { id: string; title: string };
+			progress: { percent: number; completed: number; total: number };
+		};
+		assert.equal(answer.tree, treeA.id);
+		assert.deepEqual(answer.plan, { id: planA.id, title: "Plan A" });
+		assert.deepEqual(answer.progress, { percent: 100, completed: 1, total: 1 });
+		assert.equal(seen.length, 1);
+	});
+
+	it("does not retry a stale task write on the newly active plan", async () => {
+		const planA = { ...emptyTree("plan-a" as TreeId), title: "Plan A" };
+		const planB = { ...emptyTree("plan-b" as TreeId), title: "Plan B" };
+		const treeA = buildTree([{ kind: "create", tasks: [{ title: "A task" }] }], planA);
+		const treeB = buildTree([{ kind: "create", tasks: [{ title: "B task" }] }], planB);
+		let activeId = treeA.id;
+		let calls = 0;
+		const worker = createTaskWorker({
+			session: SESSION,
+			readSettings: () => defaultSettings(),
+			isMainConversation: () => true,
+			readSnapshot: async () => snapshotFrom(activeId === treeA.id ? treeA : treeB, [treeA, treeB]),
+			execute: async (cmd) => {
+				calls++;
+				assert.equal(cmd.tree, treeA.id);
+				activeId = treeB.id;
+				throw invalid("args", "myroam.tasks: stale revision", { message: errorMessage("staleRevision") });
+			},
+		});
+		const update = worker.extension.tools?.find((entry) => entry.name === "task_update");
+		assert.ok(update !== undefined);
+		const reply = (await update.execute(
+			{ task: treeA.tasks[0]!.id, title: "Should not land on B" } as never,
+			{ conversationId: 7 } as never,
+			{} as never,
+		)) as unknown as { isError?: boolean; output: { text: string }[] };
+		assert.equal(reply.isError, true);
+		assert.match(reply.output[0]!.text, /stale revision/);
+		assert.equal(calls, 1, "one attempt only; no retry against the new active plan");
+	});
+});
+
+it("discards reminder state tied to a previous active tree and keeps trees independent", () => {
+	const tracker = new ReminderTracker();
+	for (let i = 0; i < 2; i++) tracker.step(7, true, 2, "tree-a");
+	assert.deepEqual(tracker.stateOf(7, "tree-a"), { iterations: 2, queued: true });
+	const switched = tracker.step(7, true, 2, "tree-b");
+	assert.deepEqual([switched.deliver, switched.next.iterations, switched.next.queued], [false, 1, false]);
+	assert.deepEqual(tracker.stateOf(7, "tree-a"), { iterations: 0, queued: false });
+	tracker.step(7, true, 2, "tree-b");
+	const delivered = tracker.step(7, true, 2, "tree-b");
+	assert.equal(delivered.deliver, true);
+});
+
 describe("planning modes and the prompt section", () => {
 	it("skips simple requests only in auto mode", () => {
 		const auto = planningGuidance("auto");
@@ -264,6 +357,8 @@ describe("planning modes and the prompt section", () => {
 		for (const guidance of [auto, always]) {
 			assert.match(guidance, /create or reuse a task plan/i);
 			assert.match(guidance, /Mark work in progress.*update the plan.*complete tasks with evidence/);
+			assert.match(guidance, /create a new plan without archiving old work/);
+			assert.match(guidance, /Neither 100% completion nor a new turn triggers a switch/);
 		}
 	});
 
@@ -587,6 +682,54 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.equal(worker.reminders.stateOf(42).iterations, 1);
 		worker.onRunEnd({ conversationId: 42 });
 		assert.deepEqual(worker.reminders.stateOf(42), { iterations: 0, queued: false }, "a new turn resets");
+	});
+	it("drops an A reminder and a late A control notice after B becomes active, and names B in progress", async () => {
+		const treeA = buildTree([{ kind: "create", tasks: [{ title: "Task on A", stage: "in_progress" }] }]);
+		const planB = { ...emptyTree("tree-b" as TreeId), title: "Plan B" };
+		const treeB = buildTree([{ kind: "create", tasks: [{ title: "Task on B", stage: "in_progress" }] }], planB);
+		let active: TaskTree = treeA;
+		const worker = createTaskWorker({
+			session: SESSION,
+			readSettings: () => ({ ...defaultSettings(), reminderInterval: 2 }),
+			isMainConversation: () => true,
+			readSnapshot: async () => snapshotFrom(active, [treeA, treeB]),
+			execute: async (cmd) => {
+				assert.equal(cmd.tree, active.id);
+				const applied = applyCommand(active, cmd, {
+					actor: AGENT,
+					now: 2000 as never,
+					newId: () => nextId(),
+				});
+				active = applied.tree;
+				return { tree: applied.tree.id, revision: applied.tree.revision, result: applied.result };
+			},
+		});
+		const api = { conversationId: 7, now: () => 1000 };
+		// Queue an A reminder, then add a pending control request to A and settle it at run end.
+		await worker.beforeRequest({ messages: [] }, api, {} as never);
+		await worker.beforeRequest({ messages: [] }, api, {} as never);
+		assert.deepEqual(worker.reminders.stateOf(7, treeA.id), { iterations: 2, queued: true });
+		active = applyCommand(active, command({ kind: "request-control", action: "pause" } as never, active), {
+			actor: PERSON,
+			now: 1500 as never,
+			newId: () => nextId(),
+		}).tree;
+		assert.equal(await worker.settlePendingAfterRun({} as never), true);
+
+		// Another client activates B before the next request: neither A state survives into B.
+		active = treeB;
+		const next = await worker.beforeRequest({ messages: [] }, api, {} as never);
+		assert.equal(next, undefined, "no A reminder or A control notice is delivered in B");
+		assert.deepEqual(worker.reminders.stateOf(7, treeA.id), { iterations: 0, queued: false });
+		assert.deepEqual(worker.reminders.stateOf(7, treeB.id), { iterations: 1, queued: false });
+
+		const progress = await worker.extension.sections
+			?.find((entry) => entry.key === "task-progress")
+			?.render({ conversationId: 7 } as never, {} as never);
+		assert.ok(typeof progress === "string");
+		assert.match(progress, new RegExp(`Plan ${treeB.id} "Plan B"`));
+		assert.match(progress, /Task on B/);
+		assert.doesNotMatch(progress, /Task on A/);
 	});
 });
 

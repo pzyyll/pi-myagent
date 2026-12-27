@@ -24,8 +24,9 @@ import {
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/v1";
+import { type EpochMs, EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/v1";
 import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
+import { measureTree } from "./domain/progress.ts";
 import {
 	type CommentId,
 	CommentId as CommentIdSchema,
@@ -44,6 +45,7 @@ import {
 	TaskPriority as TaskPrioritySchema,
 	TaskSettings,
 	TaskStage as TaskStageSchema,
+	pendingReviewCount,
 	TaskToolMode,
 	TASK_LIMITS,
 	type TreeId,
@@ -99,16 +101,46 @@ export const TaskTree = obj({
 });
 export type TaskTree = Static<typeof TaskTree>;
 
-/** One session's persisted boards: its active tree and every tree by id. */
+/** How many plan-command receipts one session board keeps (oldest dropped first). */
+export const PLAN_RECEIPTS_MAX = 200;
+
+/** One plan command's idempotency receipt: what it asked and the board revision it answered with. */
+export const PlanCommandReceipt = obj({
+	command: CommandIdSchema,
+	revision: int({ min: 0 }),
+	at: EpochMsSchema,
+	action: oneOf("create", "activate"),
+	tree: TreeIdSchema,
+	title: opt(str({ max: 200 })),
+});
+export type PlanCommandReceipt = Static<typeof PlanCommandReceipt>;
+
+/** One session's persisted boards: its active tree, every tree by id, board revision, plan use times and receipts. */
 export const SessionBoard = obj({
 	active: TreeIdSchema,
 	trees: map(TaskTree),
+	revision: int({ min: 0 }),
+	usedAt: map(EpochMsSchema),
+	planReceipts: arr(PlanCommandReceipt, { max: PLAN_RECEIPTS_MAX }),
 });
 export type SessionBoard = Static<typeof SessionBoard>;
 
-/** One tree's summary in the session snapshot. */
-export const TreeSummary = obj({ id: TreeIdSchema, title: str({ max: 200 }) });
+/** One tree's summary in the session snapshot: progress, waiting reviews and last-use time. */
+export const TreeSummary = obj({
+	id: TreeIdSchema,
+	title: str({ max: 200 }),
+	percent: num({ min: 0, max: 100 }),
+	completed: int({ min: 0 }),
+	total: int({ min: 0 }),
+	waiting: int({ min: 0 }),
+	lastUsed: EpochMsSchema,
+});
 export type TreeSummary = Static<typeof TreeSummary>;
+
+/** A plan is complete only when it has counted top-level tasks and all of them are done. */
+export function isPlanComplete(summary: Pick<TreeSummary, "completed" | "total">): boolean {
+	return summary.total > 0 && summary.completed === summary.total;
+}
 
 /** What the page and the worker read of one session: the active tree and every tree's summary. */
 export const TasksSnapshot = obj({
@@ -117,6 +149,7 @@ export const TasksSnapshot = obj({
 	trees: arr(TreeSummary, { max: 100 }),
 	tree: TaskTree,
 	revision: int({ min: 0 }),
+	boardRevision: int({ min: 0 }),
 });
 export type TasksSnapshot = Static<typeof TasksSnapshot>;
 
@@ -255,6 +288,44 @@ export const Command = union([
 ]);
 export type Command = Static<typeof Command>;
 
+/** Create and activate a new empty plan, or retry the same plan command id. */
+export const CreatePlanCommand = obj({
+	kind: lit("plan-create"),
+	commandId: CommandIdSchema,
+	expectedBoardRevision: int({ min: 0 }),
+	title: str({ min: 1, max: 200 }),
+});
+export type CreatePlanCommand = Static<typeof CreatePlanCommand>;
+
+/** Activate an existing plan explicitly by id. */
+export const ActivatePlanCommand = obj({
+	kind: lit("plan-activate"),
+	commandId: CommandIdSchema,
+	expectedBoardRevision: int({ min: 0 }),
+	tree: TreeIdSchema,
+});
+export type ActivatePlanCommand = Static<typeof ActivatePlanCommand>;
+
+/** Every plan command: separate from task transitions, versioned by the board revision. */
+export const PlanCommand = union([CreatePlanCommand, ActivatePlanCommand]);
+export type PlanCommand = Static<typeof PlanCommand>;
+
+/** What a plan command did. */
+export const PlanCommandResult = union([
+	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }) }),
+	obj({ kind: lit("activated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
+]);
+export type PlanCommandResult = Static<typeof PlanCommandResult>;
+
+/** One plan command's answer: the active tree, the resulting board revision and whether it replayed a receipt. */
+export const PlanCommandOutcome = obj({
+	tree: TreeIdSchema,
+	revision: int({ min: 0 }),
+	result: PlanCommandResult,
+	duplicate: opt(bool()),
+});
+export type PlanCommandOutcome = Static<typeof PlanCommandOutcome>;
+
 /** How an explicit send ended. */
 export const DeliveryOutcome = obj({
 	status: oneOf("sent", "failed"),
@@ -340,6 +411,10 @@ export const TasksBoard = tasksPlugin.remote("board", {
 	methods: {
 		/** Applies one command; answers its outcome (a repeated command id answers the receipt without a new event). */
 		execute: method(obj({ command: Command }), CommandOutcome),
+		/** Applies one plan command; answers the active plan and resulting board revision. */
+		plan: method(obj({ command: PlanCommand }), PlanCommandOutcome),
+		/** Reads one stored plan tree (including inactive history) after session access is admitted. */
+		readTree: method(obj({ tree: TreeIdSchema }), TaskTree),
 	},
 });
 
@@ -359,7 +434,22 @@ export function emptyTree(id: TreeId): TaskTree {
 
 /** An empty session board: no stored trees, the default tree id active. */
 export function emptyBoard(): SessionBoard {
-	return { active: DEFAULT_TREE, trees: {} };
+	return { active: DEFAULT_TREE, trees: {}, revision: 0, usedAt: {}, planReceipts: [] };
+}
+
+/** One tree's summary from its stored tasks and the board's last-use timestamp. */
+export function summarizeTree(board: Pick<SessionBoard, "usedAt">, tree: TaskTree): TreeSummary {
+	const measure = measureTree(tree);
+	const latest = tree.tasks.reduce((max, task) => Math.max(max, task.updatedAt), 0);
+	return {
+		id: tree.id,
+		title: tree.title,
+		percent: measure.percent,
+		completed: measure.completed,
+		total: measure.total,
+		waiting: pendingReviewCount(tree.tasks),
+		lastUsed: Math.max(board.usedAt[tree.id] ?? 0, latest) as EpochMs,
+	};
 }
 
 /** The snapshot of `session`'s board: its active tree (an empty default until first written) and every tree's summary. */
@@ -367,8 +457,8 @@ export function snapshotOf(session: SessionId, board: SessionBoard): TasksSnapsh
 	const active = board.active;
 	const tree = board.trees[active] ?? emptyTree(active);
 	const trees: TreeSummary[] = Object.values(board.trees)
-		.map((stored) => ({ id: stored.id, title: stored.title }))
+		.map((stored) => summarizeTree(board, stored))
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-	if (!Object.hasOwn(board.trees, active)) trees.push({ id: active, title: tree.title });
-	return { session, active, trees, tree, revision: tree.revision };
+	if (!Object.hasOwn(board.trees, active)) trees.push(summarizeTree(board, tree));
+	return { session, active, trees, tree, revision: tree.revision, boardRevision: board.revision };
 }

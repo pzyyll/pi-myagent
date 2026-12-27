@@ -237,4 +237,83 @@ describe("task tools", () => {
 			[created!.task],
 		);
 	});
+
+	it("lists plans, creates a second plan, scopes tasks to each and restores the first plan", async () => {
+		const listed = await tool("plan_list", {});
+		assert.equal(listed.isError, false, listed.text);
+		const list = jsonOf(listed) as {
+			active: string;
+			revision: number;
+			boardRevision: number;
+			plans: {
+				id: string;
+				title: string;
+				percent: number;
+				completed: number;
+				total: number;
+				waiting: number;
+				lastUsed: number;
+			}[];
+		};
+		const before = await snapshot();
+		assert.equal(list.active, before.active);
+		assert.equal(list.revision, before.boardRevision);
+		assert.equal(list.boardRevision, before.boardRevision);
+		const firstTitle = list.plans.find((plan) => plan.id === list.active)!.title;
+		assert.equal(typeof list.plans[0]!.lastUsed, "number");
+
+		const createdResult = await tool("plan_create", { title: "Launch plan", expectedRevision: list.revision });
+		assert.equal(createdResult.isError, false, createdResult.text);
+		const created = jsonOf(createdResult) as {
+			active: string;
+			revision: number;
+			plan: { id: string; title: string; percent: number; completed: number; total: number };
+		};
+		assert.equal(created.plan.title, "Launch plan");
+		assert.notEqual(created.plan.id, list.active);
+		assert.equal(created.active, created.plan.id);
+		assert.equal(created.revision, list.revision + 1);
+		assert.deepEqual([created.plan.percent, created.plan.completed, created.plan.total], [0, 0, 0]);
+
+		const addedResult = await tool("task_create", { tasks: [{ title: "B only task" }] });
+		assert.equal(addedResult.isError, false, addedResult.text);
+		const added = jsonOf(addedResult) as {
+			tree: string;
+			plan: { id: string; title: string };
+			progress: { total: number };
+		};
+		assert.equal(added.tree, created.plan.id);
+		assert.deepEqual(added.plan, { id: created.plan.id, title: "Launch plan" });
+		assert.equal(added.progress.total, 1);
+
+		const afterAdd = jsonOf(await tool("plan_list", {})) as { revision: number };
+		assert.equal(afterAdd.revision, created.revision, "the task write keeps the board revision");
+		const reactivatedResult = await tool("plan_activate", {
+			tree: list.active,
+			expectedRevision: afterAdd.revision,
+		});
+		assert.equal(reactivatedResult.isError, false, reactivatedResult.text);
+		const reactivated = jsonOf(reactivatedResult) as {
+			active: string;
+			revision: number;
+			plan: { id: string; title: string };
+		};
+		assert.equal(reactivated.active, list.active);
+		assert.equal(reactivated.plan.title, firstTitle);
+		assert.equal(reactivated.revision, afterAdd.revision + 1);
+
+		const tasksResult = await tool("task_list", {});
+		assert.equal(tasksResult.isError, false, tasksResult.text);
+		const tasks = jsonOf(tasksResult) as {
+			tree: string;
+			plan: { id: string; title: string };
+			tasks: { title: string }[];
+		};
+		assert.equal(tasks.tree, list.active);
+		assert.deepEqual(tasks.plan, { id: list.active, title: firstTitle });
+		assert.equal(
+			tasks.tasks.some((row) => row.title === "B only task"),
+			false,
+		);
+	});
 });

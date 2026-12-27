@@ -29,11 +29,17 @@ import {
 	type Command,
 	type CommandId,
 	type CommandOutcome,
+	type PlanCommand,
+	type PlanCommandOutcome,
 	type TasksSnapshot,
 	TasksBoard,
+	emptyBoard,
+	emptyTree,
 	type TreeId,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { TaskError } from "../domain/task.ts";
+import { applyPlanCommand } from "../server.ts";
 
 const TREE = "main" as TreeId;
 
@@ -124,6 +130,23 @@ async function execute(
 	return as(who, sessionId, async (ctx, ref) => (await ref.execute({ command: full }, ctx)) as CommandOutcome);
 }
 
+async function planCommand(
+	sessionId: SessionId,
+	command: PlanCommand,
+	who: PagePerson | PiRoamPrincipal = owner,
+): Promise<PlanCommandOutcome> {
+	return as(
+		who,
+		sessionId,
+		async (ctx, board) =>
+			(await (
+				board as unknown as {
+					plan(args: { command: PlanCommand }, ctx: Ctx<PiRoamPrincipal>): Promise<PlanCommandOutcome>;
+				}
+			).plan({ command }, ctx)) as PlanCommandOutcome,
+	);
+}
+
 async function createTask(
 	sessionId: SessionId,
 	fields: Record<string, unknown> = {},
@@ -195,6 +218,292 @@ describe("TasksBoard reads and writes", () => {
 		assert.equal(snap.tree.events[1]!.kind, "stage");
 		assert.equal(snap.tree.events[1]!.actor.kind, "person");
 		assert.equal(snap.tree.events[1]!.actor.name, owner.name);
+	});
+
+	it("summarizes stored plans separately with percent, counts, waiting and last-used time", async () => {
+		const multi = await makeSession("Multi plan summaries");
+		const doneTasks = Array.from({ length: 12 }, (_, i) => ({
+			title: `Done ${i + 1}`,
+			stage: "done",
+			evidence: ["checked"],
+		}));
+		const seeded = await as(owner, multi, async (ctx, board) => {
+			await board.execute(
+				{
+					command: {
+						kind: "create",
+						commandId: commandId(),
+						tree: TREE,
+						expectedRevision: 0,
+						tasks: doneTasks,
+					} as Command,
+				},
+				ctx,
+			);
+			await board.execute(
+				{
+					command: {
+						kind: "create",
+						commandId: commandId(),
+						tree: "legacy-two" as TreeId,
+						expectedRevision: 0,
+						tasks: [{ title: "Open one" }, { title: "Waiting review", stage: "review", requiresReview: true }],
+					} as Command,
+				},
+				ctx,
+			);
+			return board.snapshot.value as TasksSnapshot;
+		});
+		assert.equal(seeded.active, TREE);
+		const summaries = Object.fromEntries(seeded.trees.map((row) => [row.id, row]));
+		assert.deepEqual(
+			{
+				percent: summaries[TREE]?.percent,
+				completed: summaries[TREE]?.completed,
+				total: summaries[TREE]?.total,
+				waiting: summaries[TREE]?.waiting,
+			},
+			{ percent: 100, completed: 12, total: 12, waiting: 0 },
+		);
+		assert.deepEqual(
+			{
+				percent: summaries["legacy-two" as TreeId]?.percent,
+				completed: summaries["legacy-two" as TreeId]?.completed,
+				total: summaries["legacy-two" as TreeId]?.total,
+				waiting: summaries["legacy-two" as TreeId]?.waiting,
+			},
+			{ percent: 0, completed: 0, total: 2, waiting: 1 },
+		);
+		assert.equal(typeof summaries[TREE]?.lastUsed, "number");
+		assert.equal(typeof summaries["legacy-two" as TreeId]?.lastUsed, "number");
+		assert.equal(seeded.boardRevision, 0, "task writes keep the board revision for plan commands");
+	});
+
+	it("creates a named plan without changing history and answers an identical retry from its receipt", async () => {
+		const planning = await makeSession("Create plan");
+		await createTask(planning, { title: "Finished work", stage: "done", evidence: ["ok"] });
+		const before = await snapshot(planning);
+		const create = {
+			kind: "plan-create" as const,
+			commandId: "plan-create-once" as CommandId,
+			expectedBoardRevision: before.boardRevision,
+			title: "  Next goal  ",
+		};
+		const made = await planCommand(planning, create);
+		assert.equal(made.result.kind, "created");
+		assert.equal(made.result.title, "Next goal");
+		assert.equal(made.revision, before.boardRevision + 1);
+		assert.notEqual(made.tree, TREE);
+		let snap = await snapshot(planning);
+		assert.equal(snap.active, made.tree);
+		assert.equal(snap.tree.id, made.tree);
+		assert.equal(snap.tree.title, "Next goal");
+		assert.deepEqual(snap.tree.tasks, []);
+		assert.equal(snap.tree.revision, 0);
+		assert.equal(snap.boardRevision, before.boardRevision + 1);
+		assert.equal(snap.trees.length, 2);
+		const oldSummary = snap.trees.find((row) => row.id === TREE)!;
+		assert.equal(oldSummary.percent, 100);
+		assert.equal(oldSummary.completed, 1);
+		assert.equal(oldSummary.total, 1);
+		const newSummary = snap.trees.find((row) => row.id === made.tree)!;
+		assert.deepEqual([newSummary.percent, newSummary.completed, newSummary.total], [0, 0, 0]);
+
+		// Later task writes move the board revision; retrying the same create still answers its receipt before revision checks.
+		await createTask(planning, { title: "Work on the new plan" });
+		const afterTask = await snapshot(planning);
+		assert.equal(afterTask.tree.tasks.length, 1);
+		assert.equal(afterTask.boardRevision, made.revision, "a task write does not move the board revision");
+		const retried = await planCommand(planning, create);
+		assert.equal(retried.duplicate, true);
+		assert.equal(retried.tree, made.tree);
+		assert.deepEqual(retried.result, made.result);
+		assert.equal(retried.revision, made.revision);
+		snap = await snapshot(planning);
+		assert.equal(snap.tree.tasks.length, 1, "the retry did not create another plan or task");
+		assert.equal(snap.trees.length, 2);
+
+		// Reusing the command id for a different title is refused instead of replaying the old receipt.
+		await refused(
+			planCommand(planning, {
+				...create,
+				expectedBoardRevision: snap.boardRevision,
+				title: "Different goal",
+			}),
+			"invalid",
+			"planCommandConflict",
+		);
+		assert.equal((await snapshot(planning)).trees.length, 2);
+	});
+
+	it("creates a first plan without persisting a synthetic default tree and refuses blank titles", async () => {
+		const fresh = await makeSession("Fresh plan");
+		const start = await snapshot(fresh);
+		assert.equal(start.active, TREE);
+		assert.equal(start.trees.length, 1);
+		await refused(
+			planCommand(fresh, {
+				kind: "plan-create",
+				commandId: "blank-plan" as CommandId,
+				expectedBoardRevision: start.boardRevision,
+				title: "   ",
+			}),
+			"invalid",
+			"planTitleRequired",
+		);
+		assert.equal((await snapshot(fresh)).boardRevision, start.boardRevision);
+		const made = await planCommand(fresh, {
+			kind: "plan-create",
+			commandId: "first-real-plan" as CommandId,
+			expectedBoardRevision: start.boardRevision,
+			title: "Real plan",
+		});
+		const snap = await snapshot(fresh);
+		assert.equal(snap.active, made.tree);
+		assert.deepEqual(
+			snap.trees.map((row) => [row.id, row.title, row.total]),
+			[[made.tree, "Real plan", 0]],
+		);
+		assert.equal(Object.hasOwn({ main: 1 }, snap.active), false);
+		assert.equal(snap.tree.id, made.tree);
+	});
+
+	it("switches safely between plans without changing their tasks and rejects stale activation or old-plan writes", async () => {
+		const switching = await makeSession("Switch plans");
+		const first = await createTask(switching, { title: "First plan task" });
+		await createTask(switching, { title: "Wait for review", stage: "review", requiresReview: true });
+		const initial = await snapshot(switching);
+		const made = await planCommand(switching, {
+			kind: "plan-create",
+			commandId: "switch-plan-create" as CommandId,
+			expectedBoardRevision: initial.boardRevision,
+			title: "Second plan",
+		});
+		const secondTask = await createTask(switching, { title: "Second plan task" });
+		const second = await snapshot(switching);
+		assert.equal(second.active, made.tree);
+
+		const activatedA = await planCommand(switching, {
+			kind: "plan-activate",
+			commandId: "switch-to-first" as CommandId,
+			expectedBoardRevision: second.boardRevision,
+			tree: TREE,
+		});
+		assert.equal(activatedA.result.kind, "activated");
+		assert.equal(activatedA.tree, TREE);
+		assert.equal(activatedA.result.title, "Plan");
+		assert.equal(activatedA.revision, second.boardRevision + 1);
+		let snap = await snapshot(switching);
+		assert.equal(snap.active, TREE);
+		assert.deepEqual(
+			snap.tree.tasks.map((row) => row.title),
+			["First plan task", "Wait for review"],
+		);
+		assert.equal(snap.tree.tasks.find((row) => row.id === first.task)!.title, "First plan task");
+		const review = snap.tree.tasks.find((row) => row.title === "Wait for review")!;
+		assert.deepEqual([review.stage, review.requiresReview], ["review", true]);
+		const secondSummary = snap.trees.find((row) => row.id === made.tree)!;
+		assert.deepEqual([secondSummary.total, secondSummary.completed], [1, 0]);
+
+		// A write pinned to the now inactive plan is refused without changing either plan.
+		const oldWrite = {
+			kind: "update",
+			commandId: commandId(),
+			tree: made.tree,
+			expectedRevision: second.tree.revision,
+			task: secondTask.task,
+			title: "Cross-plan edit",
+		} as Command;
+		await refused(
+			as(owner, switching, async (ctx, board) => board.execute({ command: oldWrite }, ctx)),
+			"invalid",
+			"planNotActive",
+		);
+		await refused(
+			planCommand(switching, {
+				kind: "plan-activate",
+				commandId: "stale-switch-to-second" as CommandId,
+				expectedBoardRevision: second.boardRevision,
+				tree: made.tree,
+			}),
+			"invalid",
+			"staleRevision",
+		);
+		snap = await snapshot(switching);
+		assert.equal(snap.active, TREE);
+		assert.equal(snap.tree.tasks.length, 2);
+		assert.equal(snap.boardRevision, activatedA.revision);
+
+		// Re-selecting the active plan is a no-op: same active id and same board revision.
+		const reselect = await planCommand(switching, {
+			kind: "plan-activate",
+			commandId: "reselect-first" as CommandId,
+			expectedBoardRevision: snap.boardRevision,
+			tree: TREE,
+		});
+		assert.equal(reselect.revision, snap.boardRevision);
+		assert.equal((await snapshot(switching)).boardRevision, snap.boardRevision);
+
+		// Returning to the second plan restores its exact task, without cross-plan edits or pauses.
+		const activatedB = await planCommand(switching, {
+			kind: "plan-activate",
+			commandId: "switch-to-second" as CommandId,
+			expectedBoardRevision: snap.boardRevision,
+			tree: made.tree,
+		});
+		assert.equal(activatedB.revision, snap.boardRevision + 1);
+		snap = await snapshot(switching);
+		assert.equal(snap.active, made.tree);
+		assert.equal(snap.tree.tasks.length, 1);
+		assert.equal(snap.tree.tasks[0]!.id, secondTask.task);
+		assert.equal(snap.tree.tasks[0]!.title, "Second plan task");
+		assert.equal(snap.tree.tasks[0]!.execution, "normal");
+	});
+
+	it("refuses switching a plan with unresolved control requests in the transaction", () => {
+		const base = emptyBoard();
+		const board = {
+			...base,
+			active: TREE,
+			revision: 3,
+			trees: {
+				[TREE]: {
+					...emptyTree(TREE),
+					controlRequests: [
+						{
+							id: "pending-request",
+							action: "pause",
+							scope: {},
+							status: "pending",
+							requestedBy: { kind: "person", name: "Ann" },
+							requestedAt: 1,
+						},
+					],
+				},
+				other: emptyTree("other" as TreeId),
+			},
+		};
+		for (const command of [
+			{
+				kind: "plan-activate" as const,
+				commandId: "blocked-switch" as CommandId,
+				expectedBoardRevision: 3,
+				tree: "other" as TreeId,
+			},
+			{
+				kind: "plan-create" as const,
+				commandId: "blocked-create" as CommandId,
+				expectedBoardRevision: 3,
+				title: "Blocked",
+			},
+		]) {
+			assert.throws(
+				() => applyPlanCommand(board as never, command, { now: 10 as never, newId: () => "new-id" }),
+				(error: unknown) => error instanceof TaskError && error.key === "pendingControls",
+			);
+		}
+		assert.equal(board.active, TREE);
+		assert.equal(board.revision, 3);
 	});
 
 	it("refuses a stale revision and unauthorized callers without writing an event", async () => {
@@ -415,7 +724,22 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		for (const change of changes) {
 			await refused(execute(session, change as never, viewer), "forbidden", "readOnly");
 		}
+		await refused(
+			planCommand(
+				session,
+				{
+					kind: "plan-create",
+					commandId: commandId(),
+					expectedBoardRevision: before.boardRevision,
+					title: "Viewer plan",
+				},
+				viewer,
+			),
+			"forbidden",
+			"readOnly",
+		);
 		const after = await snapshot(session);
+		assert.equal(after.boardRevision, before.boardRevision);
 		assert.equal(after.tree.revision, before.tree.revision);
 		assert.equal(after.tree.events.length, before.tree.events.length);
 		assert.equal(after.tree.tasks.find((row) => row.id === task)!.title, "Read only check");

@@ -48,7 +48,12 @@ export type TaskErrorKey =
 	| "duplicateStep"
 	| "taskLimit"
 	| "invalidReminderInterval"
-	| "invalidCommand";
+	| "invalidCommand"
+	| "planTitleRequired"
+	| "planCommandConflict"
+	| "pendingControls"
+	| "planNotFound"
+	| "planNotActive";
 
 export const messages = tasksPlugin.messages({
 	en: {
@@ -97,12 +102,47 @@ export const messages = tasksPlugin.messages({
 		taskLimit: "The plan already has the most tasks it can hold.",
 		invalidReminderInterval: "The reminder interval must be an integer from 1 to 1000.",
 		invalidCommand: "Unknown task command.",
+		planTitleRequired: "A task plan needs a title.",
+		planCommandConflict: "This command ID was already used for a different plan request.",
+		pendingControls: "Resolve pending pause or resume requests before switching plans.",
+		planNotFound: "That task plan does not exist.",
+		planNotActive: "That task plan is not active. Switch to it first.",
 
 		// Panel.
 		title: "Tasks",
 		brand: "Tasks",
 		sessionContext: "/ this session",
 		newTask: "New task",
+		planContext: (title: string) => `/ ${title}`,
+		planPickerAria: (title: string, otherWaiting = 0) =>
+			otherWaiting > 0 ? `Task plan: ${title}, ${otherWaiting} waiting in other plans` : `Task plan: ${title}`,
+		planMenuLabel: "Task plans",
+		planActiveBadge: "Active",
+		planOpenGroup: "Open plans",
+		planCompletedGroup: "Completed plans",
+		planAllPlans: (count: number) => `All plans (${count})`,
+		planRecentPlans: "Recent plans",
+		planNew: "New plan",
+		planNameLabel: "Plan name",
+		planNamePlaceholder: "Name this goal",
+		planCreateSubmit: "Create and activate",
+		planCreateCancel: "Cancel",
+		planReturnActive: "Return to active plan",
+		planMakeActive: "Make active",
+		planHistoryLabel: "Read-only history",
+		planHistoryLoading: "Loading plan…",
+		planHistoryError: "Could not load this plan.",
+		planRefresh: "Refresh",
+		planRetry: "Retry",
+		planWaitingBadge: (count: number) => `${count} waiting`,
+		planOtherWaiting: (count: number) => `${count} waiting in other plans`,
+		planConfirmCreateTitle: (title: string) => `Create and activate “${title}”?`,
+		planConfirmSwitchTitle: (title: string) => `Switch to “${title}”?`,
+		planConfirmSwitchText: (from: string, to: string) =>
+			`“${from}” has unfinished work. Switching to “${to}” does not pause or stop running work.`,
+		planConfirmSwitchAct: "Switch plan",
+		planKeepCurrent: "Keep current plan",
+
 		loading: "Loading tasks…",
 		filtersButton: "Filters",
 		stageFilterLabel: "Stage filter",
@@ -309,6 +349,9 @@ export const messages = tasksPlugin.messages({
 		reminderLabel: "Reminder interval (active steps)",
 		miniAria: (title: string, percent: string) => `Open task: ${title}, ${percent}`,
 		commentEntryLabel: "Task comment",
+		cardPlanList: "Listed task plans",
+		cardPlanCreate: "Created a task plan",
+		cardPlanActivate: "Activated a task plan",
 		cardCreate: "Created tasks",
 		cardUpdate: "Updated the task",
 		cardList: "Listed the task plan",
@@ -359,11 +402,46 @@ export const messages = tasksPlugin.messages({
 		taskLimit: "计划中的任务数已达上限。",
 		invalidReminderInterval: "提醒间隔必须是 1 到 1000 之间的整数。",
 		invalidCommand: "未知的任务命令。",
+		planTitleRequired: "任务计划需要一个名称。",
+		planCommandConflict: "该命令 ID 已用于另一个计划请求。",
+		pendingControls: "请先处理待确认的暂停或继续请求，再切换计划。",
+		planNotFound: "该任务计划不存在。",
+		planNotActive: "该任务计划当前未激活，请先切换。",
 
 		title: "任务",
 		brand: "Tasks",
 		sessionContext: "/ 本次会话",
 		newTask: "新任务",
+		planContext: (title: string) => `/ ${title}`,
+		planPickerAria: (title: string, otherWaiting = 0) =>
+			otherWaiting > 0 ? `任务计划：${title}，其他计划有 ${otherWaiting} 项待验收` : `任务计划：${title}`,
+		planMenuLabel: "任务计划",
+		planActiveBadge: "当前",
+		planOpenGroup: "未完成计划",
+		planCompletedGroup: "已完成计划",
+		planAllPlans: (count: number) => `全部计划（${count}）`,
+		planRecentPlans: "最近计划",
+		planNew: "新建计划",
+		planNameLabel: "计划名称",
+		planNamePlaceholder: "为这个目标命名",
+		planCreateSubmit: "创建并设为当前",
+		planCreateCancel: "取消",
+		planReturnActive: "返回当前计划",
+		planMakeActive: "设为当前计划",
+		planHistoryLabel: "历史计划 · 只读",
+		planHistoryLoading: "正在加载计划…",
+		planHistoryError: "无法加载此计划。",
+		planRefresh: "刷新",
+		planRetry: "重试",
+		planWaitingBadge: (count: number) => `${count} 项待验收`,
+		planOtherWaiting: (count: number) => `其他计划有 ${count} 项待验收`,
+		planConfirmCreateTitle: (title: string) => `创建并激活“${title}”？`,
+		planConfirmSwitchTitle: (title: string) => `切换到“${title}”？`,
+		planConfirmSwitchText: (from: string, to: string) =>
+			`“${from}”还有未完成的工作。切换到“${to}”不会暂停或停止正在运行的工作。`,
+		planConfirmSwitchAct: "切换计划",
+		planKeepCurrent: "保留当前计划",
+
 		loading: "正在加载任务…",
 		filtersButton: "更多筛选",
 		stageFilterLabel: "阶段筛选",
@@ -567,6 +645,9 @@ export const messages = tasksPlugin.messages({
 		reminderLabel: "提醒间隔（活跃步数）",
 		miniAria: (title: string, percent: string) => `打开任务：${title}，${percent}`,
 		commentEntryLabel: "任务留言",
+		cardPlanList: "查看了任务计划列表",
+		cardPlanCreate: "创建了任务计划",
+		cardPlanActivate: "切换了任务计划",
 		cardCreate: "创建了任务",
 		cardUpdate: "更新了任务",
 		cardList: "查看了任务计划",

@@ -34,6 +34,7 @@ import {
 	TaskSettings as TaskSettingsSchema,
 } from "../contract.ts";
 import { tasksPlugin } from "../plugin.ts";
+import { snapshotOf } from "../contract.ts";
 import { Boards, migrateBoards, migrateTasksSettings, TasksSettingsValue } from "../server.ts";
 
 const SESSION = "session-1" as SessionId;
@@ -314,4 +315,108 @@ it("drops the old settings from a version 2 boards document too", () => {
 	assert.equal(migrated.active, "main");
 	assert.equal(Object.hasOwn(migrated.trees.main!, "settings"), false);
 	assert.equal(migrated.trees.main?.revision, 2);
+});
+
+it("opens a version 4 board under version 5, preserving plans and deriving recency from the latest task update", () => {
+	const v4 = {
+		active: "plan-a",
+		trees: {
+			"plan-a": {
+				id: "plan-a",
+				title: "Plan A",
+				revision: 7,
+				tasks: [
+					{
+						id: "a1",
+						parentId: null,
+						order: 10,
+						title: "A1",
+						stage: "done",
+						updatedAt: 1000,
+						requiresReview: true,
+						execution: "normal",
+						archived: false,
+						steps: [],
+						evidence: ["ok"],
+						weight: 1,
+					},
+					{
+						id: "a2",
+						parentId: null,
+						order: 20,
+						title: "A2",
+						stage: "done",
+						updatedAt: 1500,
+						requiresReview: false,
+						execution: "normal",
+						archived: false,
+						steps: [],
+						evidence: ["ok"],
+						weight: 2,
+					},
+				],
+				events: [{ id: "e1", seq: 1 }],
+				comments: [{ id: "c1" }],
+				controlRequests: [],
+				receipts: [{ command: "cmd-a" }],
+			},
+			"plan-b": {
+				id: "plan-b",
+				title: "Plan B",
+				revision: 2,
+				tasks: [
+					{
+						id: "b1",
+						parentId: null,
+						order: 10,
+						title: "B1",
+						stage: "todo",
+						updatedAt: 900,
+						execution: "normal",
+						archived: false,
+						steps: [],
+						evidence: [],
+						weight: 1,
+					},
+				],
+				events: [],
+				comments: [],
+				controlRequests: [],
+				receipts: [],
+			},
+		},
+	};
+	const migrated = migrateBoards(v4, 4) as unknown as {
+		active: string;
+		revision: number;
+		usedAt: Record<string, number>;
+		planReceipts: unknown[];
+		trees: Record<
+			string,
+			{
+				id: string;
+				revision: number;
+				receipts: { command: string }[];
+				tasks: { id: string; requiresReview?: boolean }[];
+			}
+		>;
+	};
+	assert.equal(migrated.active, "plan-a");
+	assert.equal(migrated.revision, 0);
+	assert.deepEqual(migrated.planReceipts, []);
+	assert.equal(migrated.usedAt["plan-a"], 1500);
+	assert.equal(migrated.usedAt["plan-b"], 900);
+	assert.equal(migrated.trees["plan-a"]?.revision, 7);
+	assert.deepEqual(migrated.trees["plan-a"]?.receipts, [{ command: "cmd-a" }]);
+	assert.equal(migrated.trees["plan-b"]?.tasks[0]?.id, "b1");
+	const snap = snapshotOf(SESSION, migrated as never);
+	assert.deepEqual(
+		snap.trees.map((row) => [row.id, row.percent, row.completed, row.total, row.waiting, row.lastUsed]),
+		[
+			["plan-a", 100, 2, 2, 0, 1500],
+			["plan-b", 0, 0, 1, 0, 900],
+		],
+	);
+	assert.equal(snap.revision, 7, "the active tree revision stays the snapshot revision");
+	assert.equal(snap.boardRevision, 0);
 });
