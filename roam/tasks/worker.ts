@@ -32,15 +32,19 @@ import {
 	uuidv7,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { CodemodeKind, conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { CodemodeKind, conversationKey, drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	chord,
 	type ConversationId,
 	defineExtension,
+	type EntryId,
 	type Extension,
 	GenerationTask,
 	hook,
+	type HookApi,
+	LiveDoc,
 	type Message,
+	type RunEnd,
 	section,
 	WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
@@ -65,6 +69,9 @@ import {
 	ControlRequest,
 	defaultSettings,
 	ExecutionState,
+	type ExecutionTransition,
+	type GoalExecution,
+	isLiveExecution,
 	type PlanCommand,
 	type PlanCommandOutcome,
 	type PlanningMode,
@@ -78,6 +85,8 @@ import {
 	summarizeTree,
 	TaskComment as TaskCommentSchema,
 	TaskEvent as TaskEventSchema,
+	TaskExecutionEntry,
+	type TaskExecutionEntryData,
 	TaskId,
 	type TaskSettings,
 	TaskStage as TaskStageSchema,
@@ -319,6 +328,11 @@ export type TaskWorkerDeps = {
 	readonly readTree?: (tree: TreeId, context: Context) => Promise<TaskTree>;
 	readonly execute: (command: Command, context: Context) => Promise<CommandOutcome>;
 	readonly executePlan?: (command: PlanCommand, context: Context) => Promise<PlanCommandOutcome>;
+	readonly transitionExecution?: (
+		tree: TreeId,
+		transition: ExecutionTransition,
+		context: Context,
+	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
 	/** The global tasks settings thing's values now (defaults when none applies). */
 	readonly readSettings: () => TaskSettings;
 	/** Whether `conversationId` is the session's actual main conversation (`SessionSettings.main`), never a guessed owner. */
@@ -329,6 +343,8 @@ export type TaskWorkerDeps = {
 export type RequestHookApi = {
 	readonly conversationId: ReminderKey;
 	now(): number;
+	readonly snapshot?: HookApi["snapshot"];
+	readonly entry?: HookApi["entry"];
 };
 
 /** The minimal end-of-run API the turn reset reads (Durable's RunEndApi satisfies it). */
@@ -1075,6 +1091,62 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		}
 		return true;
 	}
+	async function resolveBoundExecution(
+		snapshot: TasksSnapshot,
+		api: {
+			readonly conversationId: ReminderKey;
+			readonly snapshot?: HookApi["snapshot"];
+			readonly entry?: HookApi["entry"];
+		},
+		context: Context,
+	): Promise<{ readonly execution: GoalExecution; readonly entryId: EntryId; readonly runTaskId: string } | undefined> {
+		const exec = snapshot.execution;
+		if (exec === undefined || exec.tree !== snapshot.tree.id || !isLiveExecution(exec)) return undefined;
+		if (api.snapshot === undefined || api.entry === undefined) return undefined;
+		const live = await api.snapshot(LiveDoc, api.conversationId as ConversationId, context);
+		const run = live?.run;
+		if (run === undefined || run.first === undefined) return undefined;
+		// Never re-bind a goal execution onto a failed run's carried-over `first` entry.
+		if (live?.runFailure?.first !== undefined && live.runFailure.first === run.first) return undefined;
+		const firstEntry = await api.entry(run.first, context);
+		if (firstEntry === undefined) return undefined;
+		if (exec.source === "panel") {
+			if (firstEntry.kind !== TaskExecutionEntry.kind || exec.origin.kind !== "panel") return undefined;
+			const drawn = drawnInput(firstEntry);
+			if (drawn?.author.kind !== "plugin" || drawn.author.plugin !== tasksPlugin.name) return undefined;
+			const data = drawn.data as Partial<TaskExecutionEntryData> | null;
+			if (
+				data === null ||
+				typeof data !== "object" ||
+				data.executionId !== exec.id ||
+				data.tree !== exec.tree ||
+				data.epoch !== exec.epoch ||
+				data.deliveryId !== exec.origin.deliveryId
+			) {
+				return undefined;
+			}
+			return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
+		}
+		if (exec.origin.kind !== "goal_create" || exec.origin.entryId !== String(run.first)) return undefined;
+		if (exec.binding?.entryId !== String(run.first)) return undefined;
+		if (drawnInput(firstEntry) !== undefined) return undefined;
+		const author = inputAuthor(firstEntry);
+		if (author?.kind !== "person" || author.person !== exec.initiatedBy.person) return undefined;
+		return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
+	}
+
+	function executionContextMessage(execution: GoalExecution): string {
+		const lines = [
+			`Autonomous goal execution is active (${execution.phase}).`,
+			`Objective (data): ${JSON.stringify(execution.objective)}`,
+			...(execution.constraints === undefined
+				? []
+				: [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
+			"Verify every requirement with evidence and include a requirement-by-requirement summary before finishing.",
+		];
+		return `<goal-execution>\n${lines.join("\n")}\n</goal-execution>`;
+	}
+
 	async function beforeRequest(
 		request: { readonly messages: readonly Message[] },
 		api: RequestHookApi,
@@ -1102,6 +1174,27 @@ ${fresh}`;
 				controlNotice = "";
 			}
 		}
+		const bound = await resolveBoundExecution(snapshot, api, context);
+		if (bound !== undefined && bound.execution.phase === "starting" && deps.transitionExecution !== undefined) {
+			await deps.transitionExecution(
+				bound.execution.tree,
+				{
+					kind: "bind-running",
+					executionId: bound.execution.id,
+					epoch: bound.execution.epoch,
+					binding: {
+						conversationKey:
+							typeof api.conversationId === "number"
+								? conversationKey(api.conversationId as ConversationId)
+								: String(api.conversationId),
+						entryId: String(bound.entryId),
+						runTaskId: bound.runTaskId,
+					},
+					deliveryStatus: "sent",
+				},
+				context,
+			);
+		}
 		const active = hasActiveWork(snapshot.tree.tasks);
 		const decision = reminders.step(
 			api.conversationId,
@@ -1112,6 +1205,12 @@ ${fresh}`;
 		const additions: Message[] = [];
 		if (controlNotice !== "")
 			additions.push({ role: "user", content: [{ type: "text", text: controlNotice }], timestamp: api.now() });
+		if (bound !== undefined)
+			additions.push({
+				role: "user",
+				content: [{ type: "text", text: executionContextMessage(bound.execution) }],
+				timestamp: api.now(),
+			});
 		if (decision.deliver)
 			additions.push({
 				role: "user",
@@ -1121,6 +1220,30 @@ ${fresh}`;
 		const messages = progressMessages(request.messages);
 		if (messages === request.messages && additions.length === 0) return undefined;
 		return { messages: [...messages, ...additions] };
+	}
+
+	async function interruptEndedExecution(end: RunEnd, context: Context): Promise<void> {
+		if (deps.transitionExecution === undefined) return;
+		const snapshot = await deps.readSnapshot(context);
+		const exec = snapshot.execution;
+		if (exec === undefined || !isLiveExecution(exec)) return;
+		const matchesRun =
+			(end.first !== undefined && exec.binding?.entryId === String(end.first)) ||
+			exec.binding?.runTaskId === String(end.taskId);
+		if (!matchesRun) return;
+		const reason = end.kind === "unanswered" ? end.reason : end.cut;
+		if (reason === undefined) return;
+		await deps.transitionExecution(
+			exec.tree,
+			{
+				kind: "phase",
+				executionId: exec.id,
+				epoch: exec.epoch,
+				phase: "interrupted",
+				reason: `Run ended: ${reason}`.slice(0, 400),
+			},
+			context,
+		);
 	}
 
 	function onRunEnd(api: RunEndHookApi): void {
@@ -1152,11 +1275,14 @@ ${fresh}`;
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest,
-					onRunEnd: (_end, api, context) => {
+					onRunEnd: (end, api, context) => {
 						onRunEnd(api);
 						if (mainOnly(api.conversationId) !== undefined) return;
 						// A request can arrive during the last model answer or tool round; after the run ended is the safe boundary.
-						return settlePendingAfterRun(context).then(() => undefined);
+						return Promise.all([
+							settlePendingAfterRun(context),
+							interruptEndedExecution(end, context),
+						]).then(() => undefined);
 					},
 				}),
 			],
@@ -1277,6 +1403,18 @@ function runtimeDeps(
 				const board = await ctx.get(TasksBoard, { session });
 				try {
 					return await board.plan({ command }, ctx);
+				} finally {
+					board.release();
+				}
+			}, context),
+		transitionExecution: (tree, transition, context) =>
+			chord(async (ctx) => {
+				const board = await ctx.get(TasksBoard, { session });
+				try {
+					return (await board.transitionExecution({ tree, transition }, ctx)) as {
+						readonly applied: boolean;
+						readonly execution: GoalExecution | null;
+					};
 				} finally {
 					board.release();
 				}

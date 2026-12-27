@@ -32,6 +32,7 @@ import {
 	ExecutionCommand,
 	ExecutionOutcome,
 	ExecutionReceipt,
+	ExecutionTransition,
 	GoalExecution,
 } from "./domain/execution.ts";
 import { measureTree } from "./domain/progress.ts";
@@ -493,6 +494,11 @@ export const TasksBoard = tasksPlugin.remote("board", {
 		plan: method(obj({ command: PlanCommand }), PlanCommandOutcome),
 		/** Applies one person-only goal execution command (start, pause, resume, stop). */
 		execution: method(obj({ command: ExecutionCommand }), ExecutionOutcome),
+		/** Applies one worker-only execution state transition guarded by (executionId, epoch). */
+		transitionExecution: method(
+			obj({ tree: TreeIdSchema, transition: ExecutionTransition }),
+			obj({ applied: bool(), execution: union([GoalExecution, nul()]) }),
+		),
 		/** Reads one stored plan tree (including inactive history) after session access is admitted. */
 		readTree: method(obj({ tree: TreeIdSchema }), TaskTree),
 	},

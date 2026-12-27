@@ -42,6 +42,7 @@ import {
 	type PlanningMode,
 	type TaskId,
 	TaskCommentEntry,
+	TaskExecutionEntry,
 	type TaskSettings,
 	TasksBoard,
 	TasksSettingsKind,
@@ -1311,5 +1312,125 @@ describe("reminders and planning modes (real harness)", () => {
 			assistantTexts.every((text) => !text.includes('"text":"Two."')),
 			"no second run consumed the queued answer",
 		);
+	});
+});
+
+describe("goal execution delivery and binding (real harness)", () => {
+	async function startGoalOn(
+		session: SessionId,
+		commandId: CommandId,
+	): Promise<{ execution: { id: string; epoch: number; phase: string; deliveryStatus?: string }; duplicate?: boolean }> {
+		const s = await snapshotOf(session);
+		const client = await t.client(owner, context);
+		return client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				return (await board.execution(
+					{
+						command: {
+							kind: "start",
+							commandId,
+							tree: s.tree.id,
+							expectedBoardRevision: s.boardRevision,
+							expectedTreeRevision: s.revision,
+						},
+					},
+					ctx,
+				)) as never;
+			} finally {
+				board.release();
+			}
+		}, context);
+	}
+
+	it("delivers one TaskExecutionEntry on duplicate start command IDs, binds only that run, and ignores unrelated messages", async () => {
+		const session = await scriptedSession("Panel start delivery", [
+			"Unrelated answer.",
+			"Started autonomous run.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "Ship delivery fix",
+							expectedOutcome: "Delivery binds cleanly",
+							tasks: [{ title: "Fix delivery", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		// An unrelated message runs first and completes without starting any execution.
+		await sendScriptedInput(session, "Unrelated question.");
+		await waitForSessionAnswer(session, "Unrelated answer.");
+		assert.equal((await snapshotOf(session)).execution, undefined);
+
+		const cmdId = uuidv7() as CommandId;
+		const first = await startGoalOn(session, cmdId);
+		const second = await startGoalOn(session, cmdId);
+		assert.equal(second.duplicate, true);
+		assert.equal(second.execution.id, first.execution.id);
+
+		await waitForSessionAnswer(session, "Started autonomous run.");
+		const entries = await conversationEntriesOf(session);
+		const execEntries = entries.filter((entry) => entry.kind === TaskExecutionEntry.kind);
+		assert.equal(execEntries.length, 1, "exactly one TaskExecutionEntry must be delivered");
+		const after = await snapshotOf(session);
+		assert.equal(after.execution?.deliveryStatus, "sent");
+		assert.ok(
+			after.execution?.binding?.entryId !== undefined,
+			`expected bound entryId after run executed, got ${JSON.stringify(after.execution)}`,
+		);
+	});
+
+	it("rejects starting a goal while the session is busy without writing state or steering the active run", async () => {
+		const started = join(slowDir, `started-busy-${uuidv7()}`);
+		const release = join(slowDir, `release-busy-${uuidv7()}`);
+		const session = await scriptedSession("Busy start rejected", [
+			callAnswer("slow_hold", { started, release }),
+			"Held finished.",
+		]);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title: "Busy goal",
+							expectedOutcome: "Must reject while busy",
+							tasks: [{ title: "Work", stage: "todo" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+
+		await sendScriptedInput(session, "Start holding.");
+		await waitForFile(started);
+		await assert.rejects(startGoalOn(session, uuidv7() as CommandId));
+		assert.equal((await snapshotOf(session)).execution, undefined, "busy rejection writes no execution state");
+		writeFileSync(release, "go");
+		await waitForSessionAnswer(session, "Held finished.");
+		const entries = await conversationEntriesOf(session);
+		assert.equal(entries.filter((entry) => entry.kind === TaskExecutionEntry.kind).length, 0);
 	});
 });

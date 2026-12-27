@@ -43,6 +43,7 @@ import {
 	type Command,
 	Command as CommandSchema,
 	type CommandId,
+	CommandId as CommandIdSchema,
 	type CommandOutcome,
 	CommandOutcome as CommandOutcomeSchema,
 	type DeliveryOutcome,
@@ -74,6 +75,8 @@ import {
 	SessionBoard as SessionBoardSchema,
 	type TaskCommentEntryData,
 	TaskCommentEntry,
+	type TaskExecutionEntryData,
+	TaskExecutionEntry,
 	TaskSettings,
 	type TaskSettings as TaskSettingsType,
 	TaskTree as TaskTreeSchema,
@@ -264,6 +267,10 @@ const TasksStore = tasksPlugin.local("store", {
 				transition: ExecutionTransitionSchema,
 			}),
 			obj({ applied: bool(), execution: union([GoalExecution, nul()]) }),
+		),
+		executionReceipt: method(
+			obj({ session: SessionIdSchema, commandId: CommandIdSchema }),
+			union([ExecutionOutcomeSchema, nul()]),
 		),
 		readTree: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), TaskTreeSchema),
 		revision: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), int({ min: 0 })),
@@ -650,6 +657,17 @@ export default defineFacet((host) => {
 					ctx,
 				);
 			},
+			executionReceipt: async ({ session, commandId }, ctx): Promise<ExecutionOutcome | null> => {
+				const board = (await boards.get(session, ctx)) as SessionBoard | undefined;
+				const found = board?.executionReceipts?.find((entry) => entry.command === commandId);
+				if (found === undefined) return null;
+				return {
+					tree: found.tree,
+					boardRevision: found.boardRevision,
+					execution: found.execution,
+					duplicate: true,
+				};
+			},
 			readTree: async ({ session, tree }, ctx): Promise<TaskTree> => {
 				const board = await boards.get(session, ctx);
 				const found = board?.trees[tree];
@@ -677,7 +695,8 @@ export default defineFacet((host) => {
 				snapshot: self.derive([board], ([value]) => snapshotOf(session, value as SessionBoard)),
 				execute: (args, ctx) => executeBoard(runtime.value, session, store, args.command, ctx),
 				plan: (args, ctx) => executePlan(session, store, args.command, ctx),
-				execution: (args, ctx) => executeGoalExecution(session, store, args.command, ctx),
+				execution: (args, ctx) => executeGoalExecution(runtime.value, session, store, args.command, ctx),
+				transitionExecution: (args, ctx) => transitionGoalExecution(session, store, args.tree, args.transition, ctx),
 				readTree: (args, ctx) => store.readTree({ session, tree: args.tree }, ctx) as Promise<TaskTree>,
 			};
 		},
@@ -859,8 +878,9 @@ async function executePlan(
 	return store.plan({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
 }
 
-/** Checks person edit + send permission and applies one person-only goal execution command. */
+/** Checks person edit + send permission, rejects known busy starts, persists receipt before sending, and delivers once. */
 async function executeGoalExecution(
+	runtime: ServerRuntime,
 	session: SessionId,
 	store: Reference<typeof TasksStore>,
 	command: ExecutionCommand,
@@ -885,7 +905,14 @@ async function executeGoalExecution(
 	} finally {
 		access.release();
 	}
-	return store.execution(
+
+	const needsDelivery = command.kind === "start" || command.kind === "resume";
+	const prior = needsDelivery ? await store.executionReceipt({ session, commandId: command.commandId }, ctx) : null;
+	if (prior === null && needsDelivery) {
+		await assertSessionIdle(runtime, session, ctx);
+	}
+
+	const outcome = await store.execution(
 		{
 			session,
 			actor: actorOf(principal),
@@ -895,6 +922,178 @@ async function executeGoalExecution(
 		},
 		ctx,
 	);
+	if (!needsDelivery) return outcome;
+	if (outcome.duplicate === true) {
+		if (outcome.execution.phase !== "starting" || outcome.execution.deliveryStatus !== "pending") {
+			return outcome;
+		}
+	}
+	if (outcome.execution.origin.kind !== "panel") return outcome;
+	const deliveryId = outcome.execution.origin.deliveryId;
+	const action = command.kind as "start" | "resume";
+	const delivered = await deliverExecutionStart(runtime, session, outcome.execution, action, deliveryId, ctx);
+	if (delivered.ok) {
+		const updated = await store.transitionExecution(
+			{
+				session,
+				tree: outcome.tree,
+				now: epochNow(),
+				transition: {
+					kind: "delivery",
+					executionId: outcome.execution.id,
+					epoch: outcome.execution.epoch,
+					deliveryStatus: "sent",
+				},
+			},
+			ctx,
+		);
+		return {
+			...outcome,
+			execution: (updated.execution as GoalExecution | null) ?? { ...outcome.execution, deliveryStatus: "sent" },
+		};
+	}
+	const failed = await store.transitionExecution(
+		{
+			session,
+			tree: outcome.tree,
+			now: epochNow(),
+			transition: {
+				kind: "phase",
+				executionId: outcome.execution.id,
+				epoch: outcome.execution.epoch,
+				phase: "interrupted",
+				reason: delivered.reason.slice(0, 400),
+			},
+		},
+		ctx,
+	);
+	return {
+		...outcome,
+		execution: (failed.execution as GoalExecution | null) ?? {
+			...outcome.execution,
+			phase: "interrupted",
+			reason: delivered.reason.slice(0, 400),
+		},
+	};
+}
+
+/** Checks worker/server identity before applying an execution state transition. */
+async function transitionGoalExecution(
+	session: SessionId,
+	store: Reference<typeof TasksStore>,
+	tree: TreeId,
+	transition: ExecutionTransition,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }> {
+	const principal = ctx.principal;
+	const allowed =
+		principal?.kind === "server" || (principal?.kind === "worker" && principal.session === session);
+	if (!allowed) {
+		throw forbidden("myroam.tasks: only the session worker may transition execution state", {
+			message: errorMessage("onlyAgentDecides"),
+		});
+	}
+	return store.transitionExecution({ session, tree, now: epochNow(), transition }, ctx) as Promise<{
+		readonly applied: boolean;
+		readonly execution: GoalExecution | null;
+	}>;
+}
+
+async function assertSessionIdle(
+	runtime: ServerRuntime,
+	session: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	try {
+		const status = await runtime.host.root(
+			async (root) => (await root.get(SessionControl, { session })).answer({ entries: 1 }, root),
+			ctx,
+		);
+		if (status.state !== "idle") {
+			throw invalid("args", "myroam.tasks: session is busy", {
+				message: errorMessage("executionSessionBusy"),
+			});
+		}
+	} catch (error) {
+		if (isChordError(error, "invalid")) throw error;
+		throw invalid("args", "myroam.tasks: session state unavailable", {
+			message: errorMessage("executionSessionBusy"),
+		});
+	}
+}
+
+async function deliverExecutionStart(
+	runtime: ServerRuntime,
+	session: SessionId,
+	execution: GoalExecution,
+	action: "start" | "resume",
+	deliveryId: string,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
+	const principal = ctx.principal;
+	if (principal?.kind !== "person") return { ok: false, reason: "Only a person may start goal execution." };
+	let access;
+	try {
+		access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
+	} catch {
+		return { ok: false, reason: "Session access check failed before delivery." };
+	}
+	const watching = new AbortController();
+	const lost = new AbortController();
+	const canAct = (now: { readonly ticks: readonly string[] } | null) =>
+		now !== null && now.ticks.includes("send") && now.ticks.some((tick) => WRITE_TICKS.has(tick));
+	try {
+		const answer = await until(access.answer, (now) => now !== undefined, ctx);
+		if (!canAct(answer)) return { ok: false, reason: "Edit or send access was revoked before delivery." };
+		void until(access.answer, (now) => !canAct(now), withAbortSignal(watching.signal, ctx)).then(
+			() => lost.abort(),
+			() => {
+				if (!watching.signal.aborted) lost.abort();
+			},
+		);
+		const data: TaskExecutionEntryData = {
+			executionId: execution.id,
+			tree: execution.tree,
+			epoch: execution.epoch,
+			action,
+			deliveryId,
+		};
+		const lines = [
+			action === "resume" ? "Tasks · Resume autonomous goal" : "Tasks · Start autonomous goal",
+			"",
+			`Goal: ${execution.tree}`,
+			`Objective (data): ${JSON.stringify(execution.objective)}`,
+			...(execution.constraints === undefined ? [] : [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
+			"",
+			"Work through the active goal tasks until the objective is met. Update task stages, steps, result, and verifiable evidence before concluding with a requirement-by-requirement summary.",
+		];
+		await runtime.host.root(
+			async (root) =>
+				(await root.get(SessionControl, { session })).send(
+					{
+						text: lines.join("\n"),
+						author: { kind: "plugin", plugin: tasksPlugin.name, name: "Tasks" },
+						entry: { kind: TaskExecutionEntry.kind, data },
+						requestId: `myroam.tasks:execution:${deliveryId}`,
+						whenBusy: "followUp",
+					},
+					root,
+				),
+			withAbortSignal(lost.signal, ctx),
+		);
+		return { ok: true };
+	} catch (error) {
+		if (lost.signal.aborted || isChordError(error, "forbidden")) {
+			return { ok: false, reason: "Access was revoked during delivery." };
+		}
+		return {
+			ok: false,
+			reason: error instanceof Error ? error.message : String(error),
+		};
+	} finally {
+		watching.abort();
+		access.release();
+	}
 }
 
 /**
