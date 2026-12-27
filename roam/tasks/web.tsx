@@ -33,6 +33,12 @@ export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "below", part: tasksPlugin.id("mini"), component: TasksMini });
 	entryRenderer(self, TaskCommentEntry, TaskCommentBody);
 	for (const [tool, label] of [
+		["goal_list", "cardPlanList"],
+		["goal_create", "cardPlanCreate"],
+		["goal_activate", "cardPlanActivate"],
+		["goal_get", "cardPlanGet"],
+		["goal_update", "cardPlanUpdate"],
+		// Keep cards in transcripts recorded before the goal tool rename.
 		["plan_list", "cardPlanList"],
 		["plan_create", "cardPlanCreate"],
 		["plan_activate", "cardPlanActivate"],
@@ -58,34 +64,38 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 });
 
-/** The progress and plan fields a task or plan tool's answer carries. */
+type CardGoal = {
+	readonly id?: string;
+	readonly title?: string;
+	readonly percent?: number;
+	readonly completed?: number;
+	readonly total?: number;
+	readonly waiting?: number;
+};
+
 type TaskCardAnswer = {
 	readonly progress?: { readonly percent?: number; readonly completed?: number; readonly total?: number };
-	readonly plan?: { readonly id?: string; readonly title?: string };
+	readonly goal?: CardGoal;
+	readonly goals?: readonly CardGoal[];
+	readonly plan?: CardGoal;
+	readonly plans?: readonly CardGoal[];
 	readonly active?: string;
-	readonly plans?: readonly {
-		readonly id?: string;
-		readonly title?: string;
-		readonly percent?: number;
-		readonly completed?: number;
-		readonly total?: number;
-		readonly waiting?: number;
-	}[][];
 	readonly tasks?: readonly {
 		readonly title?: string;
 		readonly stage?: string;
 		readonly task?: string;
 		readonly key?: string;
-	}[][];
+	}[];
 	readonly task?: { readonly title?: string; readonly stage?: string };
 };
 
 /**
- * An expandable transcript card for a task or plan tool call, through the verified `toolCard` registry: its summary
- * shows the plan title and progress, and the expansion lists the tasks or plans the answer carried. Nothing outside
+ * An expandable transcript card for a task or goal tool call, through the verified `toolCard` registry: its summary
+ * shows the goal title and progress, and the expansion lists the tasks or goals the answer carried. Nothing outside
  * the call's own answer is read.
  */
 export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "output"> }) {
+	const { t } = useMessages(messages);
 	let answer: TaskCardAnswer | undefined;
 	try {
 		answer = JSON.parse(call.output) as TaskCardAnswer;
@@ -93,20 +103,19 @@ export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "outp
 		return null;
 	}
 	if (answer === null || typeof answer !== "object") return null;
-	const progress = answer.progress;
-	const planTitle = typeof answer.plan?.title === "string" ? answer.plan.title.trim() : "";
-	const activePlan =
-		Array.isArray(answer.plans) && typeof answer.active === "string"
-			? answer.plans.find((row) => row.id === answer.active)
-			: undefined;
-	const plans = Array.isArray(answer.plans) ? answer.plans : [];
+	const goal = answer.goal ?? answer.plan;
+	const progress = answer.progress ?? goal;
+	const goalTitle = typeof goal?.title === "string" ? goal.title.trim() : "";
+	const rows = answer.goals ?? answer.plans;
+	const goals = Array.isArray(rows) ? rows : [];
+	const activeGoal = typeof answer.active === "string" ? goals.find((row) => row.id === answer.active) : undefined;
 	let summary: string | undefined;
 	if (progress !== undefined && typeof progress.percent === "number") {
 		const progressText = `${progress.percent}% · ${progress.completed ?? 0}/${progress.total ?? 0}`;
-		summary = planTitle === "" ? progressText : `${planTitle} · ${progressText}`;
-	} else if (planTitle !== "") summary = planTitle;
-	else if (typeof activePlan?.title === "string") summary = activePlan.title;
-	else if (plans.length > 0) summary = `${plans.length} plan${plans.length === 1 ? "" : "s"}`;
+		summary = goalTitle === "" ? progressText : `${goalTitle} · ${progressText}`;
+	} else if (goalTitle !== "") summary = goalTitle;
+	else if (typeof activeGoal?.title === "string") summary = activeGoal.title;
+	else if (goals.length > 0) summary = t("cardPlanCount", goals.length);
 	if (summary === undefined) return null;
 	const lines: string[] = [];
 	if (Array.isArray(answer.tasks)) {
@@ -120,13 +129,15 @@ export function TaskProgressCard({ call }: { readonly call: Pick<ToolCall, "outp
 	if (answer.task !== undefined && typeof answer.task === "object" && answer.task !== null) {
 		if (typeof answer.task.title === "string" && answer.task.title !== "") lines.push(answer.task.title);
 	}
-	for (const row of plans) {
+	for (const row of goals) {
 		if (typeof row.title !== "string" || row.title === "") continue;
 		const share = typeof row.percent === "number" ? `${row.percent}% · ${row.completed ?? 0}/${row.total ?? 0}` : "";
-		const waiting = typeof row.waiting === "number" && row.waiting > 0 ? `${row.waiting} waiting` : "";
-		const parts = [row.id === answer.active ? `${row.title} (active)` : row.title, share, waiting].filter(
-			(part) => part !== "",
-		);
+		const waiting = typeof row.waiting === "number" && row.waiting > 0 ? t("planWaitingBadge", row.waiting) : "";
+		const parts = [
+			row.id !== undefined && row.id === answer.active ? t("cardPlanActive", row.title) : row.title,
+			share,
+			waiting,
+		].filter((part) => part !== "");
 		lines.push(parts.join(" · "));
 	}
 	return (

@@ -1,4 +1,4 @@
-// The tasks plugin on the server: the session boards (one persisted keyed document per session, every plan keyed by
+// The tasks plugin on the server: the session boards (one persisted keyed document per session, every goal keyed by
 // its tree id), the read model the page and the worker hold, and the one command path both write through. Each
 // accepted command and its events commit in one document transaction; stale revisions and refusals write nothing.
 
@@ -73,10 +73,10 @@ import { applyCommand } from "./domain/transitions.ts";
 import { fail, TaskError } from "./domain/task.ts";
 import { tasksPlugin } from "./plugin.ts";
 
-/** One persisted document per session: its active tree and every plan by tree id. */
+/** One persisted document per session: its active tree and every goal by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 5,
+	version: 6,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -85,13 +85,15 @@ export const Boards = tasksPlugin.document("boards", {
 });
 
 /**
- * Versions 1 and 2 stored each plan's settings on its tree (`settings`): version 1 had no tool mode. The settings
+ * Versions 1 and 2 stored each goal's settings on its tree (`settings`): version 1 had no tool mode. The settings
  * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here. Version 4 made
  * Review imply a person's sign-off, so older persisted Review tasks without `requiresReview` get the requirement.
- * Version 5 adds the board revision, plan use times and plan-command receipts; legacy recency falls back to the
- * latest task update, or zero for an empty or never-updated plan.
+ * Version 5 adds the board revision, goal use times and plan-command receipts; legacy recency falls back to the
+ * latest task update, or zero for an empty or never-updated goal.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
+	// Version 6 only adds optional goal metadata and a new receipt variant.
+	if (from === 5) return old as unknown as SessionBoard;
 	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
@@ -190,7 +192,7 @@ function nextUseTime(board: Pick<SessionBoard, "usedAt">, now: EpochMs): EpochMs
 	return Math.max(now, latest + 1) as EpochMs;
 }
 
-/** Applies one plan command to a plain board copy; never mutates `board`. */
+/** Applies one goal command to a plain board copy; never mutates `board`. */
 export function applyPlanCommand(
 	board: SessionBoard,
 	command: PlanCommand,
@@ -200,18 +202,24 @@ export function applyPlanCommand(
 	const existing = board.planReceipts.find((receipt) => receipt.command === command.commandId);
 	if (existing !== undefined) {
 		const same =
-			existing.action === "create"
-				? command.kind === "plan-create" && existing.title === title
-				: command.kind === "plan-activate" && existing.tree === command.tree;
+			existing.action === "update"
+				? command.kind === "goal-update" &&
+					existing.tree === command.tree &&
+					existing.changes?.title === command.changes.title &&
+					existing.changes?.description === command.changes.description &&
+					existing.changes?.expectedOutcome === command.changes.expectedOutcome
+				: existing.action === "create"
+					? command.kind === "plan-create" && existing.title === title
+					: command.kind === "plan-activate" && existing.tree === command.tree;
 		if (!same)
-			fail("invalid", "planCommandConflict", "myroam.tasks: this plan command id was used for another request");
+			fail("invalid", "planCommandConflict", "myroam.tasks: this goal command id was used for another request");
 		return {
 			board,
 			outcome: {
 				tree: existing.tree,
 				revision: existing.revision,
 				result: {
-					kind: existing.action === "create" ? "created" : "activated",
+					kind: existing.action === "update" ? "updated" : existing.action === "create" ? "created" : "activated",
 					tree: existing.tree,
 					title: existing.title ?? board.trees[existing.tree]?.title ?? DEFAULT_TREE_TITLE,
 				},
@@ -225,15 +233,43 @@ export function applyPlanCommand(
 			"staleRevision",
 			`myroam.tasks: board revision ${command.expectedBoardRevision} is stale; the board is at ${board.revision}`,
 		);
+	if (command.kind === "goal-update") {
+		const { tree, changes } = command;
+		if (tree !== board.active) fail("invalid", "planNotActive", "myroam.tasks: activate this goal before editing it");
+		if (changes.title === undefined && changes.description === undefined && changes.expectedOutcome === undefined)
+			fail("invalid", "invalidCommand", "myroam.tasks: supply at least one goal field");
+		const current = board.trees[tree] ?? emptyTree(tree);
+		const title = changes.title?.trim() ?? current.title;
+		if (!title) fail("invalid", "planTitleRequired", "myroam.tasks: a goal needs a title");
+		const revision = board.revision + 1;
+		const receipt: PlanCommandReceipt = {
+			command: command.commandId,
+			action: "update",
+			tree,
+			title,
+			changes,
+			revision,
+			at: meta.now,
+		};
+		return {
+			board: {
+				...board,
+				revision,
+				trees: { ...board.trees, [tree]: { ...current, ...changes, title } },
+				planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
+			},
+			outcome: { tree, revision, result: { kind: "updated", tree, title } },
+		};
+	}
 	if (command.kind === "plan-create") {
 		if (title === undefined || title === "")
-			fail("invalid", "planTitleRequired", "myroam.tasks: a task plan needs a title");
-		if (title.length > 200) fail("invalid", "invalidCommand", "myroam.tasks: a plan title is too long");
+			fail("invalid", "planTitleRequired", "myroam.tasks: a goal needs a title");
+		if (title.length > 200) fail("invalid", "invalidCommand", "myroam.tasks: a goal title is too long");
 		const activeTree = board.trees[board.active];
 		if (activeTree?.controlRequests.some((request) => request.status === "pending"))
-			fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching plans");
+			fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching goals");
 		const id = meta.newId() as TreeId;
-		if (Object.hasOwn(board.trees, id)) fail("invalid", "invalidCommand", "myroam.tasks: duplicate plan id");
+		if (Object.hasOwn(board.trees, id)) fail("invalid", "invalidCommand", "myroam.tasks: duplicate goal id");
 		const created = { ...emptyTree(id), title };
 		const revision = board.revision + 1;
 		const used = nextUseTime(board, meta.now);
@@ -258,7 +294,7 @@ export function applyPlanCommand(
 			outcome: { tree: id, revision, result: { kind: "created", tree: id, title } },
 		};
 	}
-	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown plan command");
+	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown goal command");
 	if (command.tree === board.active) {
 		const titleNow = board.trees[command.tree]?.title ?? DEFAULT_TREE_TITLE;
 		const receipt: PlanCommandReceipt = {
@@ -282,12 +318,12 @@ export function applyPlanCommand(
 		};
 	}
 	const target = board.trees[command.tree];
-	if (target === undefined) fail("not-found", "planNotFound", `myroam.tasks: plan ${command.tree} does not exist`);
+	if (target === undefined) fail("not-found", "planNotFound", `myroam.tasks: goal ${command.tree} does not exist`);
 	if (
 		board.trees[board.active]?.controlRequests.some((request) => request.status === "pending") ||
 		target.controlRequests.some((request) => request.status === "pending")
 	)
-		fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching plans");
+		fail("invalid", "pendingControls", "myroam.tasks: resolve pending control requests before switching goals");
 	const revision = board.revision + 1;
 	const used = nextUseTime(board, meta.now);
 	const receipt: PlanCommandReceipt = {
@@ -369,7 +405,7 @@ export default defineFacet((host) => {
 								new TaskError(
 									"invalid",
 									"planNotActive",
-									`myroam.tasks: plan ${command.tree} is not active; switch to it first`,
+									`myroam.tasks: goal ${command.tree} is not active; switch to it first`,
 								),
 							);
 						if (!Object.hasOwn(current.trees, command.tree)) {
@@ -429,7 +465,7 @@ export default defineFacet((host) => {
 				const board = await boards.get(session, ctx);
 				const found = board?.trees[tree];
 				if (found === undefined) {
-					throw invalid("args", `myroam.tasks: plan ${tree} does not exist`, {
+					throw invalid("args", `myroam.tasks: goal ${tree} does not exist`, {
 						message: errorMessage("planNotFound"),
 					});
 				}
@@ -495,7 +531,7 @@ function toChordError(error: unknown): unknown {
 		: invalid("args", error.message, { message });
 }
 
-/** Ticks on the session's agent thing that show a person may change the plan (Participant or above). */
+/** Ticks on the session's agent thing that show a person may change the goal (Participant or above). */
 const WRITE_TICKS = new Set(["send", "stop", "archive", "configure"]);
 
 /** Refuses task, review, control and settings writes from a viewer; discussion comments keep their own delivery check. */
@@ -510,7 +546,7 @@ async function assertCanWrite(
 	try {
 		const answer = await until(access.answer, (now) => now !== undefined, ctx);
 		if (answer === null || !answer.ticks.some((tick) => WRITE_TICKS.has(tick))) {
-			throw forbidden("myroam.tasks: this caller may only read the plan", { message: errorMessage("readOnly") });
+			throw forbidden("myroam.tasks: this caller may only read the goal", { message: errorMessage("readOnly") });
 		}
 	} finally {
 		access.release();
@@ -529,8 +565,8 @@ async function sendControlRequest(
 	requestId: string,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	const action = command.action === "pause" ? "Pause plan" : "Resume plan";
-	const scope = command.task === undefined ? "whole plan" : `task ${command.task}`;
+	const action = command.action === "pause" ? "Pause goal" : "Resume goal";
+	const scope = command.task === undefined ? "whole goal" : `task ${command.task}`;
 	const instruction =
 		command.action === "pause"
 			? "Pause active work in this scope at a safe checkpoint and preserve saved progress. Do not advance paused tasks until a resume request is acknowledged. If other requested work remains, continue it; otherwise end the turn."
@@ -622,7 +658,7 @@ async function executeBoard(
 	return { ...outcome, revision, delivery };
 }
 
-/** Checks write permission and applies one plan command atomically on the board. */
+/** Checks write permission and applies one goal command atomically on the board. */
 async function executePlan(
 	session: SessionId,
 	store: Reference<typeof TasksStore>,

@@ -79,7 +79,7 @@ async function create(fields: Record<string, unknown>[]): Promise<{ task: string
 describe("task tools", () => {
 	it("task_create makes a batch with children and returns stable ids and a revision; task_list and task_get read it back", async () => {
 		const created = await create([
-			{ key: "p", title: "Build the plan", weight: 3, requiresReview: false },
+			{ key: "p", title: "Build the goal", weight: 3, requiresReview: false },
 			{ key: "c", parentKey: "p", title: "Write tests", steps: [{ title: "First case" }] },
 			{ key: "other", title: "Launch", owner: "Ann", priority: "high" },
 		]);
@@ -238,14 +238,14 @@ describe("task tools", () => {
 		);
 	});
 
-	it("lists plans, creates a second plan, scopes tasks to each and restores the first plan", async () => {
-		const listed = await tool("plan_list", {});
+	it("lists goals, creates a second goal, scopes tasks to each and restores the first goal", async () => {
+		const listed = await tool("goal_list", {});
 		assert.equal(listed.isError, false, listed.text);
 		const list = jsonOf(listed) as {
 			active: string;
 			revision: number;
 			boardRevision: number;
-			plans: {
+			goals: {
 				id: string;
 				title: string;
 				percent: number;
@@ -259,58 +259,84 @@ describe("task tools", () => {
 		assert.equal(list.active, before.active);
 		assert.equal(list.revision, before.boardRevision);
 		assert.equal(list.boardRevision, before.boardRevision);
-		const firstTitle = list.plans.find((plan) => plan.id === list.active)!.title;
-		assert.equal(typeof list.plans[0]!.lastUsed, "number");
+		const firstTitle = list.goals.find((goal) => goal.id === list.active)!.title;
+		assert.equal(typeof list.goals[0]!.lastUsed, "number");
 
-		const createdResult = await tool("plan_create", { title: "Launch plan", expectedRevision: list.revision });
+		const createdResult = await tool("goal_create", { title: "Launch goal", expectedRevision: list.revision });
 		assert.equal(createdResult.isError, false, createdResult.text);
 		const created = jsonOf(createdResult) as {
 			active: string;
 			revision: number;
-			plan: { id: string; title: string; percent: number; completed: number; total: number };
+			goal: { id: string; title: string; percent: number; completed: number; total: number };
 		};
-		assert.equal(created.plan.title, "Launch plan");
-		assert.notEqual(created.plan.id, list.active);
-		assert.equal(created.active, created.plan.id);
+		assert.equal(created.goal.title, "Launch goal");
+		assert.notEqual(created.goal.id, list.active);
+		assert.equal(created.active, created.goal.id);
 		assert.equal(created.revision, list.revision + 1);
-		assert.deepEqual([created.plan.percent, created.plan.completed, created.plan.total], [0, 0, 0]);
+		assert.deepEqual([created.goal.percent, created.goal.completed, created.goal.total], [0, 0, 0]);
 
 		const addedResult = await tool("task_create", { tasks: [{ title: "B only task" }] });
 		assert.equal(addedResult.isError, false, addedResult.text);
 		const added = jsonOf(addedResult) as {
 			tree: string;
-			plan: { id: string; title: string };
+			goal: { id: string; title: string };
 			progress: { total: number };
 		};
-		assert.equal(added.tree, created.plan.id);
-		assert.deepEqual(added.plan, { id: created.plan.id, title: "Launch plan" });
+		assert.equal(added.tree, created.goal.id);
+		assert.deepEqual(added.goal, { id: created.goal.id, title: "Launch goal" });
 		assert.equal(added.progress.total, 1);
 
-		const afterAdd = jsonOf(await tool("plan_list", {})) as { revision: number };
-		assert.equal(afterAdd.revision, created.revision, "the task write keeps the board revision");
-		const reactivatedResult = await tool("plan_activate", {
-			tree: list.active,
+		const edited = await tool("goal_update", {
+			goal: created.active,
+			title: "Ship",
+			description: "Release",
+			expectedOutcome: "Package delivered",
+			expectedBoardRevision: created.revision,
+		});
+		assert.equal(edited.isError, false, edited.text);
+		assert.equal(
+			(await tool("goal_update", { goal: created.active, title: "Stale", expectedBoardRevision: created.revision }))
+				.isError,
+			true,
+		);
+		assert.equal((await tool("goal_update", { goal: created.active, title: "   " })).isError, true);
+		const afterAdd = jsonOf(await tool("goal_list", {})) as { revision: number };
+		assert.equal(afterAdd.revision, created.revision + 1, "only the goal edit increments the board revision");
+		const reactivatedResult = await tool("goal_activate", {
+			goal: list.active,
 			expectedRevision: afterAdd.revision,
 		});
 		assert.equal(reactivatedResult.isError, false, reactivatedResult.text);
 		const reactivated = jsonOf(reactivatedResult) as {
 			active: string;
 			revision: number;
-			plan: { id: string; title: string };
+			goal: { id: string; title: string };
 		};
 		assert.equal(reactivated.active, list.active);
-		assert.equal(reactivated.plan.title, firstTitle);
+		assert.equal(reactivated.goal.title, firstTitle);
 		assert.equal(reactivated.revision, afterAdd.revision + 1);
 
+		const history = jsonOf(await tool("goal_get", { goal: created.active })) as {
+			goal: { title: string; description: string; expectedOutcome: string };
+			tasks: { title: string }[];
+		};
+		assert.equal(history.goal.title, "Ship");
+		assert.equal(history.goal.description, "Release");
+		assert.equal(history.goal.expectedOutcome, "Package delivered");
+		assert.deepEqual(
+			history.tasks.map((t) => t.title),
+			["B only task"],
+		);
+		assert.equal((await tool("goal_update", { goal: created.active, title: "History" })).isError, true);
 		const tasksResult = await tool("task_list", {});
 		assert.equal(tasksResult.isError, false, tasksResult.text);
 		const tasks = jsonOf(tasksResult) as {
 			tree: string;
-			plan: { id: string; title: string };
+			goal: { id: string; title: string };
 			tasks: { title: string }[];
 		};
 		assert.equal(tasks.tree, list.active);
-		assert.deepEqual(tasks.plan, { id: list.active, title: firstTitle });
+		assert.deepEqual(tasks.goal, { id: list.active, title: firstTitle });
 		assert.equal(
 			tasks.tasks.some((row) => row.title === "B only task"),
 			false,

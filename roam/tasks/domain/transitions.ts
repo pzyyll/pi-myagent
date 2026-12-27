@@ -218,7 +218,7 @@ function parentArchived(working: TaskTree, task: Task): boolean {
 function create(working: TaskTree, command: CreateCommand, run: Run): CommandResult {
 	if (command.tasks.length === 0) fail("invalid", "emptyBatch", "myroam.tasks: add at least one task");
 	if (working.tasks.length + command.tasks.length > TASK_LIMITS.tasks)
-		fail("invalid", "taskLimit", `myroam.tasks: at most ${TASK_LIMITS.tasks} tasks per plan`);
+		fail("invalid", "taskLimit", `myroam.tasks: at most ${TASK_LIMITS.tasks} tasks per goal`);
 	const keys = new Map<string, TaskId>();
 	const created: { readonly task: Task; readonly key?: string }[] = [];
 	for (const draft of command.tasks) {

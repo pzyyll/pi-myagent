@@ -81,7 +81,7 @@ export const REMINDER_INTERVAL_DEFAULT = 24;
 
 /** The one active tree a session starts with ("Start with one active tree"). */
 export const DEFAULT_TREE: TreeId = "main" as TreeId;
-export const DEFAULT_TREE_TITLE = "Plan";
+export const DEFAULT_TREE_TITLE = "Goal";
 
 /** Stages; the order is the board's and the list's order. */
 export const TaskStage = oneOf("todo", "in_progress", "review", "done");

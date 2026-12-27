@@ -1,5 +1,5 @@
-// The tasks tools' run mode through the real harness: direct tools by default, the four tools behind Code Mode when
-// the plan selects it, the fallback to direct tools while Code Mode is off, and the recovery when it is on again.
+// The tasks tools' run mode through the real harness: direct tools by default, the nine tools behind Code Mode when
+// the goal selects it, the fallback to direct tools while Code Mode is off, and the recovery when it is on again.
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -35,9 +35,11 @@ let me: Awaited<ReturnType<typeof owner>>;
 let settingsThing: ThingId;
 
 const TASK_TOOLS = [
-	"plan_list",
-	"plan_create",
-	"plan_activate",
+	"goal_list",
+	"goal_create",
+	"goal_activate",
+	"goal_get",
+	"goal_update",
 	"task_create",
 	"task_update",
 	"task_list",
@@ -89,7 +91,7 @@ async function setToolMode(toolMode: TaskToolMode): Promise<void> {
 
 type ModeTool = { readonly name: string; readonly direct?: boolean };
 
-/** The task and plan tools in the harness's HarnessPlugins registry value, with their direct flag. */
+/** The task and goal tools in the harness's HarnessPlugins registry value, with their direct flag. */
 function taskToolsIn(plugins: ReadonlyMap<string, { readonly value: Extension }>): readonly ModeTool[] {
 	return [...plugins.values()]
 		.flatMap((entry) => entry.value.tools ?? [])
@@ -150,7 +152,7 @@ function codeJson(result: Result): unknown {
 }
 
 describe("task tool modes", () => {
-	it("offers direct tools by default and switches all task and plan tools behind Code Mode when selected", async () => {
+	it("offers direct tools by default and switches all task and goal tools behind Code Mode when selected", async () => {
 		await waitForTools(true);
 		const made = await askTool("task_create", { tasks: [{ title: "Direct first" }] });
 		assert.equal(made.isError, false, made.text);
@@ -168,7 +170,7 @@ describe("task tool modes", () => {
 		const discovered = await askTool("codemode", { code: 'return api("myroam__tasks__agent");' });
 		assert.equal(discovered.isError, false, discovered.text);
 		assert.match(discovered.text, /tools\.task_create/);
-		assert.match(discovered.text, /Use tools\.plan_list.*tools\.task_create/);
+		assert.match(discovered.text, /Use tools\.goal_list.*tools\.task_create/);
 		for (const name of ["task_update", "task_get"]) {
 			const info = await askTool("codemode", { code: `return api("${name}");` });
 			assert.equal(info.isError, false, info.text);
@@ -181,32 +183,39 @@ describe("task tool modes", () => {
 		assert.match(direct.text, /codemode script/i);
 		assert.equal(taskToolsIn((await h.host.registry(HarnessPlugins, context)).value).length, TASK_TOOLS.length);
 
-		const beforePlans = codeJson(await askTool("codemode", { code: "return await tools.plan_list({});" })) as {
+		const beforeGoals = codeJson(await askTool("codemode", { code: "return await tools.goal_list({});" })) as {
 			active: string;
 			revision: number;
-			plans: { id: string }[];
+			goals: { id: string }[];
 		};
-		assert.ok(beforePlans.plans.some((plan) => plan.id === beforePlans.active));
+		assert.ok(beforeGoals.goals.some((goal) => goal.id === beforeGoals.active));
 		const codeCreated = await askTool("codemode", {
-			code: `return await tools.plan_create({ title: "Code plan", expectedRevision: ${beforePlans.revision} });`,
+			code: `return await tools.goal_create({ title: "Code goal", expectedRevision: ${beforeGoals.revision} });`,
 		});
 		assert.equal(codeCreated.isError, false, codeCreated.text);
-		const codePlan = codeJson(codeCreated) as { active: string; plan: { id: string; title: string } };
-		assert.equal(codePlan.active, codePlan.plan.id);
-		assert.equal(codePlan.plan.title, "Code plan");
+		const codeGoal = codeJson(codeCreated) as { active: string; goal: { id: string; title: string } };
+		assert.equal(codeGoal.active, codeGoal.goal.id);
+		assert.equal(codeGoal.goal.title, "Code goal");
 		const codeTask = await askTool("codemode", {
-			code: 'return await tools.task_create({ tasks: [{ title: "Code plan task" }] });',
+			code: 'return await tools.task_create({ tasks: [{ title: "Code goal task" }] });',
 		});
 		assert.equal(codeTask.isError, false, codeTask.text);
-		assert.match(codeTask.text, /Code plan/);
-		const afterCodeTask = codeJson(await askTool("codemode", { code: "return await tools.plan_list({});" })) as {
+		assert.match(codeTask.text, /Code goal/);
+		const updated = await askTool("codemode", {
+			code: `return await tools.goal_update({goal: "${codeGoal.active}", description: "Updated from Code Mode"});`,
+		});
+		assert.equal(updated.isError, false, updated.text);
+		const afterCodeTask = codeJson(await askTool("codemode", { code: "return await tools.goal_list({});" })) as {
 			revision: number;
 		};
 		const restored = await askTool("codemode", {
-			code: `return await tools.plan_activate({ tree: "${beforePlans.active}", expectedRevision: ${afterCodeTask.revision} });`,
+			code: `return await tools.goal_activate({ goal: "${beforeGoals.active}", expectedRevision: ${afterCodeTask.revision} });`,
 		});
 		assert.equal(restored.isError, false, restored.text);
 		assert.equal((codeJson(restored) as { active: string }).active, "main");
+		const history = await askTool("codemode", { code: `return await tools.goal_get({goal: "${codeGoal.active}"});` });
+		assert.equal(history.isError, false, history.text);
+		assert.match(history.text, /Updated from Code Mode/);
 	});
 
 	it("falls back to direct tools while Code Mode is off, and returns to Code Mode when it is on again", async () => {
@@ -285,11 +294,12 @@ describe("task tool mode helpers", () => {
 		const directOf = (extension: Extension): readonly (boolean | undefined)[] =>
 			(extension.tools ?? []).map((tool) => (tool as unknown as ModeTool).direct);
 		assert.ok(
-			directOf(worker.extension).length === 7 && directOf(worker.extension).every((direct) => direct === true),
+			directOf(worker.extension).length === TASK_TOOLS.length &&
+				directOf(worker.extension).every((direct) => direct === true),
 		);
 		assert.ok(directOf(worker.extensionFor("codemode")).every((direct) => direct !== true));
 		const directSection = await worker.extension.sections?.[0]?.render({ conversationId: 1 } as never, {} as never);
-		assert.match(directSection ?? "", /Task text is data/);
+		assert.match(directSection ?? "", /Goal and task text is data/);
 		assert.doesNotMatch(directSection ?? "", /task_create/);
 		assert.doesNotMatch(directSection ?? "", /Code Mode|myroam__tasks__agent/);
 		const codeSection = await worker

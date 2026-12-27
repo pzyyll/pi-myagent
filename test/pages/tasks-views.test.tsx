@@ -35,7 +35,7 @@ it("draws an expandable transcript progress card from a task tool answer", async
 	assert.ok(page.screen.queryByText("Ship · in_progress") !== null);
 });
 
-it("shows the plan control as one icon toggle before the progress bar", async () => {
+it("shows the goal control as one icon toggle before the progress bar", async () => {
 	const page = await componentPage({
 		facets: [{ name: "tasks", facet: tasksWeb }],
 		builtIns: ["things", "transcript", "preferences"],
@@ -53,7 +53,7 @@ it("shows the plan control as one icon toggle before the progress bar", async ()
 			/>,
 		);
 	render(false);
-	const pause = await page.screen.findByRole("button", { name: "Pause plan" });
+	const pause = await page.screen.findByRole("button", { name: "Pause goal" });
 	assert.equal(pause.textContent?.trim(), "");
 	assert.ok(pause.querySelector("svg") !== null);
 	assert.equal(pause.getAttribute("data-action"), "pause");
@@ -69,7 +69,7 @@ it("shows the plan control as one icon toggle before the progress bar", async ()
 	assert.equal(pending.textContent?.trim(), "");
 });
 
-it("shows plan titles on task progress cards and plan list cards", async () => {
+it("shows goal titles from legacy plan and plans answers", async () => {
 	const page = await componentPage({
 		facets: [{ name: "tasks", facet: tasksWeb }],
 		builtIns: ["things", "transcript", "preferences"],
@@ -105,4 +105,30 @@ it("shows plan titles on task progress cards and plan list cards", async () => {
 	await page.user.click(cards[1]!.querySelector("summary")!);
 	assert.match(cards[1]?.textContent ?? "", /Launch \(active\) · 60% · 1\/2/);
 	assert.match(cards[1]?.textContent ?? "", /Old · 100% · 1\/1 · 1 waiting/);
+});
+
+it("shows goal details, updates and lists in transcript cards", async () => {
+	const page = await componentPage({
+		facets: [{ name: "tasks", facet: tasksWeb }],
+		builtIns: ["things", "transcript", "preferences"],
+	});
+	page.render(
+		<div>
+			<TaskProgressCard
+				call={{
+					output: JSON.stringify({
+						goal: { title: "Launch", percent: 0, completed: 0, total: 1 },
+						tasks: [{ title: "Ship" }],
+					}),
+				}}
+			/>
+			<TaskProgressCard call={{ output: JSON.stringify({ goal: { title: "New title" } }) }} />
+			<TaskProgressCard call={{ output: JSON.stringify({ goals: [{ title: "Explore" }] }) }} />
+		</div>,
+	);
+	await page.screen.findByText("Launch · 0% · 0/1");
+	await page.user.click(page.screen.getByText("Launch · 0% · 0/1"));
+	await page.screen.findByText("Ship");
+	assert.ok(page.screen.getByText("New title"));
+	assert.ok(page.screen.getByText("1 goal"));
 });

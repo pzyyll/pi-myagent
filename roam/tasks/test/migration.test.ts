@@ -420,3 +420,25 @@ it("opens a version 4 board under version 5, preserving plans and deriving recen
 	assert.equal(snap.revision, 7, "the active tree revision stays the snapshot revision");
 	assert.equal(snap.boardRevision, 0);
 });
+
+it("preserves version 5 goal titles, revisions, usage and receipts without rewriting user text", () => {
+	const old = {
+		active: "main",
+		revision: 3,
+		usedAt: { main: 42 },
+		trees: {
+			main: {
+				id: "main",
+				title: "Plan",
+				revision: 1,
+				tasks: [],
+				events: [],
+				comments: [],
+				controlRequests: [],
+				receipts: [],
+			},
+		},
+		planReceipts: [{ command: "create", revision: 1, at: 42, action: "create", tree: "main", title: "Plan" }],
+	};
+	assert.deepEqual(migrateBoards(old, 5), old);
+});

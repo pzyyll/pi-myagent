@@ -74,7 +74,7 @@ it("browses a completed history plan read-only while the active plan keeps its o
 	assert.ok(page.screen.queryByText("Finished A") !== null);
 	assert.equal(page.screen.queryByText("Beta one"), null);
 	assert.equal((await boardSnapshot(session, page.person, page.name)).active, planB, "browsing did not activate A");
-	await page.user.click(page.screen.getByRole("button", { name: "Return to active plan" }));
+	await page.user.click(page.screen.getByRole("button", { name: "Return to active goal" }));
 	await waitFor(() => assert.equal(planTitle(), "/ Beta plan"));
 	assert.equal(percent(), "0%");
 	assert.equal(count(), "0 / 2 done");
@@ -98,7 +98,7 @@ it("requires a plan name, confirms before leaving unfinished work, creates and r
 		document.querySelector("[data-plan-confirm]")?.textContent ?? "",
 		/does not pause or stop running work/,
 	);
-	await page.user.click(page.screen.getByRole("button", { name: "Keep current plan" }));
+	await page.user.click(page.screen.getByRole("button", { name: "Keep current goal" }));
 	await waitFor(() => assert.equal(document.querySelector("[data-plan-confirm]"), null));
 	assert.equal((await boardSnapshot(session, page.person, page.name)).active, planB, "cancel keeps the active plan");
 	assert.ok(document.querySelector("[data-tasks-history-banner]") !== null, "the viewed history stays selected");
@@ -115,19 +115,19 @@ it("requires a plan name, confirms before leaving unfinished work, creates and r
 
 	// Alpha is complete, so creating the independent plan needs no confirmation.
 	await openPlanMenu(page);
-	await page.user.click(page.screen.getByRole("button", { name: "New plan" }));
-	const name = await page.screen.findByRole<HTMLInputElement>("textbox", { name: "Plan name" });
+	await page.user.click(page.screen.getByRole("button", { name: "New goal" }));
+	const name = await page.screen.findByRole<HTMLInputElement>("textbox", { name: "Goal name" });
 	const submit = page.screen.getByRole<HTMLButtonElement>("button", { name: "Create and activate" });
 	assert.equal(submit.disabled, true, "a plan name is required");
-	await page.user.type(name, "New goal plan");
+	await page.user.type(name, "Release goal");
 	assert.equal(submit.disabled, false);
 	await page.user.keyboard("{Enter}");
-	await waitFor(() => assert.equal(planTitle(), "/ New goal plan"));
+	await waitFor(() => assert.equal(planTitle(), "/ Release goal"));
 	assert.equal(document.querySelector("[data-plan-confirm]"), null);
 	const afterCreate = await boardSnapshot(session, page.person, page.name);
 	assert.notEqual(afterCreate.active, planA);
 	assert.notEqual(afterCreate.active, planB);
-	assert.equal(afterCreate.tree.title, "New goal plan");
+	assert.equal(afterCreate.tree.title, "Release goal");
 	assert.equal(afterCreate.tree.tasks.length, 0);
 	assert.equal(afterCreate.trees.find((row) => row.id === planA)?.completed, 1);
 	assert.equal(afterCreate.trees.find((row) => row.id === planB)?.total, 2);
@@ -261,7 +261,7 @@ it("scopes every view to the viewed history, keeps its edits disabled, surfaces 
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
 
 	// Returning to active B clears transient view selections and shows only B again.
-	await page.user.click(page.screen.getByRole("button", { name: "Return to active plan" }));
+	await page.user.click(page.screen.getByRole("button", { name: "Return to active goal" }));
 	await waitFor(() => assert.equal(planTitle(), "/ Active B"));
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
 	assert.equal(document.querySelector("[data-tasks-history-banner]"), null);
@@ -283,7 +283,7 @@ it("scopes every view to the viewed history, keeps its edits disabled, surfaces 
 	assert.equal(snap.tree.tasks.length, 2);
 });
 
-it("shows up to five recent other plans grouped by completion and All plans includes older unfinished plans", async () => {
+it("shows up to five recent other plans grouped by completion and All goals includes older unfinished plans", async () => {
 	const page = await componentPage({
 		as: "owner",
 		viewport: DESKTOP,
@@ -316,7 +316,7 @@ it("shows up to five recent other plans grouped by completion and All plans incl
 	assert.ok(document.querySelector('[data-plan-group="completed"]') !== null);
 	assert.match(document.querySelector("[data-tasks-plan-menu]")?.textContent ?? "", /Done plan 6/);
 
-	await page.user.click(page.screen.getByRole("button", { name: /All plans \(7\)/ }));
+	await page.user.click(page.screen.getByRole("button", { name: /All goals \(7\)/ }));
 	await waitFor(() => assert.ok(document.querySelector(`[data-plan-id="${older}"]`) !== null));
 	assert.equal(document.querySelectorAll("[data-plan-option]").length, 7);
 	assert.ok(document.querySelector('[data-plan-group="open"]') !== null);

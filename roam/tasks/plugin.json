@@ -3,5 +3,5 @@
 	"name": "myroam.tasks",
 	"version": "0.1.0",
 	"title": "Tasks",
-	"description": "One task tree per active plan in a session, with Kanban, List and Timeline views, a Drawer for details, and tools for the agent."
+	"description": "Organize session goals into tasks and steps. Track each goal in Timeline, List and Kanban views."
 }

@@ -336,6 +336,37 @@ describe("TasksBoard reads and writes", () => {
 		assert.equal((await snapshot(planning)).trees.length, 2);
 	});
 
+	it("edits goal metadata once without changing task progress, and detects conflicting retries", async () => {
+		const session = await makeSession("Edit goal");
+		await createTask(session, { title: "Keep task" });
+		const before = await snapshot(session);
+		const change = {
+			kind: "goal-update" as const,
+			tree: before.active,
+			commandId: "edit" as CommandId,
+			expectedBoardRevision: before.boardRevision,
+			changes: { title: " Ship ", description: "Release" },
+		};
+		const edited = await planCommand(session, change);
+		assert.equal(edited.result.title, "Ship");
+		assert.equal((await planCommand(session, change)).duplicate, true);
+		await refused(planCommand(session, { ...change, changes: { title: "Other" } }), "invalid", "planCommandConflict");
+		await planCommand(session, {
+			...change,
+			commandId: "more" as CommandId,
+			expectedBoardRevision: edited.revision,
+			changes: { expectedOutcome: "Published" },
+		});
+		const after = await snapshot(session);
+		assert.equal(after.boardRevision, before.boardRevision + 2);
+		assert.deepEqual(after.tree, {
+			...before.tree,
+			title: "Ship",
+			description: "Release",
+			expectedOutcome: "Published",
+		});
+	});
+
 	it("creates a first plan without persisting a synthetic default tree and refuses blank titles", async () => {
 		const fresh = await makeSession("Fresh plan");
 		const start = await snapshot(fresh);
@@ -391,7 +422,7 @@ describe("TasksBoard reads and writes", () => {
 		});
 		assert.equal(activatedA.result.kind, "activated");
 		assert.equal(activatedA.tree, TREE);
-		assert.equal(activatedA.result.title, "Plan");
+		assert.equal(activatedA.result.title, "Goal");
 		assert.equal(activatedA.revision, second.boardRevision + 1);
 		let snap = await snapshot(switching);
 		assert.equal(snap.active, TREE);

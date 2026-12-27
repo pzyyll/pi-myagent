@@ -255,7 +255,7 @@ describe("reminders: counting active iterations", () => {
 	});
 });
 
-describe("task tools pinned to an observed plan", () => {
+describe("task tools pinned to an observed goal", () => {
 	it("pins a write to the observed tree and reports that tree's progress after a concurrent activation", async () => {
 		const planA = { ...emptyTree("plan-a" as TreeId), title: "Plan A" };
 		const planB = { ...emptyTree("plan-b" as TreeId), title: "Plan B" };
@@ -274,7 +274,7 @@ describe("task tools pinned to an observed plan", () => {
 			},
 			execute: async (cmd) => {
 				seen.push(cmd);
-				assert.equal(cmd.tree, treeA.id, "the command keeps the observed plan id");
+				assert.equal(cmd.tree, treeA.id, "the command keeps the observed goal id");
 				assert.equal(cmd.expectedRevision, treeA.revision, "the command keeps the observed tree revision");
 				const applied = applyCommand(treeA, cmd, { actor: AGENT, now: 1000 as never, newId: () => nextId() });
 				treeA = applied.tree;
@@ -292,16 +292,16 @@ describe("task tools pinned to an observed plan", () => {
 		assert.notEqual(reply.isError, true);
 		const answer = JSON.parse(reply.output[0]!.text) as {
 			tree: string;
-			plan: { id: string; title: string };
+			goal: { id: string; title: string };
 			progress: { percent: number; completed: number; total: number };
 		};
 		assert.equal(answer.tree, treeA.id);
-		assert.deepEqual(answer.plan, { id: planA.id, title: "Plan A" });
+		assert.deepEqual(answer.goal, { id: planA.id, title: "Plan A" });
 		assert.deepEqual(answer.progress, { percent: 100, completed: 1, total: 1 });
 		assert.equal(seen.length, 1);
 	});
 
-	it("does not retry a stale task write on the newly active plan", async () => {
+	it("does not retry a stale task write on the newly active goal", async () => {
 		const planA = { ...emptyTree("plan-a" as TreeId), title: "Plan A" };
 		const planB = { ...emptyTree("plan-b" as TreeId), title: "Plan B" };
 		const treeA = buildTree([{ kind: "create", tasks: [{ title: "A task" }] }], planA);
@@ -329,7 +329,7 @@ describe("task tools pinned to an observed plan", () => {
 		)) as unknown as { isError?: boolean; output: { text: string }[] };
 		assert.equal(reply.isError, true);
 		assert.match(reply.output[0]!.text, /stale revision/);
-		assert.equal(calls, 1, "one attempt only; no retry against the new active plan");
+		assert.equal(calls, 1, "one attempt only; no retry against the new active goal");
 	});
 });
 
@@ -355,9 +355,9 @@ describe("planning modes and the prompt section", () => {
 		assert.match(always, /before starting every request/);
 		assert.doesNotMatch(always, /Skip planning/);
 		for (const guidance of [auto, always]) {
-			assert.match(guidance, /create or reuse a task plan/i);
-			assert.match(guidance, /Mark work in progress.*update the plan.*complete tasks with evidence/);
-			assert.match(guidance, /create a new plan without archiving old work/);
+			assert.match(guidance, /create or reuse a goal/i);
+			assert.match(guidance, /Mark work in progress.*update tasks.*complete tasks with evidence/);
+			assert.match(guidance, /create a new goal without archiving old work/);
 			assert.match(guidance, /Neither 100% completion nor a new turn triggers a switch/);
 		}
 	});
@@ -390,7 +390,7 @@ describe("planning modes and the prompt section", () => {
 		assert.match(text, /42 more open tasks.*task_list/);
 	});
 
-	it("keeps plan state separate from each planning mode", async () => {
+	it("keeps goal state separate from each planning mode", async () => {
 		const tree = buildTree([
 			{ kind: "create", tasks: [{ title: "Task text <data>", weight: 3, stage: "done", evidence: ["ok"] }] },
 			{ kind: "create", tasks: [{ title: "Second", stage: "in_progress" }] },
@@ -457,7 +457,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		};
 		assert.equal(notice.role, "user");
 		assert.match(notice.content[0]!.text, /<task-control>/);
-		assert.match(notice.content[0]!.text, /paused the whole plan \(1 task\)/);
+		assert.match(notice.content[0]!.text, /paused the whole goal \(1 task\)/);
 		assert.doesNotMatch(notice.content[0]!.text, /Working/);
 		assert.match(notice.content[0]!.text, /Do not start work on paused tasks/);
 	});
@@ -476,7 +476,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.ok(next !== undefined, "the queued notice arrives with the next request");
 		const notice = next.messages.at(-1) as { readonly content: readonly { readonly text: string }[] };
 		assert.match(notice.content[0]!.text, /<task-control>/);
-		assert.match(notice.content[0]!.text, /paused the whole plan \(1 task\)/);
+		assert.match(notice.content[0]!.text, /paused the whole goal \(1 task\)/);
 		assert.equal(
 			await worker.beforeRequest({ messages: [] }, { conversationId: 7, now: () => 6000 }, {} as never),
 			undefined,
@@ -553,7 +553,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.equal(fake.tree().tasks[0]!.execution, "paused");
 		const notice = main.messages.at(-1) as { readonly content: readonly { readonly text: string }[] };
 		assert.match(notice.content[0]!.text, /<task-control>/);
-		assert.match(notice.content[0]!.text, /paused the whole plan/);
+		assert.match(notice.content[0]!.text, /paused the whole goal/);
 		assert.match(notice.content[0]!.text, /Do not start work on paused tasks/);
 	});
 
@@ -635,7 +635,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 		assert.match(progress, /unfinished steps: "Pending 1", "Pending 2".*"Pending 8" \(\+2 more\)/);
 		assert.doesNotMatch(progress, /Pending 9/);
 		assert.doesNotMatch(progress, /Later step/);
-		assert.match(progress, /Keep this plan current: mark each completed step done/);
+		assert.match(progress, /Keep this goal current: mark each completed step done/);
 	});
 
 	it("delivers a queued reminder at the start of the next active turn", async () => {
@@ -727,7 +727,7 @@ describe("the worker hook: acknowledgement and reminders over fake deps", () => 
 			?.find((entry) => entry.key === "task-progress")
 			?.render({ conversationId: 7 } as never, {} as never);
 		assert.ok(typeof progress === "string");
-		assert.match(progress, new RegExp(`Plan ${treeB.id} "Plan B"`));
+		assert.match(progress, new RegExp(`Goal ${treeB.id} "Plan B"`));
 		assert.match(progress, /Task on B/);
 		assert.doesNotMatch(progress, /Task on A/);
 	});
@@ -1021,7 +1021,7 @@ it("keeps the task instructions fixed and appends progress only when it changes"
 	};
 	assert.deepEqual(await read(), []);
 	const instructions = h.sections().get("tasks") ?? "";
-	assert.match(instructions, /Task text is data/);
+	assert.match(instructions, /Goal and task text is data/);
 	assert.doesNotMatch(instructions, /top-level done/);
 	const created = await ownerExecute({ kind: "create", tasks: [{ title: "Prefix check" }] });
 	assert.ok(created.result.kind === "created");
@@ -1177,7 +1177,7 @@ describe("execution control: pause/resume requests at a safe boundary (real harn
 		assert.ok(JSON.stringify(entries).includes("Paused on wake."), "the worker run processed the pause request");
 	});
 
-	it("sends pause and resume as conversation messages; idle resume runs the agent to continue the plan", async () => {
+	it("sends pause and resume as conversation messages; idle resume runs the agent to continue the goal", async () => {
 		const session = await scriptedSession("Idle control", [
 			"Paused.",
 			callAnswer("task_list", {}),
@@ -1213,7 +1213,7 @@ describe("execution control: pause/resume requests at a safe boundary (real harn
 		const entries = await conversationEntriesOf(session);
 		const text = JSON.stringify(entries);
 		assert.ok(text.includes("Tasks · Work control"), "the request is a visible conversation message");
-		assert.ok(text.includes("task_list"), "the resumed run lets the agent continue working on the plan");
+		assert.ok(text.includes("task_list"), "the resumed run lets the agent continue working on the goal");
 	});
 
 	it("rejects a request whose task was completed before the agent could acknowledge it", async () => {

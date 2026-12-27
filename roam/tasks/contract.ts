@@ -33,6 +33,7 @@ import {
 	ControlRequest,
 	DEFAULT_TREE,
 	DEFAULT_TREE_TITLE,
+	NOTE_MAX,
 	PlanningMode as PlanningModeSchema,
 	REMINDER_INTERVAL_MAX,
 	REMINDER_INTERVAL_MIN,
@@ -88,8 +89,15 @@ export const CommandReceipt = obj({
 });
 export type CommandReceipt = Static<typeof CommandReceipt>;
 
-/** One plan's task tree with its events, discussions and control requests. */
+const GoalDetails = {
+	description: opt(str({ max: NOTE_MAX })),
+	expectedOutcome: opt(str({ max: NOTE_MAX })),
+};
+export const GoalPatch = { title: opt(str({ min: 1, max: 200 })), ...GoalDetails };
+
+/** One goal's task tree with its events, discussions and control requests. */
 export const TaskTree = obj({
+	...GoalDetails,
 	id: TreeIdSchema,
 	title: str({ min: 1, max: 200 }),
 	revision: int({ min: 0 }),
@@ -109,7 +117,8 @@ export const PlanCommandReceipt = obj({
 	command: CommandIdSchema,
 	revision: int({ min: 0 }),
 	at: EpochMsSchema,
-	action: oneOf("create", "activate"),
+	action: oneOf("create", "activate", "update"),
+	changes: opt(obj(GoalPatch)),
 	tree: TreeIdSchema,
 	title: opt(str({ max: 200 })),
 });
@@ -126,7 +135,7 @@ export const SessionBoard = obj({
 export type SessionBoard = Static<typeof SessionBoard>;
 
 /** One tree's summary in the session snapshot: progress, waiting reviews and last-use time. */
-export const TreeSummary = obj({
+const summaryFields = {
 	id: TreeIdSchema,
 	title: str({ max: 200 }),
 	percent: num({ min: 0, max: 100 }),
@@ -134,7 +143,9 @@ export const TreeSummary = obj({
 	total: int({ min: 0 }),
 	waiting: int({ min: 0 }),
 	lastUsed: EpochMsSchema,
-});
+};
+export const TreeSummary = obj(summaryFields);
+export const GoalDetailSummary = obj({ ...summaryFields, ...GoalDetails });
 export type TreeSummary = Static<typeof TreeSummary>;
 
 /** A plan is complete only when it has counted top-level tasks and all of them are done. */
@@ -307,11 +318,19 @@ export const ActivatePlanCommand = obj({
 export type ActivatePlanCommand = Static<typeof ActivatePlanCommand>;
 
 /** Every plan command: separate from task transitions, versioned by the board revision. */
-export const PlanCommand = union([CreatePlanCommand, ActivatePlanCommand]);
+const UpdateGoalCommand = obj({
+	kind: lit("goal-update"),
+	commandId: CommandIdSchema,
+	expectedBoardRevision: int({ min: 0 }),
+	tree: TreeIdSchema,
+	changes: obj(GoalPatch),
+});
+export const PlanCommand = union([CreatePlanCommand, ActivatePlanCommand, UpdateGoalCommand]);
 export type PlanCommand = Static<typeof PlanCommand>;
 
 /** What a plan command did. */
 export const PlanCommandResult = union([
+	obj({ kind: lit("updated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 	obj({ kind: lit("created"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 	obj({ kind: lit("activated"), tree: TreeIdSchema, title: str({ max: 200 }) }),
 ]);

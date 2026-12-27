@@ -224,6 +224,8 @@ for (const [name, viewport] of [
 		const bar = progress.querySelector('[role="progressbar"]');
 		assert.ok(bar !== null);
 		assert.equal(bar.querySelectorAll("[data-tasks-segment]").length, 0, "an empty plan has no filled segment");
+		assert.equal(bar.getAttribute("aria-label"), "Goal progress");
+		await page.screen.findByText("Create a task to start working toward this goal.");
 		assert.deepEqual(page.errors, []);
 	});
 }
