@@ -128,9 +128,9 @@ it("follows later changes of the settings thing", async () => {
 	await page.screen.findByText("Code mode");
 });
 
-it("selects a grouped searchable reviewer model atomically with keyboard support and distinguishes equal model names", async () => {
+it("selects a reviewer model using the standard PickRow atomically and distinguishes equal model names", async () => {
 	const { page, thing } = await open(true);
-	const alpha = await addSettingsTestProvider(page.team, page.person, "Provider Alpha");
+	await addSettingsTestProvider(page.team, page.person, "Provider Alpha");
 	const beta = await addSettingsTestProvider(page.team, page.person, "Provider Beta");
 	await page.screen.findByText("Agent self-check");
 	assert.equal(document.querySelector("[data-tasks-settings-reviewer]"), null, "reviewer row hidden under self-check");
@@ -141,28 +141,20 @@ it("selects a grouped searchable reviewer model atomically with keyboard support
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-settings-reviewer]") !== null));
 	assert.equal((await readTasksSettings(page.team, thing)).verification, "self");
 
-	// Open the inline reviewer picker and search by provider and model.
-	const trigger = document.querySelector<HTMLButtonElement>("[data-tasks-settings-reviewer-trigger]");
-	assert.ok(trigger !== null, "reviewer picker trigger exists");
-	await page.user.click(trigger);
-	const search = await page.screen.findByRole<HTMLInputElement>("textbox", { name: /Search reviewer models/i });
-	const listbox = document.querySelector("[data-tasks-settings-reviewer-list]");
-	assert.ok(listbox !== null, "grouped reviewer list exists");
-	assert.equal(listbox.querySelectorAll("[data-reviewer-group]").length, 2, "models are grouped under both providers");
+	// Open the standard PickRow list and confirm equal model names stay distinguishable by provider label.
+	await waitFor(() =>
+		assert.ok(
+			document.querySelector("[data-tasks-settings-reviewer]")?.textContent?.includes("Choose a reviewer model"),
+		),
+	);
+	await page.user.click(page.screen.getByText("Choose a reviewer model…"));
+	const alphaOptions = await page.screen.findAllByRole("menuitemradio", { name: /\(Provider Alpha\)$/ });
+	const betaOptions = await page.screen.findAllByRole("menuitemradio", { name: /\(Provider Beta\)$/ });
+	assert.ok(alphaOptions.length >= 1, "Provider Alpha models are listed");
+	assert.ok(betaOptions.length >= 1, "Provider Beta models are listed");
 
-	// Search by model ID: equal model names from both providers stay distinguishable.
-	await page.user.type(search, "faux-1");
-	const both = [...listbox.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-	assert.equal(both.length, 2);
-	assert.ok(both.some((el) => el.dataset.reviewerProvider === alpha));
-	assert.ok(both.some((el) => el.dataset.reviewerProvider === beta));
-
-	// Narrow by provider name and select via keyboard.
-	await page.user.clear(search);
-	await page.user.type(search, "Provider Beta");
-	const betaOptions = [...listbox.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-	assert.equal(betaOptions.length, 2);
-	await page.user.keyboard("{ArrowDown}{Enter}");
+	// Pick the first Provider Beta model.
+	await page.user.click(betaOptions[0]!);
 
 	await waitFor(async () => {
 		const saved = await readTasksSettings(page.team, thing);
@@ -193,7 +185,6 @@ it("shows the saved reviewer read-only to viewers without exposing the model pic
 		reviewer: { provider: "prov-x", model: "model-y" },
 	});
 	await page.screen.findByText("Independent model");
-	await page.screen.findByText("model-y · prov-x");
-	assert.equal(document.querySelector("[data-tasks-settings-reviewer-trigger]"), null);
+	await page.screen.findByText("model-y (prov-x)");
 	assert.equal(document.querySelector("input, button"), null);
 });
