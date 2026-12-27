@@ -246,7 +246,7 @@ it("scopes every view to the viewed history, keeps its edits disabled, surfaces 
 	assert.match(kanban.textContent ?? "", /Alpha work/);
 	assert.doesNotMatch(kanban.textContent ?? "", /Beta one/);
 	for (const card of kanban.querySelectorAll<HTMLElement>("[data-tasks-kanban-card]")) {
-		assert.equal(card.getAttribute("draggable"), "false");
+		assert.equal(card.getAttribute("aria-disabled"), "true");
 	}
 	const moveButtons = [...kanban.querySelectorAll<HTMLButtonElement>("[data-tasks-card-actions] button")];
 	assert.ok(moveButtons.length > 0);
