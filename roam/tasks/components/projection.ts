@@ -33,12 +33,6 @@ export function byOrder(a: Task, b: Task): number {
 	return a.order - b.order || a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-/** Done cards on the Kanban: newest completion first. Other lanes keep sibling order. */
-export function byLane(a: Task, b: Task): number {
-	if (a.stage === "done" && b.stage === "done") return b.updatedAt - a.updatedAt || byOrder(a, b);
-	return byOrder(a, b);
-}
-
 /** Number text as the page shows it: `#01`. */
 export function numberText(value: number): string {
 	return `#${String(value).padStart(2, "0")}`;

@@ -74,7 +74,7 @@ for (const [viewport, color] of [
 	});
 }
 
-it("shows completed cards newest first without changing their stored order", async () => {
+it("inserts a newly completed card first and keeps a later manual position", async () => {
 	const { page, idByTitle, session } = await openKanban([
 		{ title: "Old", stage: "done", evidence: ["Old"] },
 		{ title: "Middle", stage: "done", evidence: ["Middle"] },
@@ -89,16 +89,28 @@ it("shows completed cards newest first without changing their stored order", asy
 	await waitFor(() =>
 		assert.deepEqual(doneIds(), [idByTitle.get("New"), idByTitle.get("Old"), idByTitle.get("Middle")]),
 	);
-	const after = await boardSnapshot(session, page.person, page.name);
-	assert.deepEqual(
-		after.tree.tasks.map((task) => task.order),
-		[10, 20, 30],
+	const placed = await boardSnapshot(session, page.person, page.name);
+	const orderOf = (title: string) => placed.tree.tasks.find((task) => task.title === title)!.order;
+	assert.ok(orderOf("New") < orderOf("Old"));
+	await personMoveTask(session, page.person, page.name, {
+		task: idByTitle.get("New")!,
+		order: orderOf("Middle") + 10,
+	});
+	await waitFor(() =>
+		assert.deepEqual(doneIds(), [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]),
 	);
 	await page.user.click(page.screen.getByRole("button", { name: "List" }));
-	const listIds = [...document.querySelectorAll('[data-list-stage="done"] [data-task-id]')].map((row) =>
-		row.getAttribute("data-task-id"),
+	const list = await waitFor(() => {
+		const rows = [...document.querySelectorAll('[data-tasks-view="list"] [data-task-id]')];
+		assert.ok(rows.length === 3);
+		return rows.map((row) => row.getAttribute("data-task-id"));
+	});
+	assert.deepEqual(list, [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]);
+	const after = await boardSnapshot(session, page.person, page.name);
+	assert.deepEqual(
+		after.tree.tasks.map((task) => task.title),
+		["Old", "Middle", "New"],
 	);
-	assert.deepEqual(listIds, [idByTitle.get("Old"), idByTitle.get("Middle"), idByTitle.get("New")]);
 });
 
 function matrixStats(element: Element): { angleDeg: number; scaleX: number; scaleY: number } {

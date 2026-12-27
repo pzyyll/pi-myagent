@@ -1,5 +1,5 @@
-// The Kanban view: four v5 stage lanes with glyph headers and equal-height columns. Cards keep sibling
-// order, except Done, which shows the newest completion first; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
+// The Kanban view: four v5 stage lanes with glyph headers and equal-height columns. Cards are ordered by sibling
+// order; dragging moves a card between stages or to a position in a lane, while the move buttons stay available to
 // keyboard focus and hover. A selected card keeps the prototype's outline.
 
 import { Button, IconButton, Tooltip } from "@earendil-works/elanor-react";
@@ -27,7 +27,7 @@ import {
 	type TaskTree,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
-import { type BoardPlain, byLane, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
+import { type BoardPlain, byOrder, numberText, stageLabel, taskDuration } from "./projection.ts";
 import { ReviewMark } from "./ReviewMark.tsx";
 import { StageGlyph } from "./StageGlyph.tsx";
 import styles from "./tasks.module.css";
@@ -574,7 +574,7 @@ function useKanbanJumpMotion(
 	useLayoutEffect(() => () => cancelAll(), []);
 }
 
-/** The board: one lane per stage. Done is newest completion first; the other lanes keep sibling order. */
+/** The board: one lane per stage, cards ordered by their sibling order. */
 export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen, readOnly = false }: KanbanProps) {
 	const { t } = useMessages(messages);
 	const [dragging, setDragging] = useState<TaskId | null>(null);
@@ -623,7 +623,7 @@ export function Kanban({ tree, tasks, numbers, plain, selected, onSelect, onOpen
 				{LANE_PAIRS.map((pair) => (
 					<div className={styles.lanePair} key={pair[0]}>
 						{pair.map((stage) => {
-							const rows = tasks.filter((task) => task.stage === stage).sort(byLane);
+							const rows = tasks.filter((task) => task.stage === stage).sort(byOrder);
 							return (
 								<section
 									className={over === stage ? `${styles.lane} ${styles.laneOver}` : styles.lane}

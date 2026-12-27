@@ -329,6 +329,7 @@ describe("applyCommand: stages, active time and blocks", () => {
 
 		h.commit({ kind: "update", task: task.id, evidence: ["ok"], stage: "done" }, { now: 5500 });
 		assert.equal(h.tree.tasks[0]!.stage, "done");
+		assert.equal(h.tree.tasks[0]!.order, 10, "the only sibling keeps its order");
 		assert.equal(h.tree.tasks[0]!.activeMs, 2500, "the paused gap 2000–4000 is not counted");
 		assert.equal(h.tree.tasks[0]!.activeSince, null);
 	});
@@ -425,6 +426,25 @@ describe("applyCommand: completion rules", () => {
 });
 
 describe("applyCommand: move, archive and restore", () => {
+	it("places a newly completed task first and keeps a later manual order", () => {
+		const h = new Harness();
+		const older = createTask(h, { evidence: ["ok"], stage: "done" });
+		const newer = createTask(h, { evidence: ["ok"] });
+		assert.equal(older.order, 10);
+		assert.equal(newer.order, 20);
+		const done = h.commit({ kind: "update", task: newer.id, stage: "done" });
+		assert.equal(done.tree.tasks.find((task) => task.id === newer.id)!.order, 0);
+		assert.equal(done.tree.tasks.find((task) => task.id === older.id)!.order, 10);
+		const edited = h.commit({ kind: "update", task: newer.id, note: "still done" });
+		assert.equal(edited.tree.tasks.find((task) => task.id === newer.id)!.order, 0);
+		const manual = h.commit({ kind: "move", task: newer.id, order: 30 });
+		assert.equal(manual.tree.tasks.find((task) => task.id === newer.id)!.order, 30);
+		const moved = h.commit({ kind: "move", task: older.id, stage: "in_progress" });
+		const again = h.commit({ kind: "move", task: older.id, stage: "done", order: 40 });
+		assert.equal(again.tree.tasks.find((task) => task.id === older.id)!.order, 40);
+		assert.equal(moved.tree.tasks.find((task) => task.id === older.id)!.order, 10);
+	});
+
 	it("moves a task across stages and reorders without changing events", () => {
 		const h = new Harness();
 		const task = createTask(h, { evidence: ["ok"] });

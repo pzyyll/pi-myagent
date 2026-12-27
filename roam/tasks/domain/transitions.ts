@@ -163,6 +163,13 @@ function nextOrder(tasks: readonly Task[], parentId: TaskId | null): number {
 	return max + 10;
 }
 
+/** Puts a newly completed task first among its siblings. Later manual orders stay put. */
+function placeCompletedFirst(tasks: readonly Task[], task: Task): void {
+	let min = task.order;
+	for (const sibling of tasks) if (sibling.parentId === task.parentId && sibling.order < min) min = sibling.order;
+	if (min < task.order) task.order = Math.max(0, min - 10);
+}
+
 function findTask(working: TaskTree, id: TaskId): Task {
 	const task = working.tasks.find((candidate) => candidate.id === id);
 	if (task === undefined) fail("not-found", "taskNotFound", `myroam.tasks: task ${id} does not exist`);
@@ -403,6 +410,7 @@ function update(working: TaskTree, command: UpdateCommand, run: Run): CommandRes
 	if (task.stage === "review" && (task.execution === "blocked" || task.blockReason !== null))
 		fail("invalid", "reviewCannotBlock", `myroam.tasks: task ${task.id} cannot be blocked while waiting for review`);
 	const stageChanged = task.stage !== previousStage;
+	if (stageChanged && task.stage === "done") placeCompletedFirst(working.tasks, task);
 	if (task.stage === "done") assertDoneInvariants(working, task, run.actor, previousStage !== "done");
 	let commented = false;
 	if (command.comment !== undefined) {
@@ -461,6 +469,11 @@ function move(working: TaskTree, command: MoveCommand, run: Run): CommandResult 
 			task.order = command.order;
 			reordered = true;
 		}
+	}
+	if (movedStage && task.stage === "done" && command.order === undefined) {
+		const before = task.order;
+		placeCompletedFirst(working.tasks, task);
+		reordered = task.order !== before;
 	}
 	if (!movedStage && !reordered) fail("invalid", "nothingToChange", "myroam.tasks: the move changes nothing");
 	const reviewLocked = movedStage && task.stage === "review" && !task.requiresReview;
