@@ -7,6 +7,7 @@ import {
 	type Admission,
 	type AdmitSelf,
 	allow,
+	bool,
 	constant,
 	type Ctx,
 	defineFacet,
@@ -22,12 +23,14 @@ import {
 	type JsonValue,
 	keyed,
 	method,
+	nul,
 	obj,
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
 	SessionId as SessionIdSchema,
 	type Watchable,
+	union,
 	until,
 	uuidv7,
 	withAbortSignal,
@@ -43,6 +46,15 @@ import {
 	type CommandOutcome,
 	CommandOutcome as CommandOutcomeSchema,
 	type DeliveryOutcome,
+	type ExecutionCommand,
+	ExecutionCommand as ExecutionCommandSchema,
+	type ExecutionId,
+	ExecutionInitiator,
+	type ExecutionOutcome,
+	ExecutionOutcome as ExecutionOutcomeSchema,
+	type ExecutionTransition,
+	ExecutionTransition as ExecutionTransitionSchema,
+	GoalExecution,
 	type PlanCommand,
 	PlanCommand as PlanCommandSchema,
 	type PlanCommandOutcome,
@@ -75,13 +87,18 @@ import {
 } from "./contract.ts";
 import { errorMessage, type TaskErrorKey } from "./messages.ts";
 import { applyCommand } from "./domain/transitions.ts";
+import {
+	applyExecutionCommand,
+	applyExecutionTransition,
+	hasLiveExecution,
+} from "./domain/execution.ts";
 import { fail, TaskError } from "./domain/task.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 /** One persisted document per session: its active tree and every goal by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 7,
+	version: 8,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -94,12 +111,13 @@ export const Boards = tasksPlugin.document("boards", {
  * now live in the global `TasksSettingsKind` thing, so the tree's old `settings` is dropped here. Version 4 made
  * Review imply a person's sign-off, so older persisted Review tasks without `requiresReview` get the requirement.
  * Version 5 adds the board revision, goal use times and plan-command receipts; legacy recency falls back to the
- * latest task update, or zero for an empty or never-updated goal.
+ * latest task update, or zero for an empty or never-updated goal. Version 8 adds per-tree autonomous execution
+ * records (absent meaning tracking) and execution command receipts.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	// Version 6 only adds optional goal metadata and a new receipt variant.
 	// Version 7 adds optional initial task receipts.
-	if (from === 5 || from === 6) return old as unknown as SessionBoard;
+	if (from === 5 || from === 6 || from === 7) return old as unknown as SessionBoard;
 	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
@@ -206,7 +224,7 @@ export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
 		board: keyed(SessionBoardSchema),
@@ -227,6 +245,25 @@ const TasksStore = tasksPlugin.local("store", {
 				command: PlanCommandSchema,
 			}),
 			PlanCommandOutcomeSchema,
+		),
+		execution: method(
+			obj({
+				session: SessionIdSchema,
+				actor: ActorSchema,
+				initiator: ExecutionInitiator,
+				now: EpochMsSchema,
+				command: ExecutionCommandSchema,
+			}),
+			ExecutionOutcomeSchema,
+		),
+		transitionExecution: method(
+			obj({
+				session: SessionIdSchema,
+				tree: TreeIdSchema,
+				now: EpochMsSchema,
+				transition: ExecutionTransitionSchema,
+			}),
+			obj({ applied: bool(), execution: union([GoalExecution, nul()]) }),
 		),
 		readTree: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), TaskTreeSchema),
 		revision: method(obj({ session: SessionIdSchema, tree: TreeIdSchema }), int({ min: 0 })),
@@ -308,6 +345,9 @@ export function applyPlanCommand(
 			`myroam.tasks: board revision ${command.expectedBoardRevision} is stale; the board is at ${board.revision}`,
 		);
 	if (command.kind === "goal-update") {
+		if (hasLiveExecution(board.executions)) {
+			fail("invalid", "executionLive", "myroam.tasks: cannot edit goal objective while autonomous execution is live");
+		}
 		const { tree, changes } = command;
 		if (tree !== board.active) fail("invalid", "planNotActive", "myroam.tasks: activate this goal before editing it");
 		if (changes.title === undefined && changes.description === undefined && changes.expectedOutcome === undefined)
@@ -337,6 +377,9 @@ export function applyPlanCommand(
 		};
 	}
 	if (command.kind === "plan-create") {
+		if (hasLiveExecution(board.executions)) {
+			fail("invalid", "executionLive", "myroam.tasks: cannot replace the active goal while autonomous execution is live");
+		}
 		if (title === undefined || title === "")
 			fail("invalid", "planTitleRequired", "myroam.tasks: a goal needs a title");
 		if (title.length > 200) fail("invalid", "invalidCommand", "myroam.tasks: a goal title is too long");
@@ -394,6 +437,9 @@ export function applyPlanCommand(
 		};
 	}
 	if (command.kind !== "plan-activate") fail("invalid", "invalidCommand", "myroam.tasks: unknown goal command");
+	if (command.tree !== board.active && hasLiveExecution(board.executions)) {
+		fail("invalid", "executionLive", "myroam.tasks: cannot switch goals while autonomous execution is live");
+	}
 	if (command.tree === board.active) {
 		const titleNow = board.trees[command.tree]?.title ?? DEFAULT_TREE_TITLE;
 		const receipt: PlanCommandReceipt = {
@@ -561,6 +607,49 @@ export default defineFacet((host) => {
 					ctx,
 				);
 			},
+			execution: async ({ session, actor, initiator, now, command }, ctx): Promise<ExecutionOutcome> => {
+				return boards.change(
+					session,
+					(draft) => {
+						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
+						let applied;
+						try {
+							applied = applyExecutionCommand(current, command, {
+								actor,
+								initiator,
+								now,
+								newExecutionId: () => uuidv7() as ExecutionId,
+								newDeliveryId: () => uuidv7(),
+							});
+						} catch (error) {
+							throw toChordError(error);
+						}
+						if (applied.board !== current) {
+							draft.revision = applied.board.revision;
+							draft.executions = applied.board.executions;
+							draft.executionReceipts = applied.board.executionReceipts;
+						}
+						return applied.outcome;
+					},
+					ctx,
+				);
+			},
+			transitionExecution: async ({ session, tree, now, transition }, ctx) => {
+				return boards.change(
+					session,
+					(draft) => {
+						const current = JSON.parse(JSON.stringify(draft)) as SessionBoard;
+						const existing = current.executions?.[tree];
+						const applied = applyExecutionTransition(existing, transition, now);
+						if (!applied.applied || applied.execution === undefined) {
+							return { applied: false, execution: existing ?? null };
+						}
+						draft.executions = { ...(current.executions ?? {}), [tree]: applied.execution };
+						return { applied: true, execution: applied.execution };
+					},
+					ctx,
+				);
+			},
 			readTree: async ({ session, tree }, ctx): Promise<TaskTree> => {
 				const board = await boards.get(session, ctx);
 				const found = board?.trees[tree];
@@ -588,6 +677,7 @@ export default defineFacet((host) => {
 				snapshot: self.derive([board], ([value]) => snapshotOf(session, value as SessionBoard)),
 				execute: (args, ctx) => executeBoard(runtime.value, session, store, args.command, ctx),
 				plan: (args, ctx) => executePlan(session, store, args.command, ctx),
+				execution: (args, ctx) => executeGoalExecution(session, store, args.command, ctx),
 				readTree: (args, ctx) => store.readTree({ session, tree: args.tree }, ctx) as Promise<TaskTree>,
 			};
 		},
@@ -767,6 +857,44 @@ async function executePlan(
 ): Promise<PlanCommandOutcome> {
 	await assertCanWrite(session, command, ctx);
 	return store.plan({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
+}
+
+/** Checks person edit + send permission and applies one person-only goal execution command. */
+async function executeGoalExecution(
+	session: SessionId,
+	store: Reference<typeof TasksStore>,
+	command: ExecutionCommand,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<ExecutionOutcome> {
+	const principal = ctx.principal;
+	if (principal?.kind !== "person") {
+		throw forbidden("myroam.tasks: only an authorized person may control goal execution", {
+			message: errorMessage("executionOnlyPerson"),
+		});
+	}
+	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
+	try {
+		const answer = await until(access.answer, (now) => now !== undefined, ctx);
+		const canEdit = answer !== null && answer.ticks.some((tick) => WRITE_TICKS.has(tick));
+		const canSend = answer !== null && answer.ticks.includes("send");
+		if (!canEdit || !canSend) {
+			throw forbidden("myroam.tasks: caller needs edit and send access on this session", {
+				message: errorMessage("readOnly"),
+			});
+		}
+	} finally {
+		access.release();
+	}
+	return store.execution(
+		{
+			session,
+			actor: actorOf(principal),
+			initiator: { person: principal.person, name: principal.name },
+			now: epochNow(),
+			command,
+		},
+		ctx,
+	);
 }
 
 /**

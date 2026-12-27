@@ -26,6 +26,14 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type EpochMs, EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/v1";
 import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
+import {
+	activeExecutionOf,
+	EXECUTION_RECEIPTS_MAX,
+	ExecutionCommand,
+	ExecutionOutcome,
+	ExecutionReceipt,
+	GoalExecution,
+} from "./domain/execution.ts";
 import { measureTree } from "./domain/progress.ts";
 import {
 	type CommentId,
@@ -61,6 +69,7 @@ import { tasksPlugin } from "./plugin.ts";
 
 export * from "./domain/task.ts";
 export * from "./domain/events.ts";
+export * from "./domain/execution.ts";
 
 /** What a command answered, kept on its receipt so a retry answers the same: the created tasks, the updated task... */
 export const CreatedTask = obj({
@@ -147,13 +156,15 @@ export const PlanCommandReceipt = obj({
 });
 export type PlanCommandReceipt = Static<typeof PlanCommandReceipt>;
 
-/** One session's persisted boards: its active tree, every tree by id, board revision, plan use times and receipts. */
+/** One session's persisted boards: its active tree, every tree by id, board revision, plan use times, receipts, and per-tree executions. */
 export const SessionBoard = obj({
 	active: TreeIdSchema,
 	trees: map(TaskTree),
 	revision: int({ min: 0 }),
 	usedAt: map(EpochMsSchema),
 	planReceipts: arr(PlanCommandReceipt, { max: PLAN_RECEIPTS_MAX }),
+	executions: opt(map(GoalExecution)),
+	executionReceipts: opt(arr(ExecutionReceipt, { max: EXECUTION_RECEIPTS_MAX })),
 });
 export type SessionBoard = Static<typeof SessionBoard>;
 
@@ -162,7 +173,7 @@ export function isPlanComplete(summary: Pick<TreeSummary, "completed" | "total">
 	return summary.total > 0 && summary.completed === summary.total;
 }
 
-/** What the page and the worker read of one session: the active tree and every tree's summary. */
+/** What the page and the worker read of one session: the active tree, its execution if any, and every tree's summary. */
 export const TasksSnapshot = obj({
 	session: SessionIdSchema,
 	active: TreeIdSchema,
@@ -170,6 +181,7 @@ export const TasksSnapshot = obj({
 	tree: TaskTree,
 	revision: int({ min: 0 }),
 	boardRevision: int({ min: 0 }),
+	execution: opt(GoalExecution),
 });
 export type TasksSnapshot = Static<typeof TasksSnapshot>;
 
@@ -385,6 +397,18 @@ export type TaskCommentEntryData = {
 /** A comment explicitly sent to the session's agent (placed as its own transcript entry kind). */
 export const TaskCommentEntry = tasksPlugin.entry<TaskCommentEntryData>("comment");
 
+/** Data carried on the typed plugin entry that starts or resumes an autonomous goal execution. */
+export type TaskExecutionEntryData = {
+	readonly executionId: string;
+	readonly tree: TreeId;
+	readonly epoch: number;
+	readonly action: "start" | "resume";
+	readonly deliveryId: string;
+};
+
+/** Typed entry kind placed for panel-initiated autonomous goal start/resume deliveries. */
+export const TaskExecutionEntry = tasksPlugin.entry<TaskExecutionEntryData>("execution");
+
 /** Version 1 settings change and snapshot shape, kept for evolving `TasksSettingsKind` cleanly. */
 const TasksSettingsChangeV1 = obj({
 	planning: opt(PlanningModeSchema),
@@ -457,7 +481,7 @@ export const TasksSettingsId = str<TasksSettingsId>();
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 2,
+	version: 3,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -467,6 +491,8 @@ export const TasksBoard = tasksPlugin.remote("board", {
 		execute: method(obj({ command: Command }), CommandOutcome),
 		/** Applies one plan command; answers the active plan and resulting board revision. */
 		plan: method(obj({ command: PlanCommand }), PlanCommandOutcome),
+		/** Applies one person-only goal execution command (start, pause, resume, stop). */
+		execution: method(obj({ command: ExecutionCommand }), ExecutionOutcome),
 		/** Reads one stored plan tree (including inactive history) after session access is admitted. */
 		readTree: method(obj({ tree: TreeIdSchema }), TaskTree),
 	},
@@ -488,7 +514,7 @@ export function emptyTree(id: TreeId): TaskTree {
 
 /** An empty session board: no stored trees, the default tree id active. */
 export function emptyBoard(): SessionBoard {
-	return { active: DEFAULT_TREE, trees: {}, revision: 0, usedAt: {}, planReceipts: [] };
+	return { active: DEFAULT_TREE, trees: {}, revision: 0, usedAt: {}, planReceipts: [], executions: {}, executionReceipts: [] };
 }
 
 /** One tree's summary from its stored tasks and the board's last-use timestamp. */
@@ -514,5 +540,14 @@ export function snapshotOf(session: SessionId, board: SessionBoard): TasksSnapsh
 		.map((stored) => summarizeTree(board, stored))
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	if (!Object.hasOwn(board.trees, active)) trees.push(summarizeTree(board, tree));
-	return { session, active, trees, tree, revision: tree.revision, boardRevision: board.revision };
+	const execution = activeExecutionOf(active, board.executions);
+	return {
+		session,
+		active,
+		trees,
+		tree,
+		revision: tree.revision,
+		boardRevision: board.revision,
+		...(execution === undefined ? {} : { execution }),
+	};
 }

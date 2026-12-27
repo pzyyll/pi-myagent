@@ -37,8 +37,14 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import {
+	CommandReceipt as CommandReceiptSchema,
+	PlanCommandReceipt as PlanCommandReceiptSchema,
 	type SessionBoard,
 	SessionBoard as SessionBoardSchema,
+	Task as TaskSchema,
+	TaskComment as TaskCommentSchema,
+	TaskEvent as TaskEventSchema,
+	ControlRequest as ControlRequestSchema,
 	type TaskSettings,
 	TaskSettings as TaskSettingsSchema,
 	TasksSettingsKind,
@@ -516,6 +522,168 @@ it("preserves version 5 and 6 goal titles, revisions, usage and receipts without
 	};
 	assert.deepEqual(migrateBoards(old, 5), old);
 	assert.deepEqual(migrateBoards(old, 6), old);
+});
+
+it("opens a version 7 board with history and a 100% active tree under version 8 without starting or completing an execution", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "tasks-board-v7-migration-"));
+	const path = join(dir, "store.db");
+	const V7BoardSchema = obj({
+		active: str({ min: 1, max: 64 }),
+		trees: map(
+			obj({
+				id: str({ min: 1, max: 64 }),
+				title: str({ min: 1, max: 200 }),
+				revision: int({ min: 0 }),
+				tasks: arr(TaskSchema, { max: 1000 }),
+				events: arr(TaskEventSchema, { max: 2000 }),
+				comments: arr(TaskCommentSchema, { max: 2000 }),
+				controlRequests: arr(ControlRequestSchema, { max: 500 }),
+				receipts: arr(CommandReceiptSchema, { max: 200 }),
+			}),
+		),
+		revision: int({ min: 0 }),
+		usedAt: map(int({ min: 0 })),
+		planReceipts: arr(PlanCommandReceiptSchema, { max: 200 }),
+	});
+	const V7Boards = tasksPlugin.document("boards", {
+		schema: V7BoardSchema,
+		version: 7,
+		keyed: true,
+		persist: true,
+		initial: () => ({ active: "active-100", trees: {}, revision: 0, usedAt: {}, planReceipts: [] }),
+		checkpointWhen: () => false,
+	});
+	const V7Store = tasksPlugin.local("store", {
+		version: 3,
+		params: {},
+		members: { put: method(obj({ key: str(), board: V7BoardSchema })) },
+	});
+	const v7Facet = defineFacet((host) => {
+		host.serve(V7Store, (_params, self) => {
+			const boards = self.document(V7Boards);
+			return {
+				put: ({ key, board }: { key: string; board: Static<typeof V7BoardSchema> }, ctx) =>
+					boards.change(
+						key,
+						(draft) => {
+							draft.active = board.active;
+							draft.trees = board.trees;
+							draft.revision = board.revision;
+							draft.usedAt = board.usedAt;
+							draft.planReceipts = board.planReceipts;
+							return null;
+						},
+						ctx,
+					),
+			};
+		});
+	});
+	try {
+		await on(path, v7Facet, async (host) => {
+			const seed = await host.get(V7Store, {}, context);
+			await seed.put(
+				{
+					key: SESSION,
+					board: {
+						active: "active-100",
+						revision: 4,
+						usedAt: { "active-100": 2000 as never, history: 1000 as never },
+						planReceipts: [
+							{
+								command: "pc-1" as never,
+								revision: 4,
+								at: 2000 as never,
+								action: "activate",
+								tree: "active-100" as never,
+							},
+						],
+						trees: {
+							"active-100": {
+								id: "active-100",
+								title: "Shipped release",
+								revision: 5,
+								tasks: [
+									{
+										id: "t1" as never,
+										parentId: null,
+										order: 10,
+										title: "Done task",
+										note: "",
+										owner: "",
+										weight: 1,
+										priority: "normal",
+										stage: "done",
+										execution: "normal",
+										blockReason: null,
+										requiresReview: false,
+										steps: [],
+										evidence: ["verified"],
+										result: "ok",
+										archived: false,
+										createdAt: 1000 as never,
+										updatedAt: 2000 as never,
+										activeMs: 0,
+										activeSince: null,
+									},
+								],
+								events: [
+									{
+										id: "e1" as never,
+										seq: 1,
+										at: 1000 as never,
+										actor: { kind: "person", name: "Ann" },
+										kind: "create",
+										task: "t1" as never,
+										to: "done",
+										commandId: "c1" as never,
+									},
+								],
+								comments: [],
+								controlRequests: [],
+								receipts: [
+									{
+										command: "c1" as never,
+										revision: 5,
+										at: 2000 as never,
+										result: { kind: "updated", task: "t1" as never },
+									},
+								],
+							},
+							history: {
+								id: "history",
+								title: "Old goal",
+								revision: 2,
+								tasks: [],
+								events: [],
+								comments: [],
+								controlRequests: [],
+								receipts: [],
+							},
+						},
+					},
+				},
+				context,
+			);
+		});
+		await on(path, newFacet, async (host) => {
+			const reader = await host.get(NewStore, {}, context);
+			const board = (await reader.get({ key: SESSION }, context)) as SessionBoard & {
+				executions?: Record<string, unknown>;
+				executionReceipts?: unknown[];
+			};
+			assert.equal(board.active, "active-100");
+			assert.equal(board.revision, 4);
+			assert.equal(board.trees["active-100"]?.revision, 5);
+			assert.equal(board.trees.history?.title, "Old goal");
+			assert.equal(board.planReceipts.length, 1);
+			assert.deepEqual(board.executions ?? {}, {});
+			assert.deepEqual(board.executionReceipts ?? [], []);
+			const snap = snapshotOf(SESSION, board) as Record<string, unknown>;
+			assert.equal(snap.execution, undefined, "100% migrated tree stays in tracking mode with no execution");
+		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 it("validates, persists, retains reviewer across toggles, preserves partial updates and blocks viewers on TasksSettingsKind.configure", async () => {

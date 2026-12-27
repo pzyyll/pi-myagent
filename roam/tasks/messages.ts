@@ -55,7 +55,13 @@ export type TaskErrorKey =
 	| "planCommandConflict"
 	| "pendingControls"
 	| "planNotFound"
-	| "planNotActive";
+	| "planNotActive"
+	| "executionLive"
+	| "executionStateInvalid"
+	| "executionObjectiveRequired"
+	| "executionOnlyPerson"
+	| "executionSessionBusy"
+	| "executionReviewerUnavailable";
 
 export const messages = tasksPlugin.messages({
 	en: {
@@ -111,6 +117,12 @@ export const messages = tasksPlugin.messages({
 		pendingControls: "Resolve pending pause or resume requests before switching goals.",
 		planNotFound: "That goal does not exist.",
 		planNotActive: "That goal is not active. Switch to it first.",
+		executionLive: "Another autonomous goal execution is already running in this session.",
+		executionStateInvalid: "This goal execution cannot perform that action in its current state.",
+		executionObjectiveRequired: "Set an expected outcome, description, or meaningful goal title before running autonomously.",
+		executionOnlyPerson: "Only an authorized person may control goal execution from Tasks.",
+		executionSessionBusy: "The session is busy. Wait for the current run to finish before starting a goal.",
+		executionReviewerUnavailable: "The configured reviewer model is unavailable in this session.",
 
 		// Panel.
 		title: "Tasks",
@@ -435,6 +447,12 @@ export const messages = tasksPlugin.messages({
 		pendingControls: "请先处理待确认的暂停或继续请求，再切换目标。",
 		planNotFound: "该目标不存在。",
 		planNotActive: "该目标当前未激活，请先切换。",
+		executionLive: "此会话已有另一个自动执行的目标正在运行。",
+		executionStateInvalid: "当前执行状态不支持此操作。",
+		executionObjectiveRequired: "启动自动执行前，请填写预期结果、说明或有意义的目标标题。",
+		executionOnlyPerson: "只有有权限的成员可以在 Tasks 面板控制目标执行。",
+		executionSessionBusy: "当前会话正在运行，请等待结束后再启动目标。",
+		executionReviewerUnavailable: "配置的独立审核模型在当前会话不可用。",
 
 		title: "任务",
 		brand: "Tasks",
