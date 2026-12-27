@@ -58,10 +58,12 @@ type ProgressBarProps = {
 	readonly waiting: number;
 	/** The plan control icon placed before the percent when the plan can pause, resume or has a pending request. */
 	readonly control?: ReactNode;
+	/** Autonomous goal execution controls placed after the done count on the summary row. */
+	readonly execution?: ReactNode;
 };
 
-/** The header's unified progress: summary row (plan control, percent, done count, waiting count) and the full-width bar. */
-export function ProgressBar({ measure, waiting, control }: ProgressBarProps) {
+/** The header's unified progress: summary row (plan control, percent, done count, execution controls, waiting count) and the full-width bar. */
+export function ProgressBar({ measure, waiting, control, execution }: ProgressBarProps) {
 	const { t } = useMessages(messages);
 	const shown = shownPercent(measure);
 	return (
@@ -77,6 +79,12 @@ export function ProgressBar({ measure, waiting, control }: ProgressBarProps) {
 				<span className={styles.count} data-tasks-count="">
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
+				{execution ? (
+					<>
+						<span aria-hidden="true" className={styles.metaDivider} />
+						{execution}
+					</>
+				) : null}
 				{waiting > 0 ? (
 					<span
 						className={`${styles.waiting} ${styles.waitingActive}`}

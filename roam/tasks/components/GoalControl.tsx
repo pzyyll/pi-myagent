@@ -1,7 +1,7 @@
-// Autonomous goal execution controls: compact header actions beside New task (`GoalControl`, distinct from the
-// tree-level `PlanControl` pause icon) plus a conditional notice banner below the progress bar that appears only when
-// there is an active error, a blocked/paused/interrupted reason, or a reviewer model to surface. Idle tracking goals
-// occupy zero extra vertical space.
+// Autonomous goal execution controls: compact actions placed on the progress summary row after the done count
+// (`GoalControl`, distinct from the tree-level `PlanControl` pause icon) plus a conditional notice banner below the
+// progress bar that appears only when there is an active error, a blocked/paused/interrupted reason, or a reviewer
+// model to surface. Idle tracking goals occupy zero extra vertical space.
 
 import { IconButton } from "@earendil-works/elanor-react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
@@ -67,7 +67,7 @@ export type GoalControlProps = {
 	readonly activeView: boolean;
 };
 
-/** Shared state and elements for autonomous goal execution: header `controls` and conditional `notice`. */
+/** Shared state and elements for autonomous goal execution: summary-row `controls` and conditional `notice`. */
 export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);

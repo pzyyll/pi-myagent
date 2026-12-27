@@ -281,23 +281,20 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 				viewedId={targetId}
 			/>
 			<div className={styles.grow} />
-			<div className={styles.headActions}>
-				{goalExecution.controls}
-				<Button
-					className={styles.newTaskButton}
-					data-tasks-new-task=""
-					disabled={!isActiveView}
-					hierarchy="primary"
-					iconStart={<AddIcon aria-hidden="true" />}
-					onClick={() => {
-						setSelectedTask(null);
-						setDetail({ kind: "new" });
-					}}
-					type="button"
-				>
-					{t("newTask")}
-				</Button>
-			</div>
+			<Button
+				className={styles.newTaskButton}
+				data-tasks-new-task=""
+				disabled={!isActiveView}
+				hierarchy="primary"
+				iconStart={<AddIcon aria-hidden="true" />}
+				onClick={() => {
+					setSelectedTask(null);
+					setDetail({ kind: "new" });
+				}}
+				type="button"
+			>
+				{t("newTask")}
+			</Button>
 		</header>
 	);
 
@@ -541,7 +538,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	return (
 		<div className={styles.panel} data-tasks-panel="">
 			{header}
-			<ProgressBar control={planControl} measure={measure} waiting={waiting} />
+			<ProgressBar control={planControl} execution={goalExecution.controls} measure={measure} waiting={waiting} />
 			{goalExecution.notice}
 			{historyBanner}
 			{planErrorBanner}
