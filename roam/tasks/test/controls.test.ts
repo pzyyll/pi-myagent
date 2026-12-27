@@ -1319,7 +1319,10 @@ describe("goal execution delivery and binding (real harness)", () => {
 	async function startGoalOn(
 		session: SessionId,
 		commandId: CommandId,
-	): Promise<{ execution: { id: string; epoch: number; phase: string; deliveryStatus?: string }; duplicate?: boolean }> {
+	): Promise<{
+		execution: { id: string; epoch: number; phase: string; deliveryStatus?: string };
+		duplicate?: boolean;
+	}> {
 		const s = await snapshotOf(session);
 		const client = await t.client(owner, context);
 		return client.root(async (ctx) => {
@@ -1344,10 +1347,7 @@ describe("goal execution delivery and binding (real harness)", () => {
 	}
 
 	it("delivers one TaskExecutionEntry on duplicate start command IDs, binds only that run, and ignores unrelated messages", async () => {
-		const session = await scriptedSession("Panel start delivery", [
-			"Unrelated answer.",
-			"Started autonomous run.",
-		]);
+		const session = await scriptedSession("Panel start delivery", ["Unrelated answer.", "Started autonomous run."]);
 		const client = await t.client(owner, context);
 		await client.root(async (ctx) => {
 			const board = await ctx.get(TasksBoard, { session });
@@ -1495,10 +1495,7 @@ describe("goal execution delivery and binding (real harness)", () => {
 		await waitForSessionAnswer(session, "Tool finished after pause.");
 		await delay(100);
 		assert.equal((await snapshotOf(session)).execution?.phase, "paused");
-		assert.equal(
-			JSON.stringify(await conversationEntriesOf(session)).includes("MUST NOT AUTO-CONTINUE."),
-			false,
-		);
+		assert.equal(JSON.stringify(await conversationEntriesOf(session)).includes("MUST NOT AUTO-CONTINUE."), false);
 
 		// A later unrelated person message must not restart the paused execution.
 		await sendScriptedInput(session, "Quick side question.");
@@ -1548,7 +1545,9 @@ describe("goal execution delivery and binding (real harness)", () => {
 		for (;;) {
 			if ((await snapshotOf(session)).execution?.phase === "interrupted") break;
 			if (Date.now() > stopDeadline) {
-				assert.fail(`expected interrupted after native Stop, got ${JSON.stringify((await snapshotOf(session)).execution)}`);
+				assert.fail(
+					`expected interrupted after native Stop, got ${JSON.stringify((await snapshotOf(session)).execution)}`,
+				);
 			}
 			await delay(25);
 		}

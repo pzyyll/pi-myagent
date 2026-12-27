@@ -119,7 +119,8 @@ export const messages = tasksPlugin.messages({
 		planNotActive: "That goal is not active. Switch to it first.",
 		executionLive: "Another autonomous goal execution is already running in this session.",
 		executionStateInvalid: "This goal execution cannot perform that action in its current state.",
-		executionObjectiveRequired: "Set an expected outcome, description, or meaningful goal title before running autonomously.",
+		executionObjectiveRequired:
+			"Set an expected outcome, description, or meaningful goal title before running autonomously.",
 		executionOnlyPerson: "Only an authorized person may control goal execution from Tasks.",
 		executionSessionBusy: "The session is busy. Wait for the current run to finish before starting a goal.",
 		executionReviewerUnavailable: "The configured reviewer model is unavailable in this session.",

@@ -47,10 +47,7 @@ function makeReviewerModel(provider = REVIEWER.provider, id = REVIEWER.model): M
 	};
 }
 
-function assistantReply(
-	text: string,
-	overrides: Partial<AssistantMessage> = {},
-): AssistantMessage {
+function assistantReply(text: string, overrides: Partial<AssistantMessage> = {}): AssistantMessage {
 	return {
 		role: "assistant",
 		content: [{ type: "text", text }],
@@ -64,11 +61,13 @@ function assistantReply(
 	} as AssistantMessage;
 }
 
-function makeSnapshot(overrides: {
-	execution?: GoalExecution;
-	treeRevision?: number;
-	evidence?: readonly string[];
-} = {}): TasksSnapshot {
+function makeSnapshot(
+	overrides: {
+		execution?: GoalExecution;
+		treeRevision?: number;
+		evidence?: readonly string[];
+	} = {},
+): TasksSnapshot {
 	const treeRevision = overrides.treeRevision ?? 3;
 	const tree: TaskTree = {
 		id: TREE,
@@ -134,7 +133,9 @@ async function runEvaluate(opts: {
 	answerText: string;
 	answerId?: number;
 	policy?: VerificationPolicyRead;
-	offered?: readonly { readonly provider: string; readonly models: readonly { readonly model: string }[] }[] | undefined;
+	offered?:
+		| readonly { readonly provider: string; readonly models: readonly { readonly model: string }[] }[]
+		| undefined;
 	completeSimple?: (model: Model<never>, req: unknown, options: Record<string, unknown>) => Promise<AssistantMessage>;
 	onTransition?: (transition: ExecutionTransition, nextSnapshot: TasksSnapshot) => TasksSnapshot | void;
 	availableModel?: Model<never> | undefined;
@@ -162,10 +163,11 @@ async function runEvaluate(opts: {
 			}
 			return { applied: false, execution: current.execution ?? null };
 		},
-		readVerificationPolicy: () =>
-			opts.policy ?? { kind: "ok", verification: "independent", reviewer: REVIEWER },
+		readVerificationPolicy: () => opts.policy ?? { kind: "ok", verification: "independent", reviewer: REVIEWER },
 		readOfferedModels: async () =>
-			opts.offered === undefined ? [{ provider: REVIEWER.provider, models: [{ model: REVIEWER.model }] }] : opts.offered,
+			opts.offered === undefined
+				? [{ provider: REVIEWER.provider, models: [{ model: REVIEWER.model }] }]
+				: opts.offered,
 	};
 
 	const taskDef = createGoalEvaluateTask(deps);
@@ -254,10 +256,11 @@ async function runEvaluate(opts: {
 
 describe("independent reviewer verdict parsing and prompt hygiene", () => {
 	it("accepts valid strict JSON verdicts (raw or single fenced block) and rejects invalid output", () => {
-		assert.deepEqual(
-			parseEvaluationVerdict('{"verdict":"met","reason":"Verified.","missing":[]}'),
-			{ verdict: "met", reason: "Verified.", missing: [] },
-		);
+		assert.deepEqual(parseEvaluationVerdict('{"verdict":"met","reason":"Verified.","missing":[]}'), {
+			verdict: "met",
+			reason: "Verified.",
+			missing: [],
+		});
 		assert.deepEqual(
 			parseEvaluationVerdict('```json\n{"verdict":"not_met","reason":"Missing lint","missing":["lint"]}\n```'),
 			{ verdict: "not_met", reason: "Missing lint", missing: ["lint"] },
@@ -269,7 +272,11 @@ describe("independent reviewer verdict parsing and prompt hygiene", () => {
 
 	it("builds a minimal evidence prompt with data delimiters and no instructions leak", () => {
 		const snap = makeSnapshot();
-		const prompt = buildEvaluationPrompt(snap.execution!, snap.tree, "Completed: login.test.ts passed and lint verified.");
+		const prompt = buildEvaluationPrompt(
+			snap.execution!,
+			snap.tree,
+			"Completed: login.test.ts passed and lint verified.",
+		);
 		assert.match(prompt, /<objective-data>/);
 		assert.match(prompt, /<task-evidence-data>/);
 		assert.match(prompt, /<completion-claim-data>/);
@@ -303,7 +310,10 @@ describe("independent model evaluation flow (createGoalEvaluateTask)", () => {
 		assert.equal(notMet.snapshot.execution?.phase, "running");
 		assert.equal(notMet.snapshot.execution?.reviewer?.provider, REVIEWER.provider);
 		assert.equal(notMet.snapshot.execution?.reviewer?.model, REVIEWER.model);
-		assert.equal(notMet.transitions.some((tr) => tr.kind === "begin-evaluation"), true);
+		assert.equal(
+			notMet.transitions.some((tr) => tr.kind === "begin-evaluation"),
+			true,
+		);
 		const contText = notMet.outcome.result?.continue?.[0]?.text ?? "";
 		assert.match(contText, /Lint verification output is missing/);
 		assert.match(contText, /lint check/);
@@ -417,7 +427,24 @@ describe("independent model evaluation flow (createGoalEvaluateTask)", () => {
 			answerText: "Completed: login.test.ts passed and requirements are verified.",
 			readSnapshotOverride: async () => {
 				calls++;
-				if (calls >= 2) return makeSnapshot({ treeRevision: 99, execution: { ...base.execution!, phase: "evaluating", epoch: 1, evaluationAttempt: { key: `${EXEC_ID}:1:42`, answerId: "42", claim: "x", evidenceRevision: 3, startedAt: NOW, status: "pending", reviewer: REVIEWER } } });
+				if (calls >= 2)
+					return makeSnapshot({
+						treeRevision: 99,
+						execution: {
+							...base.execution!,
+							phase: "evaluating",
+							epoch: 1,
+							evaluationAttempt: {
+								key: `${EXEC_ID}:1:42`,
+								answerId: "42",
+								claim: "x",
+								evidenceRevision: 3,
+								startedAt: NOW,
+								status: "pending",
+								reviewer: REVIEWER,
+							},
+						},
+					});
 				return base;
 			},
 			completeSimple: async () =>

@@ -49,12 +49,7 @@ import {
 	emptyTree,
 	summarizeTree,
 } from "../contract.ts";
-import {
-	applyExecutionTransition,
-	nextStallOutcome,
-	progressFingerprintOf,
-	STALL_LIMIT,
-} from "../domain/execution.ts";
+import { applyExecutionTransition, nextStallOutcome, progressFingerprintOf, STALL_LIMIT } from "../domain/execution.ts";
 import { evaluateDeterministic, readVerificationPolicyFromThing } from "../evaluation.ts";
 import { TaskExecutionEntry } from "../contract.ts";
 import { createTaskWorker, planningGuidance } from "../worker.ts";
@@ -71,10 +66,7 @@ let other: SessionId;
 function createHoldPluginDir(root: string): string {
 	const dir = join(root, "test-hold-plugin");
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(
-		join(dir, "package.json"),
-		JSON.stringify({ name: "test-hold-plugin", type: "module" }),
-	);
+	writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "test-hold-plugin", type: "module" }));
 	writeFileSync(
 		join(dir, "plugin.json"),
 		JSON.stringify({
@@ -127,7 +119,12 @@ before(async () => {
 		const made = await makeWorkspace(
 			things,
 			SessionWorkspace,
-			{ workspace: store.pi, name: "Exec Session", input: { model: null }, by: { kind: "person", person: owner.person } },
+			{
+				workspace: store.pi,
+				name: "Exec Session",
+				input: { model: null },
+				by: { kind: "person", person: owner.person },
+			},
 			ctx,
 		);
 		return sessionOf(made.workspace);
@@ -137,7 +134,12 @@ before(async () => {
 		const made = await makeWorkspace(
 			things,
 			SessionWorkspace,
-			{ workspace: store.pi, name: "Other Session", input: { model: null }, by: { kind: "person", person: owner.person } },
+			{
+				workspace: store.pi,
+				name: "Other Session",
+				input: { model: null },
+				by: { kind: "person", person: owner.person },
+			},
 			ctx,
 		);
 		return sessionOf(made.workspace);
@@ -165,7 +167,10 @@ async function snap(target: SessionId = session): Promise<TasksSnapshot> {
 	}, context);
 }
 
-async function seedGoal(title: string, extra: Partial<Extract<PlanCommand, { kind: "plan-create" }>> = {}): Promise<TreeId> {
+async function seedGoal(
+	title: string,
+	extra: Partial<Extract<PlanCommand, { kind: "plan-create" }>> = {},
+): Promise<TreeId> {
 	const client = await t.client(owner, context);
 	return client.root(async (ctx) => {
 		const board = await ctx.get(TasksBoard, { session });
@@ -210,7 +215,9 @@ describe("TasksBoard.execution: start, replay, permissions and live-goal guards"
 		const first = await ownerClient.root(async (ctx) => {
 			const board = await ctx.get(TasksBoard, { session });
 			try {
-				return await (board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }).execution(
+				return await (
+					board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }
+				).execution(
 					{
 						command: {
 							kind: "start",
@@ -234,7 +241,9 @@ describe("TasksBoard.execution: start, replay, permissions and live-goal guards"
 		const replay = await ownerClient.root(async (ctx) => {
 			const board = await ctx.get(TasksBoard, { session });
 			try {
-				return await (board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }).execution(
+				return await (
+					board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }
+				).execution(
 					{
 						command: {
 							kind: "start",
@@ -416,7 +425,9 @@ describe("TasksBoard.execution: start, replay, permissions and live-goal guards"
 		const paused = await ownerClient.root(async (ctx) => {
 			const board = await ctx.get(TasksBoard, { session });
 			try {
-				return await (board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }).execution(
+				return await (
+					board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }
+				).execution(
 					{
 						command: {
 							kind: "pause",
@@ -464,7 +475,9 @@ describe("TasksBoard.execution: start, replay, permissions and live-goal guards"
 		const stopped = await ownerClient.root(async (ctx) => {
 			const board = await ctx.get(TasksBoard, { session });
 			try {
-				return await (board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }).execution(
+				return await (
+					board as unknown as { execution(args: unknown, ctx: unknown): Promise<Record<string, unknown>> }
+				).execution(
 					{
 						command: {
 							kind: "stop",
@@ -522,7 +535,11 @@ describe("execution domain: progress fingerprint, stall guard, and stale-epoch t
 	});
 
 	it("blocks after 3 consecutive non-progress decisions and resets on new progress so long runs proceed", () => {
-		let state = { progressFingerprint: "fp-1", lastDecisionKey: undefined as string | undefined, consecutiveStalls: 0 };
+		let state = {
+			progressFingerprint: "fp-1",
+			lastDecisionKey: undefined as string | undefined,
+			consecutiveStalls: 0,
+		};
 		for (let i = 1; i < STALL_LIMIT; i++) {
 			const next = nextStallOutcome(state, "fp-1", "incomplete:t1", false);
 			assert.equal(next.blocked, false);
@@ -726,7 +743,7 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			try {
 				if (conv.view === undefined) return [];
 				const view = await until(conv.view, (now) => now !== undefined, ctx);
-				return ((view as { entries?: readonly { kind?: string; model?: unknown }[] } | undefined)?.entries ?? []);
+				return (view as { entries?: readonly { kind?: string; model?: unknown }[] } | undefined)?.entries ?? [];
 			} finally {
 				conv.release();
 			}
@@ -737,7 +754,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 		const s = await scriptedSession("Tracking only", ["Plain tracking answer.", "MUST NOT RUN."]);
 		await planAndStart(s, "Track work", "Manual tracking", [{ title: "Manual task", stage: "in_progress" }]);
 		await t.host.root(async (root) => {
-			await (await root.get(SessionControl, { session: s })).send(
+			await (
+				await root.get(SessionControl, { session: s })
+			).send(
 				{
 					text: "Just give me a status note.",
 					author: { kind: "person", person: owner.person, name: owner.name },
@@ -797,12 +816,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			"Done.",
 			"Completed: codemode checks passed. Evidence: codemode tests passed and objective is verified.",
 		]);
-		const code = await planAndStart(
-			codeSession,
-			"Complete codemode goal",
-			"Code mode checks pass with evidence",
-			[{ title: "Run codemode checks", stage: "in_progress" }],
-		);
+		const code = await planAndStart(codeSession, "Complete codemode goal", "Code mode checks pass with evidence", [
+			{ title: "Run codemode checks", stage: "in_progress" },
+		]);
 		await startPanel(codeSession, code.tree);
 		const codeDone = await waitForPhase(codeSession, ["completed", "blocked"]);
 		assert.equal(codeDone.execution?.phase, "completed", JSON.stringify(codeDone.execution));
@@ -923,7 +939,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			"Completed: auth tests passed and expected outcome is verified.",
 		]);
 		await t.host.root(async (root) => {
-			await (await root.get(SessionControl, { session: codeSession })).send(
+			await (
+				await root.get(SessionControl, { session: codeSession })
+			).send(
 				{
 					text: "Create a long-running task to fix the auth tests.",
 					author: { kind: "person", person: owner.person, name: owner.name },
@@ -956,7 +974,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			"Done.",
 		]);
 		await t.host.root(async (root) => {
-			await (await root.get(SessionControl, { session: directSession })).send(
+			await (
+				await root.get(SessionControl, { session: directSession })
+			).send(
 				{
 					text: "Create a long-running task to fix the login tests.",
 					author: { kind: "person", person: owner.person, name: owner.name },
@@ -978,7 +998,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 
 		// Later ordinary message after blocked/stopped run must NOT restart it.
 		await t.host.root(async (root) => {
-			await (await root.get(SessionControl, { session: directSession })).send(
+			await (
+				await root.get(SessionControl, { session: directSession })
+			).send(
 				{
 					text: "Just a quick side note.",
 					author: { kind: "person", person: owner.person, name: owner.name },
@@ -1021,10 +1043,7 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			if (Date.now() > afterResumeDeadline) assert.fail("manual resume must deliver a TaskExecutionEntry");
 			await delay(25);
 		}
-		assert.equal(
-			(await entriesOf(directSession)).filter((e) => e.kind === TaskExecutionEntry.kind).length,
-			1,
-		);
+		assert.equal((await entriesOf(directSession)).filter((e) => e.kind === TaskExecutionEntry.kind).length, 1);
 
 		// autonomous: false ends normally with zero execution and zero continuations.
 		const trackSession = await scriptedSession("Auto create false", [
@@ -1037,7 +1056,9 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 			"MUST NOT CONTINUE.",
 		]);
 		await t.host.root(async (root) => {
-			await (await root.get(SessionControl, { session: trackSession })).send(
+			await (
+				await root.get(SessionControl, { session: trackSession })
+			).send(
 				{
 					text: "Create a task to track this work.",
 					author: { kind: "person", person: owner.person, name: owner.name },
@@ -1060,7 +1081,13 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 
 	it("rejects goal_create(autonomous: true) on steered multi-origin runs and continued failed runs with zero side effects", async () => {
 		let executePlanCalled = 0;
-		const makeWorker = (liveState: { run: { taskId: number; inputs: number[]; turns: number; first: number }; runFailure?: { first?: number } }, firstEntry: { kind: string; data?: unknown }) =>
+		const makeWorker = (
+			liveState: {
+				run: { taskId: number; inputs: number[]; turns: number; first: number };
+				runFailure?: { first?: number };
+			},
+			firstEntry: { kind: string; data?: unknown },
+		) =>
 			createTaskWorker({
 				session: "sess-attr" as SessionId,
 				readSnapshot: async () => ({
@@ -1090,11 +1117,17 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 
 		const callGoalCreate = async (
 			worker: ReturnType<typeof createTaskWorker>,
-			liveState: { run: { taskId: number; inputs: number[]; turns: number; first: number }; runFailure?: { first?: number } },
+			liveState: {
+				run: { taskId: number; inputs: number[]; turns: number; first: number };
+				runFailure?: { first?: number };
+			},
 		) => {
-			const toolDef = (worker.extension.tools as readonly { name: string; execute: Function }[]).find(
-				(tool) => tool.name === "goal_create",
-			)!;
+			const toolDef = (
+				worker.extension.tools as readonly {
+					name: string;
+					execute: (args: unknown, api: unknown, ctx: unknown) => Promise<{ readonly isError?: boolean }>;
+				}[]
+			).find((tool) => tool.name === "goal_create")!;
 			return toolDef.execute(
 				{ title: "Bad auth", expectedOutcome: "Should fail", autonomous: true, tasks: [{ title: "Work" }] },
 				{
@@ -1124,7 +1157,10 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 		const resDrawn = await callGoalCreate(makeWorker(single, drawnEntry), single);
 		assert.equal(resDrawn.isError, true, "must reject drawn/plugin entry");
 
-		const agentEntry = { kind: "pi.harness.input", data: { author: { kind: "agent", session: "s2", name: "Other" } } };
+		const agentEntry = {
+			kind: "pi.harness.input",
+			data: { author: { kind: "agent", session: "s2", name: "Other" } },
+		};
 		const resAgent = await callGoalCreate(makeWorker(single, agentEntry), single);
 		assert.equal(resAgent.isError, true, "must reject non-person origin");
 

@@ -96,7 +96,8 @@ function ReviewerPickerRow({
 			const matching = row.models
 				.filter((model) => {
 					if (needle === "") return true;
-					const hay = `${providerLabel}\n${row.providerName}\n${row.provider}\n${model.name}\n${model.model}`.toLowerCase();
+					const hay =
+						`${providerLabel}\n${row.providerName}\n${row.provider}\n${model.name}\n${model.model}`.toLowerCase();
 					return hay.includes(needle);
 				})
 				.map((model) => ({
@@ -106,7 +107,8 @@ function ReviewerPickerRow({
 					modelName: model.name,
 					label: `${model.name} · ${providerLabel}`,
 				}));
-			if (matching.length > 0) result.push({ provider: row.provider, providerName: providerLabel, models: matching });
+			if (matching.length > 0)
+				result.push({ provider: row.provider, providerName: providerLabel, models: matching });
 		}
 		return result;
 	}, [rows, query]);
@@ -128,11 +130,7 @@ function ReviewerPickerRow({
 
 	const description = pendingSelection ? t("reviewerPendingHint") : t("reviewerHint");
 	const buttonText =
-		offered.kind === "loading"
-			? t("reviewerLoading")
-			: selected.label !== ""
-				? selected.label
-				: t("reviewerChoose");
+		offered.kind === "loading" ? t("reviewerLoading") : selected.label !== "" ? selected.label : t("reviewerChoose");
 
 	return (
 		<div className={styles.settingsReviewerRow} data-tasks-settings-reviewer="">
@@ -193,7 +191,8 @@ function ReviewerPickerRow({
 												if (flat.length > 0) setActiveIndex((prev) => (prev + 1) % flat.length);
 											} else if (event.key === "ArrowUp") {
 												event.preventDefault();
-												if (flat.length > 0) setActiveIndex((prev) => (prev - 1 + flat.length) % flat.length);
+												if (flat.length > 0)
+													setActiveIndex((prev) => (prev - 1 + flat.length) % flat.length);
 											} else if (event.key === "Enter" && boundedIndex >= 0) {
 												event.preventDefault();
 												choose(flat[boundedIndex]!);
@@ -319,9 +318,7 @@ export function TasksSettings({
 	};
 	const pickReviewer = async (next: ReviewerRef): Promise<void> => {
 		if (edit === undefined || action.pending) return;
-		const result = await action.run((ctx) =>
-			edit.configure({ verification: "independent", reviewer: next }, ctx),
-		);
+		const result = await action.run((ctx) => edit.configure({ verification: "independent", reviewer: next }, ctx));
 		if (result.kind === "done") setVerificationDraft(undefined);
 	};
 	const saveReminder = async (): Promise<void> => {

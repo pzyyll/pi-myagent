@@ -33,11 +33,7 @@ export async function readTasksSettings(workspace: WorkspaceId, thing: ThingId):
 	}, context);
 }
 
-export async function addSettingsTestProvider(
-	workspace: WorkspaceId,
-	person: PersonId,
-	name: string,
-): Promise<string> {
+export async function addSettingsTestProvider(workspace: WorkspaceId, person: PersonId, name: string): Promise<string> {
 	const server = caseServer();
 	return testModelProvider(server, { workspace, by: { kind: "person", person, name }, name }, context);
 }

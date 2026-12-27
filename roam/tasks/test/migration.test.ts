@@ -29,12 +29,7 @@ import {
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, OneThing, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
-import {
-	owner as machineOwner,
-	person,
-	testServer,
-	thingsStore,
-} from "@earendil-works/pi-roam/v1/testing";
+import { owner as machineOwner, person, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import {
 	CommandReceipt as CommandReceiptSchema,

@@ -281,7 +281,10 @@ export function nextStallOutcome(
 	decisionKey: string,
 	hasVerifiedLiveWork: boolean,
 ): { readonly consecutiveStalls: number; readonly blocked: boolean } {
-	if (hasVerifiedLiveWork || (execution.progressFingerprint !== undefined && nextFingerprint !== execution.progressFingerprint)) {
+	if (
+		hasVerifiedLiveWork ||
+		(execution.progressFingerprint !== undefined && nextFingerprint !== execution.progressFingerprint)
+	) {
 		return { consecutiveStalls: 0, blocked: false };
 	}
 	const consecutiveStalls =
@@ -456,7 +459,11 @@ export function applyExecutionCommand<T extends ExecutionBoardSlice>(
 		}
 		case "resume": {
 			if (current === undefined || !RESUMABLE_EXECUTION_PHASES.has(current.phase)) {
-				fail("invalid", "executionStateInvalid", "myroam.tasks: only a paused, blocked, or interrupted execution can resume");
+				fail(
+					"invalid",
+					"executionStateInvalid",
+					"myroam.tasks: only a paused, blocked, or interrupted execution can resume",
+				);
 			}
 			if (hasLiveExecution(executions)) {
 				fail("invalid", "executionLive", "myroam.tasks: another goal execution is already running in this session");
@@ -572,11 +579,12 @@ export function applyExecutionTransition(
 			const { reason: oldReason, evaluationAttempt: oldAttempt, ...base } = execution;
 			const nextReason = transition.reason ?? (transition.phase === "running" ? undefined : oldReason);
 			const nextAttempt =
-				transition.evaluationAttempt === null
-					? undefined
-					: transition.evaluationAttempt ?? oldAttempt;
+				transition.evaluationAttempt === null ? undefined : (transition.evaluationAttempt ?? oldAttempt);
 			const nextEpoch =
-				transition.phase === "paused" || transition.phase === "blocked" || transition.phase === "interrupted" || transition.phase === "completed"
+				transition.phase === "paused" ||
+				transition.phase === "blocked" ||
+				transition.phase === "interrupted" ||
+				transition.phase === "completed"
 					? execution.epoch + 1
 					: execution.epoch;
 			return {
@@ -587,11 +595,17 @@ export function applyExecutionTransition(
 					phase: transition.phase,
 					...(nextReason === undefined ? {} : { reason: nextReason }),
 					...(transition.lastDecisionKey === undefined ? {} : { lastDecisionKey: transition.lastDecisionKey }),
-					...(transition.progressFingerprint === undefined ? {} : { progressFingerprint: transition.progressFingerprint }),
-					...(transition.consecutiveStalls === undefined ? {} : { consecutiveStalls: transition.consecutiveStalls }),
+					...(transition.progressFingerprint === undefined
+						? {}
+						: { progressFingerprint: transition.progressFingerprint }),
+					...(transition.consecutiveStalls === undefined
+						? {}
+						: { consecutiveStalls: transition.consecutiveStalls }),
 					...(transition.verification === undefined ? {} : { verification: transition.verification }),
 					...(transition.reviewer === undefined ? {} : { reviewer: transition.reviewer }),
-					...(transition.binding === undefined ? {} : { binding: { ...execution.binding, ...transition.binding } }),
+					...(transition.binding === undefined
+						? {}
+						: { binding: { ...execution.binding, ...transition.binding } }),
 					...(nextAttempt === undefined ? {} : { evaluationAttempt: nextAttempt }),
 					updatedAt: now,
 				},
@@ -632,8 +646,12 @@ export function applyExecutionTransition(
 					phase: transition.nextPhase,
 					...(transition.reason === undefined ? {} : { reason: transition.reason }),
 					...(transition.lastDecisionKey === undefined ? {} : { lastDecisionKey: transition.lastDecisionKey }),
-					...(transition.progressFingerprint === undefined ? {} : { progressFingerprint: transition.progressFingerprint }),
-					...(transition.consecutiveStalls === undefined ? {} : { consecutiveStalls: transition.consecutiveStalls }),
+					...(transition.progressFingerprint === undefined
+						? {}
+						: { progressFingerprint: transition.progressFingerprint }),
+					...(transition.consecutiveStalls === undefined
+						? {}
+						: { consecutiveStalls: transition.consecutiveStalls }),
 					evaluationAttempt: {
 						...execution.evaluationAttempt,
 						status: "done",

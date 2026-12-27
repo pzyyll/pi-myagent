@@ -54,7 +54,8 @@ export function GoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 
 	const exec = snapshot.execution;
 	const live = isLiveExecution(exec);
-	const resumable = exec !== undefined && (exec.phase === "paused" || exec.phase === "blocked" || exec.phase === "interrupted");
+	const resumable =
+		exec !== undefined && (exec.phase === "paused" || exec.phase === "blocked" || exec.phase === "interrupted");
 	const canStart = exec === undefined || exec.phase === "stopped" || exec.phase === "completed";
 
 	const run = (kind: ExecutionAction) => {

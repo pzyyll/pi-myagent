@@ -214,8 +214,7 @@ function nextSettingsValue(
 
 /** Maps version 1 or 2 tasks settings values to version 3 (defaulting verification to `self`). */
 export function migrateTasksSettings(old: JsonValue, from: number): TaskSettingsType {
-	if (from !== 1 && from !== 2)
-		throw new Error(`myroam.tasks: no migration of tasks settings from version ${from}`);
+	if (from !== 1 && from !== 2) throw new Error(`myroam.tasks: no migration of tasks settings from version ${from}`);
 	const value = old as unknown as {
 		readonly planning?: unknown;
 		readonly reminderInterval?: unknown;
@@ -300,7 +299,10 @@ function initialTaskDigest(command: Extract<PlanCommand, { kind: "plan-create" }
 	if (tasks === undefined && description === undefined && expectedOutcome === undefined && autonomous !== true)
 		return undefined;
 	// Preserve legacy digests verbatim when autonomous is omitted or false; distinguish true.
-	const payload = autonomous === true ? [description, expectedOutcome, tasks, "autonomous:true"] : [description, expectedOutcome, tasks];
+	const payload =
+		autonomous === true
+			? [description, expectedOutcome, tasks, "autonomous:true"]
+			: [description, expectedOutcome, tasks];
 	const input = JSON.stringify(payload, (_key, value: unknown) => {
 		if (!value || typeof value !== "object" || Array.isArray(value)) return value;
 		return Object.fromEntries(
@@ -375,7 +377,11 @@ export function applyPlanCommand(
 		);
 	if (command.kind === "goal-update") {
 		if (hasLiveExecution(board.executions)) {
-			fail("invalid", "executionLive", "myroam.tasks: cannot edit goal objective while autonomous execution is live");
+			fail(
+				"invalid",
+				"executionLive",
+				"myroam.tasks: cannot edit goal objective while autonomous execution is live",
+			);
 		}
 		const { tree, changes } = command;
 		if (tree !== board.active) fail("invalid", "planNotActive", "myroam.tasks: activate this goal before editing it");
@@ -407,7 +413,11 @@ export function applyPlanCommand(
 	}
 	if (command.kind === "plan-create") {
 		if (hasLiveExecution(board.executions)) {
-			fail("invalid", "executionLive", "myroam.tasks: cannot replace the active goal while autonomous execution is live");
+			fail(
+				"invalid",
+				"executionLive",
+				"myroam.tasks: cannot replace the active goal while autonomous execution is live",
+			);
 		}
 		if (command.autonomous === true) {
 			if (meta.actor.kind !== "agent" || meta.autonomousStart === undefined) {
@@ -454,7 +464,7 @@ export function applyPlanCommand(
 		}
 		let execution: GoalExecution | undefined;
 		if (command.autonomous === true && meta.autonomousStart !== undefined) {
-			const execId = (meta.newExecutionId ? meta.newExecutionId() : (meta.newId() as ExecutionId));
+			const execId = meta.newExecutionId ? meta.newExecutionId() : (meta.newId() as ExecutionId);
 			execution = createRunningExecution({
 				id: execId,
 				tree: created,
@@ -503,7 +513,7 @@ export function applyPlanCommand(
 			revision,
 			usedAt,
 			planReceipts: [...board.planReceipts, receipt].slice(-PLAN_RECEIPTS_MAX),
-			...(execution === undefined ? {} : { executions: { ...(board.executions ?? {}), [id]: execution } }),
+			...(execution === undefined ? {} : { executions: { ...board.executions, [id]: execution } }),
 		};
 		return {
 			board: next,
@@ -737,7 +747,7 @@ export default defineFacet((host) => {
 						if (!applied.applied || applied.execution === undefined) {
 							return { applied: false, execution: existing ?? null };
 						}
-						draft.executions = { ...(current.executions ?? {}), [tree]: applied.execution };
+						draft.executions = { ...current.executions, [tree]: applied.execution };
 						return { applied: true, execution: applied.execution };
 					},
 					ctx,
@@ -782,7 +792,8 @@ export default defineFacet((host) => {
 				execute: (args, ctx) => executeBoard(runtime.value, session, store, args.command, ctx),
 				plan: (args, ctx) => executePlan(session, store, args.command, args.autonomousStart, ctx),
 				execution: (args, ctx) => executeGoalExecution(runtime.value, session, store, args.command, ctx),
-				transitionExecution: (args, ctx) => transitionGoalExecution(session, store, args.tree, args.transition, ctx),
+				transitionExecution: (args, ctx) =>
+					transitionGoalExecution(session, store, args.tree, args.transition, ctx),
 				readTree: (args, ctx) => store.readTree({ session, tree: args.tree }, ctx) as Promise<TaskTree>,
 			};
 		},
@@ -976,7 +987,11 @@ async function executePlan(
 		}
 		const access = await ctx.get(SessionAccess, {
 			session,
-			callerKey: callerKey({ kind: "person", person: initiatorPerson as never, name: autonomousStart.initiator.name }),
+			callerKey: callerKey({
+				kind: "person",
+				person: initiatorPerson as never,
+				name: autonomousStart.initiator.name,
+			}),
 		});
 		try {
 			const answer = await until(access.answer, (now) => now !== undefined, ctx);
@@ -1104,8 +1119,7 @@ async function transitionGoalExecution(
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }> {
 	const principal = ctx.principal;
-	const allowed =
-		principal?.kind === "server" || (principal?.kind === "worker" && principal.session === session);
+	const allowed = principal?.kind === "server" || (principal?.kind === "worker" && principal.session === session);
 	if (!allowed) {
 		throw forbidden("myroam.tasks: only the session worker may transition execution state", {
 			message: errorMessage("onlyAgentDecides"),
@@ -1117,11 +1131,7 @@ async function transitionGoalExecution(
 	}>;
 }
 
-async function assertSessionIdle(
-	runtime: ServerRuntime,
-	session: SessionId,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<void> {
+async function assertSessionIdle(runtime: ServerRuntime, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	try {
 		const status = await runtime.host.root(
 			async (root) => (await root.get(SessionControl, { session })).answer({ entries: 1 }, root),
@@ -1181,7 +1191,9 @@ async function deliverExecutionStart(
 			"",
 			`Goal: ${execution.tree}`,
 			`Objective (data): ${JSON.stringify(execution.objective)}`,
-			...(execution.constraints === undefined ? [] : [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
+			...(execution.constraints === undefined
+				? []
+				: [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
 			"",
 			"Work through the active goal tasks until the objective is met. Update task stages, steps, result, and verifiable evidence before concluding with a requirement-by-requirement summary.",
 		];

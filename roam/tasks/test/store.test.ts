@@ -845,33 +845,31 @@ describe("TasksBoard persistence, isolation and comments", () => {
 		};
 		// Missing autonomousStart fails closed with zero partial tree.
 		assert.throws(() =>
-			applyPlanCommand(
-				base,
-				{ ...cmdBase, autonomous: true } as PlanCommand,
-				{ actor: { kind: "agent", name: "Agent" }, now: 1000 as never, newId: () => "g-fail" },
-			),
-		);
-		// Atomic autonomous creation writes active tree, seed, running execution (source: goal_create) and receipt together.
-		const created = (applyPlanCommand as unknown as (
-			b: typeof base,
-			c: PlanCommand,
-			m: Record<string, unknown>,
-		) => ReturnType<typeof applyPlanCommand>)(
-			base,
-			{ ...cmdBase, autonomous: true } as PlanCommand,
-			{
+			applyPlanCommand(base, { ...cmdBase, autonomous: true } as PlanCommand, {
 				actor: { kind: "agent", name: "Agent" },
 				now: 1000 as never,
-				newId: () => "g-auto",
-				newExecutionId: () => "exec-auto",
-				autonomousStart: {
-					initiator: { person: "p-1", name: "Julian" },
-					entryId: "12",
-					callId: "call-1",
-					conversationKey: "1",
-				},
-			},
+				newId: () => "g-fail",
+			}),
 		);
+		// Atomic autonomous creation writes active tree, seed, running execution (source: goal_create) and receipt together.
+		const created = (
+			applyPlanCommand as unknown as (
+				b: typeof base,
+				c: PlanCommand,
+				m: Record<string, unknown>,
+			) => ReturnType<typeof applyPlanCommand>
+		)(base, { ...cmdBase, autonomous: true } as PlanCommand, {
+			actor: { kind: "agent", name: "Agent" },
+			now: 1000 as never,
+			newId: () => "g-auto",
+			newExecutionId: () => "exec-auto",
+			autonomousStart: {
+				initiator: { person: "p-1", name: "Julian" },
+				entryId: "12",
+				callId: "call-1",
+				conversationKey: "1",
+			},
+		});
 		assert.equal(created.board.revision, 1);
 		assert.equal(created.board.active, "g-auto");
 		assert.equal(created.board.executions?.["g-auto"]?.phase, "running");
@@ -894,37 +892,35 @@ describe("TasksBoard persistence, isolation and comments", () => {
 				"g-auto": { ...created.board.executions!["g-auto"]!, phase: "stopped" as const, epoch: 2 },
 			},
 		};
-		const replay = (applyPlanCommand as unknown as (
-			b: typeof base,
-			c: PlanCommand,
-			m: Record<string, unknown>,
-		) => ReturnType<typeof applyPlanCommand>)(
-			stoppedBoard,
-			{ ...cmdBase, autonomous: true } as PlanCommand,
-			{
-				actor: { kind: "agent", name: "Agent" },
-				now: 2000 as never,
-				newId: () => "g-dup",
-				newExecutionId: () => "exec-dup",
-				autonomousStart: {
-					initiator: { person: "p-1", name: "Julian" },
-					entryId: "12",
-					callId: "call-1",
-					conversationKey: "1",
-				},
+		const replay = (
+			applyPlanCommand as unknown as (
+				b: typeof base,
+				c: PlanCommand,
+				m: Record<string, unknown>,
+			) => ReturnType<typeof applyPlanCommand>
+		)(stoppedBoard, { ...cmdBase, autonomous: true } as PlanCommand, {
+			actor: { kind: "agent", name: "Agent" },
+			now: 2000 as never,
+			newId: () => "g-dup",
+			newExecutionId: () => "exec-dup",
+			autonomousStart: {
+				initiator: { person: "p-1", name: "Julian" },
+				entryId: "12",
+				callId: "call-1",
+				conversationKey: "1",
 			},
-		);
+		});
 		assert.equal(replay.outcome.duplicate, true);
 		assert.equal(replay.board.executions?.["g-auto"]?.phase, "stopped", "replay must not restart after Stop");
 		assert.equal((replay.outcome.result as Record<string, unknown>).executionId, "exec-auto");
 
 		// Changing autonomous: true -> false with the same commandId must conflict.
 		assert.throws(() =>
-			applyPlanCommand(
-				created.board,
-				{ ...cmdBase, autonomous: false } as PlanCommand,
-				{ actor: { kind: "agent", name: "Agent" }, now: 2000 as never, newId: () => "g-conflict" },
-			),
+			applyPlanCommand(created.board, { ...cmdBase, autonomous: false } as PlanCommand, {
+				actor: { kind: "agent", name: "Agent" },
+				now: 2000 as never,
+				newId: () => "g-conflict",
+			}),
 		);
 
 		// Tracking-only replay matches omitted vs omitted cleanly without creating an execution.

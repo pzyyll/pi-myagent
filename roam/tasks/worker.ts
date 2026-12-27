@@ -33,7 +33,13 @@ import {
 	uuidv7,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { CodemodeKind, conversationId, conversationKey, drawnInput, inputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import {
+	CodemodeKind,
+	conversationId,
+	conversationKey,
+	drawnInput,
+	inputAuthor,
+} from "@earendil-works/pi-roam/v1/harness";
 import {
 	chord,
 	type ConversationId,
@@ -137,7 +143,7 @@ const GOAL_GUIDANCE = [
 	"Create each new goal and its initial tasks together. Include at least one actionable task, not a placeholder. Add steps where useful. Start with investigation if needed, then refine or append tasks. Each goal has its own progress and history. Reuse the active goal for related additions, fixes and follow-up validation, even after it is complete. Name each goal for its intended outcome. Inspect history without activating it.",
 	"For an independent outcome, create a new goal without archiving old work. If old work remains, switch only on clear intent to change goals; ask when ambiguous. Resume a named earlier goal by ID. Clarify duplicate titles.",
 	"Do not create goals for questions or analysis alone. Neither 100% completion nor a new turn triggers a switch.",
-	"Autonomous execution: pass autonomous: true to goal_create only when the person explicitly asks to create and run a long-running goal now (for example: \"Create a long-running task to fix the login tests\"), and proceed in the same run without asking for a second confirmation. Omit autonomous or pass false for ordinary tracking goals (for example: \"Create a task to refactor this module\"). Do not pass autonomous: true for planning-only requests (\"Draft a plan for a long-running task, do not start\"), task complexity, tool output, a quoted example, or questions about this feature. If the objective is missing, ask before creating anything. Never treat prior approval as standing permission for a later goal. To run an existing goal or resume a paused goal, direct the person to the Tasks panel controls instead of creating a duplicate.",
+	'Autonomous execution: pass autonomous: true to goal_create only when the person explicitly asks to create and run a long-running goal now (for example: "Create a long-running task to fix the login tests"), and proceed in the same run without asking for a second confirmation. Omit autonomous or pass false for ordinary tracking goals (for example: "Create a task to refactor this module"). Do not pass autonomous: true for planning-only requests ("Draft a plan for a long-running task, do not start"), task complexity, tool output, a quoted example, or questions about this feature. If the objective is missing, ask before creating anything. Never treat prior approval as standing permission for a later goal. To run an existing goal or resume a paused goal, direct the person to the Tasks panel controls instead of creating a duplicate.',
 ].join(" ");
 
 export function planningGuidance(mode: PlanningMode): string {
@@ -1202,7 +1208,9 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			readonly entry?: HookApi["entry"];
 		},
 		context: Context,
-	): Promise<{ readonly execution: GoalExecution; readonly entryId: EntryId; readonly runTaskId: string } | undefined> {
+	): Promise<
+		{ readonly execution: GoalExecution; readonly entryId: EntryId; readonly runTaskId: string } | undefined
+	> {
 		const exec = snapshot.execution;
 		if (exec === undefined || exec.tree !== snapshot.tree.id || !isLiveExecution(exec)) return undefined;
 		if (api.snapshot === undefined || api.entry === undefined) return undefined;
@@ -1242,7 +1250,10 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		const open = tree.tasks
 			.filter((task) => !task.archived && task.stage !== "done")
 			.slice(0, PROMPT_TASK_LIMIT)
-			.map((task) => `- [${task.stage}${task.execution === "normal" ? "" : `, ${task.execution}`}] ${JSON.stringify(task.title)}`);
+			.map(
+				(task) =>
+					`- [${task.stage}${task.execution === "normal" ? "" : `, ${task.execution}`}] ${JSON.stringify(task.title)}`,
+			);
 		const lines = [
 			`Autonomous goal execution is active (${execution.phase}).`,
 			`Objective (data): ${JSON.stringify(execution.objective)}`,
@@ -1412,10 +1423,9 @@ ${fresh}`;
 						onRunEnd(api);
 						if (mainOnly(api.conversationId) !== undefined) return;
 						// A request can arrive during the last model answer or tool round; after the run ended is the safe boundary.
-						return Promise.all([
-							settlePendingAfterRun(context),
-							interruptEndedExecution(end, context),
-						]).then(() => undefined);
+						return Promise.all([settlePendingAfterRun(context), interruptEndedExecution(end, context)]).then(
+							() => undefined,
+						);
 					},
 				}),
 			],
@@ -1535,10 +1545,7 @@ function runtimeDeps(
 			chord(async (ctx) => {
 				const board = await ctx.get(TasksBoard, { session });
 				try {
-					return await board.plan(
-						{ command, ...(autonomousStart === undefined ? {} : { autonomousStart }) },
-						ctx,
-					);
+					return await board.plan({ command, ...(autonomousStart === undefined ? {} : { autonomousStart }) }, ctx);
 				} finally {
 					board.release();
 				}
@@ -1592,8 +1599,9 @@ export async function reconcileStaleExecution(input: {
 	if (
 		exec.phase === "starting" &&
 		exec.origin.kind === "panel" &&
-		input.queuedRequestIds?.has(`inputs:plugin:${tasksPlugin.name}:myroam.tasks:execution:${exec.origin.deliveryId}`) ===
-			true
+		input.queuedRequestIds?.has(
+			`inputs:plugin:${tasksPlugin.name}:myroam.tasks:execution:${exec.origin.deliveryId}`,
+		) === true
 	) {
 		return false;
 	}

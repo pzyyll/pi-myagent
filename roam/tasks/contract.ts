@@ -546,7 +546,15 @@ export function emptyTree(id: TreeId): TaskTree {
 
 /** An empty session board: no stored trees, the default tree id active. */
 export function emptyBoard(): SessionBoard {
-	return { active: DEFAULT_TREE, trees: {}, revision: 0, usedAt: {}, planReceipts: [], executions: {}, executionReceipts: [] };
+	return {
+		active: DEFAULT_TREE,
+		trees: {},
+		revision: 0,
+		usedAt: {},
+		planReceipts: [],
+		executions: {},
+		executionReceipts: [],
+	};
 }
 
 /** One tree's summary from its stored tasks and the board's last-use timestamp. */
