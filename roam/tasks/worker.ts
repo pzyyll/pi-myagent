@@ -104,6 +104,7 @@ import { hasActiveWork, measureTree } from "./domain/progress.ts";
 import { pendingReviewCount } from "./domain/task.ts";
 import {
 	createGoalEvaluateTask,
+	readOfferedModelsForSession,
 	readVerificationPolicyFromThing,
 	type VerificationPolicyRead,
 } from "./evaluation.ts";
@@ -456,6 +457,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			return deps.transitionExecution(tree, transition, context);
 		},
 		readVerificationPolicy,
+		readOfferedModels: (context) => readOfferedModelsForSession(deps.session, context),
 	});
 
 	function mainOnly(conversationId: ReminderKey): string | undefined {
