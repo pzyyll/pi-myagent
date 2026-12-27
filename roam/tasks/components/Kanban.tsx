@@ -809,6 +809,9 @@ function TaskCard({
 			data-selected={selected ? "true" : undefined}
 			data-task-id={task.id}
 			data-task-stage={task.stage}
+			data-working={
+				!readOnly && !task.archived && task.stage === "in_progress" && task.execution === "normal" ? "" : undefined
+			}
 			data-tasks-kanban-card=""
 			draggable={!task.archived && !readOnly}
 			onClick={(event) => {

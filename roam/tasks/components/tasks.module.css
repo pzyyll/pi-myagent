@@ -1304,6 +1304,41 @@
 	border-color: var(--semantic-color-border-information);
 }
 
+@property --tasks-card-angle {
+	syntax: "<angle>";
+	inherits: false;
+	initial-value: 0deg;
+}
+
+/* Keep the moving highlight on the border and leave ::after for the landing flash. */
+.card[data-tasks-kanban-card][data-working]::before {
+	content: "";
+	position: absolute;
+	inset: calc(-1 * var(--semantic-dimension-border-width-default));
+	padding: var(--semantic-dimension-border-width-medium);
+	border-radius: inherit;
+	pointer-events: none;
+	background: conic-gradient(
+		from var(--tasks-card-angle) in oklab,
+		transparent 0deg 285deg,
+		var(--semantic-color-border-information) 336deg,
+		var(--semantic-color-text-information) 349deg,
+		var(--semantic-color-icon-on-primary-fill) 354deg,
+		transparent 360deg
+	);
+	mask:
+		linear-gradient(currentColor 0 0) content-box,
+		linear-gradient(currentColor 0 0);
+	mask-composite: exclude;
+	animation: tasks-card-orbit 4s linear infinite;
+}
+
+@keyframes tasks-card-orbit {
+	to {
+		--tasks-card-angle: 1turn;
+	}
+}
+
 .cardTop {
 	display: flex;
 	align-items: center;
@@ -1594,6 +1629,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.card[data-tasks-kanban-card][data-working]::before {
+		content: none;
+		animation: none;
+	}
 	.cardInFlight {
 		opacity: 1;
 	}

@@ -16,10 +16,11 @@ import { agentMoveTask, agentUpdateStage, personMoveTask } from "./tasks-kanban-
 const route = { value: undefined, inner: [], go: () => {}, replace: () => {} };
 const conversation = "main" as never;
 
-async function openKanban(drafts: readonly TaskDraft[], viewport = DESKTOP) {
+async function openKanban(drafts: readonly TaskDraft[], viewport = DESKTOP, colorScheme: "light" | "dark" = "light") {
 	const page = await componentPage({
 		as: "owner",
 		viewport,
+		colorScheme,
 		facets: [{ name: "tasks", facet: tasksWeb }],
 		builtIns: ["things", "transcript", "preferences"],
 	});
@@ -33,6 +34,41 @@ async function openKanban(drafts: readonly TaskDraft[], viewport = DESKTOP) {
 	await page.user.click(page.screen.getByRole("button", { name: "Kanban" }));
 	await waitFor(() => assert.ok(document.querySelector('[data-tasks-view="kanban"]') !== null), { timeout: 10_000 });
 	return { page, session, planId, idByTitle };
+}
+
+for (const [viewport, color] of [
+	[DESKTOP, "light"],
+	[PHONE, "dark"],
+] as const) {
+	it(`moves the border light only on working cards (${color})`, async () => {
+		const { page, idByTitle, session } = await openKanban(
+			[{ title: "Start", stage: "in_progress" }, { title: "Wait" }],
+			viewport,
+			color,
+		);
+		const card = document.querySelector<HTMLElement>(`[data-task-id="${idByTitle.get("Start")}"]`)!;
+		const idle = document.querySelector<HTMLElement>(`[data-task-id="${idByTitle.get("Wait")}"]`)!;
+		const border = () => getComputedStyle(card, "::before");
+		assert.equal(getComputedStyle(idle, "::before").animationName, "none");
+		assert.equal(border().animationIterationCount, "infinite");
+		assert.equal(border().pointerEvents, "none");
+		const orbit = card
+			.getAnimations({ subtree: true })
+			.find((animation) => animation instanceof CSSAnimation && animation.animationName === border().animationName);
+		assert.ok(orbit);
+		orbit.pause();
+		orbit.currentTime = 0;
+		const start = border().backgroundImage;
+		orbit.currentTime = 1000;
+		assert.notEqual(border().backgroundImage, start);
+		await personMoveTask(session, page.person, page.name, { task: idByTitle.get("Start")!, stage: "review" });
+		const moved = await waitFor(() => {
+			const el = document.querySelector(`[data-task-stage="review"][data-task-id="${idByTitle.get("Start")}"]`);
+			assert.ok(el);
+			return el;
+		});
+		assert.equal(getComputedStyle(moved, "::before").animationName, "none");
+	});
 }
 
 function matrixStats(element: Element): { angleDeg: number; scaleX: number; scaleY: number } {
