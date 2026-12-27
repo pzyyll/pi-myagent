@@ -25,13 +25,23 @@ import {
 	type Static,
 	sqliteBackend,
 	str,
+	type ThingId,
+	until,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, OneThing, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import {
+	owner as machineOwner,
+	person,
+	testServer,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
+import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import {
 	type SessionBoard,
 	SessionBoard as SessionBoardSchema,
 	type TaskSettings,
 	TaskSettings as TaskSettingsSchema,
+	TasksSettingsKind,
 } from "../contract.ts";
 import { tasksPlugin } from "../plugin.ts";
 import { snapshotOf } from "../contract.ts";
@@ -209,7 +219,7 @@ const oldSettingsFacet = defineFacet((host) => {
 	});
 });
 const NewSettingsStore = tasksPlugin.local("values", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: { get: method(obj({ thing: str() }), TaskSettingsSchema) },
 });
@@ -243,6 +253,7 @@ it("opens a version 1 tasks settings value under version 2, mapping manual plann
 				planning: "auto",
 				reminderInterval: 12,
 				toolMode: "codemode",
+				verification: "self",
 			});
 		});
 	} finally {
@@ -255,12 +266,75 @@ it("maps the other version 1 settings values unchanged", () => {
 		planning: "always",
 		reminderInterval: 6,
 		toolMode: "direct",
+		verification: "self",
 	});
 	assert.deepEqual(migrateTasksSettings({ planning: "auto", reminderInterval: 24, toolMode: "codemode" }, 1), {
 		planning: "auto",
 		reminderInterval: 24,
 		toolMode: "codemode",
+		verification: "self",
 	});
+});
+
+it("opens a version 2 settings value under version 3 defaulting verification to self and keeping all old fields", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "tasks-settings-v2-migration-"));
+	const path = join(dir, "store.db");
+	const V2Settings = obj({
+		planning: oneOf("auto", "always"),
+		reminderInterval: int({ min: 1, max: 1000 }),
+		toolMode: oneOf("direct", "codemode"),
+	});
+	const V2Doc = tasksPlugin.document("values", {
+		schema: obj({ value: V2Settings }),
+		version: 2,
+		keyed: true,
+		persist: true,
+		initial: () => ({ value: { planning: "auto" as const, reminderInterval: 24, toolMode: "direct" as const } }),
+		checkpointWhen: () => true,
+	});
+	const V2Store = tasksPlugin.local("values", {
+		version: 1,
+		params: {},
+		members: { put: method(obj({ thing: str(), value: V2Settings })) },
+	});
+	const v2Facet = defineFacet((host) => {
+		host.serve(V2Store, (_params, self) => {
+			const values = self.document(V2Doc);
+			return {
+				put: ({ thing, value }: { thing: string; value: Static<typeof V2Settings> }, ctx) =>
+					values.change(
+						thing,
+						(draft) => {
+							draft.value = value as never;
+							return null;
+						},
+						ctx,
+					),
+			};
+		});
+	});
+	try {
+		await on(path, v2Facet, async (host) => {
+			const seed = await host.get(V2Store, {}, context);
+			await seed.put(
+				{ thing: "thing-v2", value: { planning: "always", reminderInterval: 15, toolMode: "codemode" } },
+				context,
+			);
+		});
+		await on(path, newSettingsFacet, async (host) => {
+			const reader = await host.get(NewSettingsStore, {}, context);
+			const loaded = (await reader.get({ thing: "thing-v2" }, context)) as Record<string, unknown>;
+			assert.deepEqual(loaded, {
+				planning: "always",
+				reminderInterval: 15,
+				toolMode: "codemode",
+				verification: "self",
+			});
+			assert.equal(Object.hasOwn(loaded, "reviewer"), false);
+		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 it("adds the sign-off requirement to Review tasks when migrating a version 3 boards document", () => {
@@ -442,4 +516,74 @@ it("preserves version 5 and 6 goal titles, revisions, usage and receipts without
 	};
 	assert.deepEqual(migrateBoards(old, 5), old);
 	assert.deepEqual(migrateBoards(old, 6), old);
+});
+
+it("validates, persists, retains reviewer across toggles, preserves partial updates and blocks viewers on TasksSettingsKind.configure", async () => {
+	const repository = mirroredRoamRepository(["tasks"]);
+	const t = await testServer({ plugins: [repository.root] }, context);
+	try {
+		const store = await thingsStore(t.host, context);
+		const owner = await machineOwner(t, context);
+		const viewer = await person(t, { name: "Viewer", in: [store.pi], role: "viewer" }, context);
+		const settingsId = await t.host.root(async (ctx) => {
+			const one = await ctx.get(OneThing, { kind: TasksSettingsKind.name });
+			try {
+				return (await until(one.thing, (id) => id !== "", ctx)) as ThingId;
+			} finally {
+				one.release();
+			}
+		}, context);
+		const ownerClient = await t.client(owner, context);
+		const viewerClient = await t.client(viewer, context);
+
+		await ownerClient.root(async (ctx) => {
+			const ref = await ctx.get(TasksSettingsKind.contract, { workspace: store.pi, thing: settingsId });
+			try {
+				assert.equal(ref.verification!.value, "self");
+				assert.equal(ref.reviewer!.value, null);
+				// Enabling independent without a reviewer must be rejected.
+				await assert.rejects(ref.configure!({ verification: "independent" }, ctx));
+				assert.equal(ref.verification!.value, "self");
+				// Blank provider or model must be rejected.
+				await assert.rejects(
+					ref.configure!({ verification: "independent", reviewer: { provider: "  ", model: "m1" } }, ctx),
+				);
+				// Atomic save of independent + reviewer succeeds.
+				const enabled = await ref.configure!(
+					{ verification: "independent", reviewer: { provider: "prov-a", model: "model-1" } },
+					ctx,
+				);
+				assert.deepEqual(enabled.reviewer, { provider: "prov-a", model: "model-1" });
+				assert.equal(enabled.verification, "independent");
+				// Partial update keeps verification and reviewer.
+				const partial = await ref.configure!({ reminderInterval: 10 }, ctx);
+				assert.equal(partial.reminderInterval, 10);
+				assert.equal(partial.verification, "independent");
+				assert.deepEqual(partial.reviewer, { provider: "prov-a", model: "model-1" });
+				// Switching back to self retains reviewer.
+				const backSelf = await ref.configure!({ verification: "self" }, ctx);
+				assert.equal(backSelf.verification, "self");
+				assert.deepEqual(backSelf.reviewer, { provider: "prov-a", model: "model-1" });
+				// Re-enabling independent without specifying reviewer reuses the retained reviewer.
+				const backIndep = await ref.configure!({ verification: "independent" }, ctx);
+				assert.equal(backIndep.verification, "independent");
+				assert.deepEqual(backIndep.reviewer, { provider: "prov-a", model: "model-1" });
+			} finally {
+				ref.release();
+			}
+		}, context);
+
+		await viewerClient.root(async (ctx) => {
+			const ref = await ctx.get(TasksSettingsKind.contract, { workspace: store.pi, thing: settingsId });
+			try {
+				assert.equal(ref.verification!.value, "independent");
+				assert.equal(ref.configure, undefined, "viewer must not receive configure capability");
+			} finally {
+				ref.release();
+			}
+		}, context);
+	} finally {
+		await t.close(context);
+		repository.close();
+	}
 });

@@ -51,16 +51,19 @@ import {
 	PLAN_RECEIPTS_MAX,
 	DEFAULT_PLANNING,
 	DEFAULT_TOOL_MODE,
+	DEFAULT_VERIFICATION,
 	defaultSettings,
 	emptyBoard,
 	emptyTree,
 	DEFAULT_TREE_TITLE,
 	REMINDER_INTERVAL_DEFAULT,
+	type ReviewerRef,
 	type SessionBoard,
 	SessionBoard as SessionBoardSchema,
 	type TaskCommentEntryData,
 	TaskCommentEntry,
 	TaskSettings,
+	type TaskSettings as TaskSettingsType,
 	TaskTree as TaskTreeSchema,
 	type TaskTree,
 	type TreeId,
@@ -135,18 +138,59 @@ export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 
 /**
  * Each tasks settings thing's values: written by `making` or `configure`, retired with its thing. Version 1 could
- * store the removed `manual` planning mode; version 2 migrates it to `auto`.
+ * store the removed `manual` planning mode; version 2 migrated it to `auto`. Version 3 adds `verification`
+ * (defaulting to `self`) and optional `reviewer`.
  */
 export const TasksSettingsValue = tasksPlugin.thingValue(TasksSettingsKind, "values", {
-	version: 2,
+	version: 3,
 	schema: TaskSettings,
 	empty: defaultSettings(),
 	migrate: migrateTasksSettings,
 });
 
-/** Maps a version 1 tasks settings value: the removed `manual` planning mode becomes `auto`; the rest stays. */
-export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings {
-	if (from !== 1) throw new Error(`myroam.tasks: no migration of tasks settings from version ${from}`);
+function normalizeReviewer(reviewer: ReviewerRef | undefined): ReviewerRef | undefined {
+	if (reviewer === undefined) return undefined;
+	const provider = reviewer.provider.trim();
+	const model = reviewer.model.trim();
+	if (provider === "" || model === "") {
+		throw invalid("args", "myroam.tasks: reviewer provider and model must be non-empty", {
+			message: errorMessage("invalidReviewer"),
+		});
+	}
+	return { provider, model };
+}
+
+function nextSettingsValue(
+	current: TaskSettingsType,
+	change: {
+		readonly planning?: TaskSettingsType["planning"];
+		readonly reminderInterval?: number;
+		readonly toolMode?: TaskSettingsType["toolMode"];
+		readonly verification?: TaskSettingsType["verification"];
+		readonly reviewer?: ReviewerRef;
+	},
+): TaskSettingsType {
+	const verification = change.verification ?? current.verification ?? DEFAULT_VERIFICATION;
+	const reviewer =
+		change.reviewer !== undefined ? normalizeReviewer(change.reviewer) : normalizeReviewer(current.reviewer);
+	if (verification === "independent" && reviewer === undefined) {
+		throw invalid("args", "myroam.tasks: independent verification requires a reviewer provider and model", {
+			message: errorMessage("invalidReviewer"),
+		});
+	}
+	return {
+		planning: change.planning ?? current.planning,
+		reminderInterval: change.reminderInterval ?? current.reminderInterval,
+		toolMode: change.toolMode ?? current.toolMode,
+		verification,
+		...(reviewer === undefined ? {} : { reviewer }),
+	};
+}
+
+/** Maps version 1 or 2 tasks settings values to version 3 (defaulting verification to `self`). */
+export function migrateTasksSettings(old: JsonValue, from: number): TaskSettingsType {
+	if (from !== 1 && from !== 2)
+		throw new Error(`myroam.tasks: no migration of tasks settings from version ${from}`);
 	const value = old as unknown as {
 		readonly planning?: unknown;
 		readonly reminderInterval?: unknown;
@@ -156,6 +200,7 @@ export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings
 		planning: value.planning === "always" ? "always" : DEFAULT_PLANNING,
 		reminderInterval: typeof value.reminderInterval === "number" ? value.reminderInterval : REMINDER_INTERVAL_DEFAULT,
 		toolMode: value.toolMode === "codemode" ? "codemode" : DEFAULT_TOOL_MODE,
+		verification: DEFAULT_VERIFICATION,
 	};
 }
 
@@ -404,23 +449,34 @@ export function applyPlanCommand(
 export default defineFacet((host) => {
 	thingServer(host, TasksSettingsKind, {
 		values: [TasksSettingsValue],
+		accepts: {
+			1: {
+				methods: {
+					configure: {
+						args: (old) => old,
+						result: ({ planning, reminderInterval, toolMode }) => ({ planning, reminderInterval, toolMode }),
+					},
+				},
+			},
+		},
 		implement: ({ thing, self }) => {
 			const settings = TasksSettingsValue.at(self, thing);
 			return {
 				planning: () => self.derive([settings.value], ([value]) => value.planning),
 				reminderInterval: () => self.derive([settings.value], ([value]) => value.reminderInterval),
 				toolMode: () => self.derive([settings.value], ([value]) => value.toolMode),
+				verification: () => self.derive([settings.value], ([value]) => value.verification ?? DEFAULT_VERIFICATION),
+				reviewer: () => self.derive([settings.value], ([value]) => value.reviewer ?? null),
 				configure: async (change, ctx) => {
 					let written = defaultSettings();
 					await settings.update((now) => {
-						written = {
-							planning: change.planning ?? now.planning,
-							reminderInterval: change.reminderInterval ?? now.reminderInterval,
-							toolMode: change.toolMode ?? now.toolMode,
-						};
+						written = nextSettingsValue(now, change);
 						now.planning = written.planning;
 						now.reminderInterval = written.reminderInterval;
 						now.toolMode = written.toolMode;
+						now.verification = written.verification;
+						if (written.reviewer === undefined) delete now.reviewer;
+						else now.reviewer = written.reviewer;
 						return now;
 					}, ctx);
 					return written;
@@ -428,15 +484,7 @@ export default defineFacet((host) => {
 			};
 		},
 		making: async ({ thing, input }, ctx) => {
-			await TasksSettingsValue.start(
-				thing,
-				{
-					planning: input.planning ?? DEFAULT_PLANNING,
-					reminderInterval: input.reminderInterval ?? REMINDER_INTERVAL_DEFAULT,
-					toolMode: input.toolMode ?? DEFAULT_TOOL_MODE,
-				},
-				ctx,
-			);
+			await TasksSettingsValue.start(thing, nextSettingsValue(defaultSettings(), input), ctx);
 		},
 	});
 

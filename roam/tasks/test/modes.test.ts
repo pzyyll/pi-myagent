@@ -267,7 +267,7 @@ describe("task tool mode helpers", () => {
 		};
 		const worker = createTaskWorker({
 			session: "session" as never,
-			readSettings: () => ({ planning: "auto", reminderInterval: 24, toolMode: "direct" }),
+			readSettings: () => ({ planning: "auto", reminderInterval: 24, toolMode: "direct", verification: "self" }),
 			readSnapshot: async () => ({
 				session: "session" as never,
 				active: "main" as never,

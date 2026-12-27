@@ -49,6 +49,7 @@ export type TaskErrorKey =
 	| "duplicateStep"
 	| "taskLimit"
 	| "invalidReminderInterval"
+	| "invalidReviewer"
 	| "invalidCommand"
 	| "planTitleRequired"
 	| "planCommandConflict"
@@ -103,6 +104,7 @@ export const messages = tasksPlugin.messages({
 		duplicateStep: "Two steps share the same id.",
 		taskLimit: "This goal has reached its task limit.",
 		invalidReminderInterval: "The reminder interval must be an integer from 1 to 1000.",
+		invalidReviewer: "Select a reviewer provider and model before enabling independent verification.",
 		invalidCommand: "Unknown task command.",
 		planTitleRequired: "A goal needs a title.",
 		planCommandConflict: "This command ID was already used for a different goal request.",
@@ -409,6 +411,7 @@ export const messages = tasksPlugin.messages({
 		duplicateStep: "两个步骤使用了相同的 ID。",
 		taskLimit: "目标中的任务数已达上限。",
 		invalidReminderInterval: "提醒间隔必须是 1 到 1000 之间的整数。",
+		invalidReviewer: "启用独立模型验证前，请先选择审核 provider 和模型。",
 		invalidCommand: "未知的任务命令。",
 		planTitleRequired: "目标需要一个名称。",
 		planCommandConflict: "该命令 ID 已用于另一个目标请求。",

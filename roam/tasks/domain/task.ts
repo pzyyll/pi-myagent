@@ -109,6 +109,18 @@ export type TaskToolMode = Static<typeof TaskToolMode>;
 export const TOOL_MODES: readonly TaskToolMode[] = ["direct", "codemode"];
 export const DEFAULT_TOOL_MODE: TaskToolMode = "direct";
 
+/** How an autonomous goal completion claim is verified: by agent self-check or a separate tool-free model call. */
+export const VerificationMode = oneOf("self", "independent");
+export type VerificationMode = Static<typeof VerificationMode>;
+export const DEFAULT_VERIFICATION: VerificationMode = "self";
+
+/** Stable provider thing ID and model ID for independent verification (never credentials or display names). */
+export const ReviewerRef = obj({
+	provider: str({ min: 1, max: 120 }),
+	model: str({ min: 1, max: 200 }),
+});
+export type ReviewerRef = Static<typeof ReviewerRef>;
+
 /** Who wrote an event, a comment or a request. The server fills it from the caller's principal, never from input. */
 export const Actor = obj({ kind: oneOf("person", "agent", "plugin"), name: str({ max: 120 }) });
 export type Actor = Static<typeof Actor>;
@@ -152,6 +164,8 @@ export const TaskSettings = obj({
 	planning: PlanningMode,
 	reminderInterval: int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX }),
 	toolMode: TaskToolMode,
+	verification: VerificationMode,
+	reviewer: opt(ReviewerRef),
 });
 export type TaskSettings = Static<typeof TaskSettings>;
 
@@ -160,6 +174,7 @@ export function defaultSettings(): TaskSettings {
 		planning: DEFAULT_PLANNING,
 		reminderInterval: REMINDER_INTERVAL_DEFAULT,
 		toolMode: DEFAULT_TOOL_MODE,
+		verification: DEFAULT_VERIFICATION,
 	};
 }
 

@@ -38,6 +38,7 @@ import {
 	REMINDER_INTERVAL_MAX,
 	REMINDER_INTERVAL_MIN,
 	RequestId as RequestIdSchema,
+	ReviewerRef,
 	StepId as StepIdSchema,
 	type TaskId,
 	TaskId as TaskIdSchema,
@@ -52,6 +53,7 @@ import {
 	type TreeId,
 	TreeId as TreeIdSchema,
 	CommandId as CommandIdSchema,
+	VerificationMode,
 } from "./domain/task.ts";
 import { MyAgent } from "../my-agent-setting/contract.ts";
 import { messages } from "./messages.ts";
@@ -383,20 +385,29 @@ export type TaskCommentEntryData = {
 /** A comment explicitly sent to the session's agent (placed as its own transcript entry kind). */
 export const TaskCommentEntry = tasksPlugin.entry<TaskCommentEntryData>("comment");
 
+/** Version 1 settings change and snapshot shape, kept for evolving `TasksSettingsKind` cleanly. */
+const TasksSettingsChangeV1 = obj({
+	planning: opt(PlanningModeSchema),
+	reminderInterval: opt(int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX })),
+	toolMode: opt(TaskToolMode),
+});
+const TaskSettingsV1 = obj({
+	planning: PlanningModeSchema,
+	reminderInterval: int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX }),
+	toolMode: TaskToolMode,
+});
+
 /** A change of the tasks settings: each field given replaces its own, each left out is kept. */
 export const TasksSettingsChange = obj({
 	planning: opt(PlanningModeSchema),
 	reminderInterval: opt(int({ min: REMINDER_INTERVAL_MIN, max: REMINDER_INTERVAL_MAX })),
 	toolMode: opt(TaskToolMode),
+	verification: opt(VerificationMode),
+	reviewer: opt(ReviewerRef),
 });
 export type TasksSettingsChange = Static<typeof TasksSettingsChange>;
 
-/**
- * The tasks plugin's global settings thing (kind `myroam.tasks.settings`, seeded once in Pi): the plan's planning
- * guidance, its active-step reminder interval and how its four tools are offered (`planning`, `reminderInterval`,
- * `toolMode`). People at Editor change the values through `configure`; a session's worker reads them.
- */
-export const TasksSettingsKind = tasksPlugin.thing("settings", {
+const TasksSettingsKindV1 = tasksPlugin.thing("settings", {
 	implements: MyAgent,
 	version: 1,
 	state: {
@@ -405,8 +416,7 @@ export const TasksSettingsKind = tasksPlugin.thing("settings", {
 		toolMode: TaskToolMode,
 	},
 	methods: {
-		/** Changes the fields given in the value's transaction, the others kept. Answers all values then. */
-		configure: method(TasksSettingsChange, TaskSettings),
+		configure: method(TasksSettingsChangeV1, TaskSettingsV1),
 	},
 	ticks: {
 		read: {
@@ -421,9 +431,24 @@ export const TasksSettingsKind = tasksPlugin.thing("settings", {
 			atLeast: editor,
 		},
 	},
-	input: TasksSettingsChange,
+	input: TasksSettingsChangeV1,
 	seed: { name: "Tasks settings", input: {} },
 });
+
+/**
+ * The tasks plugin's global settings thing (kind `myroam.tasks.settings`, seeded once in Pi): planning guidance,
+ * active-step reminder interval, tool run mode, and autonomous verification policy (`verification`, optional
+ * `reviewer`). People at Editor change the values through `configure`; a session's worker reads them.
+ */
+export const TasksSettingsKind = TasksSettingsKindV1.evolve((e) =>
+	e
+		.addState("verification", VerificationMode)
+		.addState("reviewer", union([ReviewerRef, nul()]))
+		.method("configure", TasksSettingsChange, TaskSettings)
+		.changeTick("read", {
+			gives: ["planning", "reminderInterval", "toolMode", "verification", "reviewer"],
+		}),
+);
 export type TasksSettingsId = IdOf<typeof TasksSettingsKind>;
 export const TasksSettingsId = str<TasksSettingsId>();
 

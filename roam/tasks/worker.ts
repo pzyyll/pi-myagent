@@ -1307,6 +1307,8 @@ export default defineFacet((host, self) => {
 			planning: read.planning.value,
 			reminderInterval: read.reminderInterval.value,
 			toolMode: read.toolMode.value,
+			verification: read.verification.value,
+			...(read.reviewer.value === null ? {} : { reviewer: read.reviewer.value }),
 		};
 	};
 	// A kind implementing an interface registers on every host (a holder through the interface needs it).
@@ -1320,6 +1322,8 @@ export default defineFacet((host, self) => {
 				againWhen([read.planning], (value) => value),
 				againWhen([read.reminderInterval], (value) => value),
 				againWhen([read.toolMode], (value) => value),
+				againWhen([read.verification], (value) => value),
+				againWhen([read.reviewer], (value) => value),
 			),
 		};
 	});
