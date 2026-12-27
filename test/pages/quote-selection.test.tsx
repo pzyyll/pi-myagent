@@ -184,7 +184,12 @@ it("quotes only a selected phrase into the same pane's composer and keeps its dr
 	await page.user.type(promptB, "Draft in B");
 	const answerA = paneA.querySelector('[data-transcript-answer="final"]');
 	assert.ok(answerA !== null, "A has a completed answer");
-	selectPart(answerA!, "Alpha phrase");
+	answerA.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, buttons: 1 }));
+	selectPart(answerA, "Alpha phrase");
+	await new Promise(requestAnimationFrame);
+	await new Promise(requestAnimationFrame);
+	assert.equal(document.querySelector("[data-quote-selection-action]"), null, "hidden while dragging");
+	answerA.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
 	const action = await waitFor(() => {
 		const found = document.querySelector<HTMLButtonElement>("[data-quote-selection-action]");
 		assert.ok(found !== null, "the quote action appears");
@@ -194,6 +199,10 @@ it("quotes only a selected phrase into the same pane's composer and keeps its dr
 	const answerRect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
 	const actionRect = action.getBoundingClientRect();
 	assert.ok(actionRect.top >= answerRect.bottom - 1, "the action sits below the selected range");
+	assert.ok(Math.abs(actionRect.left + actionRect.width / 2 - answerRect.right) < 2, "centered on release");
+	const style = getComputedStyle(action);
+	assert.notEqual(style.backgroundColor, "rgba(0, 0, 0, 0)", "opaque tooltip surface");
+	assert.notEqual(style.boxShadow, "none", "tooltip shadow");
 	await page.user.click(action);
 	await waitFor(() => assert.match(promptA.textContent ?? "", /Alpha phrase/));
 	assert.match(promptA.textContent ?? "", /Draft in A/);
@@ -353,7 +362,12 @@ it("quotes reverse selections, two paragraphs, inline code and partial or full c
 	across.setStart(first.start, first.startOffset);
 	across.setEnd(second.end, second.endOffset);
 	selectRange(across, true);
-	await page.user.click(await waitAction());
+	const action = await waitAction();
+	const box = action.getBoundingClientRect();
+	const firstLine = across.getClientRects()[0]!;
+	assert.ok(Math.abs(box.left + box.width / 2 - Math.max(firstLine.left, box.width / 2 + 8)) < 2);
+	assert.ok(Math.abs(box.top - firstLine.bottom - 8) < 2, "reverse selection ends on the first line");
+	await page.user.click(action);
 	const paragraphs = ["> First paragraph here.", ">", "> " + inlineAnswer, "", ""].join("\n");
 	await waitFor(() => assert.equal(prompt.textContent, paragraphs));
 	await clearComposer(page, prompt);

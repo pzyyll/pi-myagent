@@ -1,5 +1,17 @@
-/* Layout the kit cannot supply: the action floats above the page near the browser selection. */
-.action {
+/* Match Elanor Tooltip.Popup while keeping a focusable, clickable button. */
+button.action[data-hierarchy][data-semantic] {
 	position: fixed;
 	z-index: 1000;
+	background: var(--semantic-color-background-surface);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	box-shadow: var(--semantic-shadow-popup);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	padding-block: calc(
+		var(--semantic-dimension-space-control-padding-block-small) - var(--semantic-dimension-border-width-default)
+	);
+	padding-inline: calc(
+		var(--semantic-dimension-space-control-padding-inline-small) - var(--semantic-dimension-border-width-default)
+	);
 }

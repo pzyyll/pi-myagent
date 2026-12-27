@@ -15,7 +15,8 @@ under each answer stays unchanged.
   one finished assistant answer (`data-transcript-answer="final"`) and that answer and the composer marker belong to
   the same mounted pane. It hides the action for whitespace-only selections, cross-answer selections, editable fields,
   answers without a mounted AnswerFoot, ambiguous panes, and panes without a composer (read-only readers).
-- Places one localized Elanor button below the selection, above it when the viewport has no room below, and clamps it
+- Hides the action during a drag. On release, it centers a button styled like the Quote tooltip below the moving
+  end of the selection. It moves the button above that point if there is no room below and keeps it
   inside the viewport. Resize and scroll reposition or hide it; collapsing the selection, Escape, a pointer press
   elsewhere, or unmount clears or dismisses it. Listeners are removed on unmount.
 - Revalidates the saved range before insertion. It keeps the selection on pointer down, clears it after the insert and

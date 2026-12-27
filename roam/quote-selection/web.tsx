@@ -52,21 +52,12 @@ export function QuoteAnswerFoot(props: AnswerFootProps) {
 	);
 }
 
-type Rect = {
-	readonly left: number;
-	readonly top: number;
-	readonly right: number;
-	readonly bottom: number;
-	readonly width: number;
-	readonly height: number;
-};
-
 type Candidate = {
 	readonly key: string;
 	readonly range: Range;
 	readonly answer: Element;
 	readonly boundary: Element;
-	readonly rect: Rect;
+	readonly rect: DOMRect;
 };
 
 const GAP = 8;
@@ -306,7 +297,17 @@ function candidateAt(marker: HTMLElement): Candidate | undefined {
 	const answerKey = answerMarker.getAttribute("data-quote-selection-answer") ?? "";
 	const markdown = selectionMarkdown(range, markdownRoot, answerKey);
 	if (markdown.trim() === "") return undefined;
-	const rect = range.getBoundingClientRect();
+	// The focus is the moving end, including when the user drags backwards.
+	const caret = range.cloneRange();
+	const backwards = selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
+	caret.collapse(backwards);
+	let rect = caret.getBoundingClientRect();
+	if (!rect.height) {
+		const lines = range.getClientRects();
+		const line = lines[backwards ? 0 : lines.length - 1];
+		if (!line) return undefined;
+		rect = new DOMRect(backwards ? line.left : line.right, line.top, 0, line.height);
+	}
 	if (rect.width === 0 && rect.height === 0) return undefined;
 	if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth)
 		return undefined;
@@ -316,14 +317,7 @@ function candidateAt(marker: HTMLElement): Candidate | undefined {
 		range: range.cloneRange(),
 		answer,
 		boundary,
-		rect: {
-			left: rect.left,
-			top: rect.top,
-			right: rect.right,
-			bottom: rect.bottom,
-			width: rect.width,
-			height: rect.height,
-		},
+		rect,
 	};
 }
 
@@ -352,64 +346,50 @@ export function QuoteComposerPart({ where, insert, focus }: ComposerButtonProps)
 			setCandidate(undefined);
 			return;
 		}
+		let dragging = false;
 		const refresh = () => {
-			const marker = markerRef.current;
-			if (marker === null) {
-				setCandidate(undefined);
-				return;
-			}
-			const next = candidateAt(marker);
-			if (next === undefined) {
-				dismissedRef.current = undefined;
-				setCandidate(undefined);
-				return;
-			}
-			if (dismissedRef.current === next.key) {
-				setCandidate(undefined);
-				return;
-			}
-			setCandidate(next);
-		};
-		const onSelectionChange = () => {
-			const selection = window.getSelection();
-			if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
-				dismissedRef.current = undefined;
-				setCandidate(undefined);
-				return;
-			}
+			if (dragging) return;
 			const marker = markerRef.current;
 			const next = marker === null ? undefined : candidateAt(marker);
-			if (next === undefined) {
-				dismissedRef.current = undefined;
-				setCandidate(undefined);
-				return;
-			}
-			if (dismissedRef.current !== undefined && dismissedRef.current !== next.key) dismissedRef.current = undefined;
-			if (dismissedRef.current === next.key) {
-				setCandidate(undefined);
-				return;
-			}
-			setCandidate(next);
+			if (dismissedRef.current !== next?.key) dismissedRef.current = undefined;
+			setCandidate(dismissedRef.current ? undefined : next);
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
 			if (target instanceof Element && target.closest("[data-quote-selection-action]") !== null) return;
-			if (candidateRef.current !== undefined) setCandidate(undefined);
+			if (event.button !== 0) return;
+			dragging = target instanceof Element && target.closest("[data-transcript-answer]") !== null;
+			dismissedRef.current = undefined;
+			setCandidate(undefined);
+		};
+		const onPointerUp = () => {
+			if (!dragging) return;
+			dragging = false;
+			refresh();
+		};
+		const cancelDrag = () => {
+			dragging = false;
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || candidateRef.current === undefined) return;
 			dismissedRef.current = candidateRef.current.key;
 			setCandidate(undefined);
 		};
-		document.addEventListener("selectionchange", onSelectionChange);
+		document.addEventListener("selectionchange", refresh);
 		document.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("pointerup", onPointerUp, true);
+		window.addEventListener("pointercancel", cancelDrag, true);
+		window.addEventListener("blur", cancelDrag);
 		document.addEventListener("keydown", onKeyDown);
 		document.addEventListener("scroll", refresh, true);
 		window.addEventListener("resize", refresh);
 		refresh();
 		return () => {
-			document.removeEventListener("selectionchange", onSelectionChange);
+			document.removeEventListener("selectionchange", refresh);
 			document.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("pointerup", onPointerUp, true);
+			window.removeEventListener("pointercancel", cancelDrag, true);
+			window.removeEventListener("blur", cancelDrag);
 			document.removeEventListener("keydown", onKeyDown);
 			document.removeEventListener("scroll", refresh, true);
 			window.removeEventListener("resize", refresh);
@@ -424,11 +404,7 @@ export function QuoteComposerPart({ where, insert, focus }: ComposerButtonProps)
 		const button = buttonRef.current;
 		if (button === null) return;
 		const box = button.getBoundingClientRect();
-		const left = clamp(
-			candidate.rect.left + candidate.rect.width / 2 - box.width / 2,
-			MARGIN,
-			window.innerWidth - box.width - MARGIN,
-		);
+		const left = clamp(candidate.rect.left - box.width / 2, MARGIN, window.innerWidth - box.width - MARGIN);
 		let top = candidate.rect.bottom + GAP;
 		if (top + box.height > window.innerHeight - MARGIN && candidate.rect.top - GAP - box.height >= MARGIN) {
 			top = candidate.rect.top - GAP - box.height;
@@ -494,7 +470,6 @@ export function QuoteComposerPart({ where, insert, focus }: ComposerButtonProps)
 						<Button
 							className={styles.action}
 							data-quote-selection-action=""
-							density="compact"
 							hierarchy="secondary"
 							onClick={activate}
 							onMouseDown={(event) => event.preventDefault()}
