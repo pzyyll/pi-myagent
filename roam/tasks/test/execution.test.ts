@@ -3,20 +3,31 @@
 // viewer vs agent vs other session), and locking plan replacement/edits while a goal execution is live.
 
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	BACKGROUND_CONTEXT as context,
+	PI_WORKSPACE,
 	type SessionId,
 	sessionOf,
+	until,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
-import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { AgentConversation, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	callAnswer,
+	ids,
 	owner as machineOwner,
 	type PagePerson,
 	person,
 	refused,
+	TEST_MODEL_PROVIDER,
+	testModelProvider,
 	type TestServer,
 	testServer,
 	thingsStore,
@@ -26,12 +37,17 @@ import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
 import {
 	type Command,
 	type CommandId,
+	type ExecutionTransition,
+	type GoalExecution,
 	type PlanCommand,
 	type Task,
 	type TaskId,
 	TasksBoard,
 	type TasksSnapshot,
 	type TreeId,
+	TasksSettingsKind,
+	emptyTree,
+	summarizeTree,
 } from "../contract.ts";
 import {
 	applyExecutionTransition,
@@ -39,8 +55,10 @@ import {
 	progressFingerprintOf,
 	STALL_LIMIT,
 } from "../domain/execution.ts";
+import { evaluateDeterministic, readVerificationPolicyFromThing } from "../evaluation.ts";
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
+let holdDir: string;
 let t: TestServer;
 let store: TestThings;
 let owner: PagePerson;
@@ -48,9 +66,58 @@ let viewer: PagePerson;
 let session: SessionId;
 let other: SessionId;
 
+function createHoldPluginDir(root: string): string {
+	const dir = join(root, "test-hold-plugin");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "package.json"),
+		JSON.stringify({ name: "test-hold-plugin", type: "module" }),
+	);
+	writeFileSync(
+		join(dir, "plugin.json"),
+		JSON.stringify({
+			name: "test.hold",
+			version: "1.0.0",
+			title: "Test Hold",
+			description: "Holds a tool call until a release file appears.",
+		}),
+	);
+	writeFileSync(
+		join(dir, "worker.js"),
+		`
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { writeFileSync } from "node:fs";
+import { contribute, defineFacet, obj, str } from "@earendil-works/pi-roam/v1";
+import { defineExtension } from "@earendil-works/pi-roam/v1/worker";
+import { defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
+export default defineFacet((host) => {
+	const tool = defineTool({
+		name: "hold_until_file",
+		direct: true,
+		scope: "main",
+		description: "Wait until release file appears.",
+		parameters: obj({ started: str(), release: str() }),
+		execute: async ({ started, release }) => {
+			writeFileSync(started, "ready");
+			while (!existsSync(release)) await delay(25);
+			return { output: [{ type: "text", text: "released" }] };
+		},
+	});
+	contribute(host, "test.hold.ext", (part) => {
+		part.contribute(HarnessPlugins, [defineExtension({ name: "test.hold.ext", tools: [tool] })]);
+	});
+});
+`,
+	);
+	return dir;
+}
+
 before(async () => {
 	repository = mirroredRoamRepository(["tasks"]);
-	t = await testServer({ plugins: [repository.root] }, context);
+	holdDir = join(tmpdir(), `pi-tasks-exec-${uuidv7()}`);
+	const holdPlugin = createHoldPluginDir(holdDir);
+	t = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER, holdPlugin] }, context);
 	store = await thingsStore(t.host, context);
 	owner = await machineOwner(t, context);
 	session = await t.host.root(async (ctx) => {
@@ -81,6 +148,7 @@ after(async () => {
 		await t?.close(context);
 	} finally {
 		repository?.close();
+		if (holdDir) rmSync(holdDir, { recursive: true, force: true });
 	}
 });
 
@@ -499,3 +567,340 @@ describe("execution domain: progress fingerprint, stall guard, and stale-epoch t
 		assert.equal(stale.execution?.epoch, 2);
 	});
 });
+
+describe("onYield continuation, self-check evidence, review pause, and unavailable policy (real worker)", () => {
+	async function scriptedSession(name: string, script: readonly string[]): Promise<SessionId> {
+		const provider = await testModelProvider(
+			t,
+			{ workspace: store.pi, by: owner, name: `Faux ${name}`, script },
+			context,
+		);
+		return t.host.root(async (ctx) => {
+			const things = await ctx.get(Things, {});
+			const made = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{
+					workspace: store.pi,
+					name,
+					input: { model: { provider, model: ids.model("faux-1"), thinking: "off" } },
+					by: { kind: "person", person: owner.person },
+				},
+				ctx,
+			);
+			return sessionOf(made.workspace);
+		}, context);
+	}
+
+	async function waitForFile(path: string): Promise<void> {
+		const deadline = Date.now() + 20_000;
+		while (!existsSync(path)) {
+			if (Date.now() > deadline) assert.fail(`timed out waiting for ${path}`);
+			await delay(25);
+		}
+	}
+
+	async function configureTaskSettings(change: Record<string, unknown>): Promise<void> {
+		const settingsThing = await t.host.root(async (ctx) => {
+			const one = await ctx.get(OneThing, { kind: TasksSettingsKind.name });
+			try {
+				return await until(one.thing, (now) => now !== undefined && now !== null, ctx);
+			} finally {
+				one.release();
+			}
+		}, context);
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const ref = await ctx.get(TasksSettingsKind.contract, { workspace: PI_WORKSPACE, thing: settingsThing! });
+			try {
+				await ref.configure!(change as never, ctx);
+			} finally {
+				ref.release();
+			}
+		}, context);
+	}
+
+	async function waitForPhase(
+		target: SessionId,
+		phases: readonly string[],
+		timeoutMs = 25_000,
+	): Promise<TasksSnapshot> {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			const now = await snap(target);
+			if (now.execution !== undefined && phases.includes(now.execution.phase)) return now;
+			if (Date.now() > deadline) {
+				assert.fail(`timed out waiting for phase in [${phases.join(", ")}], got ${JSON.stringify(now.execution)}`);
+			}
+			await delay(25);
+		}
+	}
+
+	async function planAndStart(
+		target: SessionId,
+		title: string,
+		expectedOutcome: string,
+		tasks: readonly Record<string, unknown>[],
+	): Promise<{ tree: TreeId; taskIds: TaskId[] }> {
+		const client = await t.client(owner, context);
+		const created = await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session: target });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				return await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: s.boardRevision,
+							title,
+							expectedOutcome,
+							tasks: tasks as never,
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+		const s = await snap(target);
+		return { tree: created.tree, taskIds: s.tree.tasks.map((row) => row.id) };
+	}
+
+	async function startPanel(target: SessionId, tree: TreeId): Promise<void> {
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session: target });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.execution(
+					{
+						command: {
+							kind: "start",
+							commandId: uuidv7() as CommandId,
+							tree,
+							expectedBoardRevision: s.boardRevision,
+							expectedTreeRevision: s.revision,
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+	}
+
+	async function updateTask(target: SessionId, task: TaskId, patch: Record<string, unknown>): Promise<void> {
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session: target });
+			try {
+				const s = board.snapshot.value as TasksSnapshot;
+				await board.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: s.tree.id,
+							expectedRevision: s.revision,
+							task,
+							...patch,
+						} as Command,
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+	}
+
+	async function entriesOf(target: SessionId): Promise<readonly { kind?: string; model?: unknown }[]> {
+		const client = await t.client(owner, context);
+		return client.root(async (ctx) => {
+			const conv = await ctx.get(AgentConversation, { session: target, conversation: "1" as ConversationKey });
+			try {
+				if (conv.view === undefined) return [];
+				const view = await until(conv.view, (now) => now !== undefined, ctx);
+				return ((view as { entries?: readonly { kind?: string; model?: unknown }[] } | undefined)?.entries ?? []);
+			} finally {
+				conv.release();
+			}
+		}, context);
+	}
+
+	it("ends ordinary tracking goals normally without continuing", async () => {
+		const s = await scriptedSession("Tracking only", ["Plain tracking answer.", "MUST NOT RUN."]);
+		await planAndStart(s, "Track work", "Manual tracking", [{ title: "Manual task", stage: "in_progress" }]);
+		await t.host.root(async (root) => {
+			await (await root.get(SessionControl, { session: s })).send(
+				{
+					text: "Just give me a status note.",
+					author: { kind: "person", person: owner.person, name: owner.name },
+					requestId: `track:${uuidv7()}`,
+					whenBusy: "followUp",
+				},
+				root,
+			);
+		}, context);
+		const deadline = Date.now() + 15_000;
+		for (;;) {
+			const entries = await entriesOf(s);
+			if (JSON.stringify(entries).includes("Plain tracking answer.")) break;
+			if (Date.now() > deadline) assert.fail("tracking answer never arrived");
+			await delay(25);
+		}
+		await delay(100);
+		const all = JSON.stringify(await entriesOf(s));
+		assert.equal(all.includes("MUST NOT RUN."), false);
+		assert.equal((await snap(s)).execution, undefined);
+	});
+
+	it("continues unfinished work, refuses bare Done on a 100% board, and completes with objective evidence (direct & codemode)", async () => {
+		// Direct mode: early "Done." continues -> direct tool round runs -> task completes -> bare "Done." continues -> evidence summary completes.
+		await configureTaskSettings({ toolMode: "direct", verification: "self" });
+		const started = join(holdDir, `started-${uuidv7()}`);
+		const release = join(holdDir, `release-${uuidv7()}`);
+		const directSession = await scriptedSession("Armed direct", [
+			"Done.",
+			callAnswer("task_list", {}),
+			callAnswer("hold_until_file", { started, release }),
+			"Done.",
+			"Completed: all checks pass. Evidence: unit tests passed and expected outcome is verified.",
+		]);
+		const direct = await planAndStart(
+			directSession,
+			"Complete direct goal",
+			"All checks pass and evidence is summarized",
+			[{ title: "Run checks", stage: "in_progress" }],
+		);
+		await startPanel(directSession, direct.tree);
+		await waitForFile(started);
+		await updateTask(directSession, direct.taskIds[0]!, { stage: "done", evidence: ["unit tests passed"] });
+		writeFileSync(release, "go");
+		const directDone = await waitForPhase(directSession, ["completed", "blocked"]);
+		assert.equal(directDone.execution?.phase, "completed", JSON.stringify(directDone.execution));
+		assert.equal(directDone.execution?.verification, "self");
+		assert.equal(directDone.tree.tasks[0]?.stage, "done");
+
+		// Code Mode: early "Done." continues -> codemode calls task_list + task_update -> bare "Done." continues -> evidence summary completes.
+		await configureTaskSettings({ toolMode: "codemode", verification: "self" });
+		const codeSession = await scriptedSession("Armed codemode", [
+			"Done.",
+			callAnswer("codemode", {
+				code: `const list = await tools.task_list({ scope: "open" }); return await tools.task_update({ task: list.tasks[0].id, stage: "done", evidence: ["codemode tests passed"] });`,
+			}),
+			"Done.",
+			"Completed: codemode checks passed. Evidence: codemode tests passed and objective is verified.",
+		]);
+		const code = await planAndStart(
+			codeSession,
+			"Complete codemode goal",
+			"Code mode checks pass with evidence",
+			[{ title: "Run codemode checks", stage: "in_progress" }],
+		);
+		await startPanel(codeSession, code.tree);
+		const codeDone = await waitForPhase(codeSession, ["completed", "blocked"]);
+		assert.equal(codeDone.execution?.phase, "completed", JSON.stringify(codeDone.execution));
+		assert.equal(codeDone.tree.tasks[0]?.stage, "done");
+		await configureTaskSettings({ toolMode: "direct", verification: "self" });
+	});
+
+	it("pauses on human review and blocks after 3 non-progress rounds while allowing > 3 progressing rounds", async () => {
+		const reviewSession = await scriptedSession("Review pause", ["Ready for your review."]);
+		const review = await planAndStart(reviewSession, "Needs review", "Human signs off", [
+			{ title: "Review change", stage: "review", requiresReview: true, evidence: ["ready"] },
+		]);
+		await startPanel(reviewSession, review.tree);
+		const paused = await waitForPhase(reviewSession, ["paused", "blocked"]);
+		assert.equal(paused.execution?.phase, "paused");
+		assert.equal(paused.tree.tasks[0]?.stage, "review");
+
+		// Stall guard: 3 consecutive non-progress yields block.
+		const stallSession = await scriptedSession("Stall guard", ["Done.", "Done.", "Done.", "MUST NOT RUN."]);
+		const stall = await planAndStart(stallSession, "Stalling goal", "Finish work", [
+			{ title: "Unfinished task", stage: "in_progress" },
+		]);
+		await startPanel(stallSession, stall.tree);
+		const stalled = await waitForPhase(stallSession, ["blocked", "completed"]);
+		assert.equal(stalled.execution?.phase, "blocked");
+		assert.equal(stalled.execution?.consecutiveStalls, STALL_LIMIT);
+		assert.equal(JSON.stringify(await entriesOf(stallSession)).includes("MUST NOT RUN."), false);
+
+		// Progressing run exceeds 3 rounds without stalling (4 distinct codemode task updates across yields).
+		await configureTaskSettings({ toolMode: "codemode", verification: "self" });
+		const updateNext = callAnswer("codemode", {
+			code: `const list = await tools.task_list({ scope: "open" }); return await tools.task_update({ task: list.tasks[0].id, stage: "done", evidence: ["verified " + list.tasks[0].title] });`,
+		});
+		const longSession = await scriptedSession("Long progressing", [
+			updateNext,
+			"Done.",
+			updateNext,
+			"Done.",
+			updateNext,
+			"Done.",
+			updateNext,
+			"Completed: all four tasks verified. Evidence: verified Task 1, verified Task 2, verified Task 3, verified Task 4.",
+		]);
+		const longGoal = await planAndStart(longSession, "Four-step goal", "All four tasks verified", [
+			{ title: "Task 1", stage: "in_progress" },
+			{ title: "Task 2", stage: "todo" },
+			{ title: "Task 3", stage: "todo" },
+			{ title: "Task 4", stage: "todo" },
+		]);
+		await startPanel(longSession, longGoal.tree);
+		const completed = await waitForPhase(longSession, ["completed", "blocked"]);
+		assert.equal(completed.execution?.phase, "completed", JSON.stringify(completed.execution));
+		assert.equal(completed.execution?.consecutiveStalls, 0);
+		await configureTaskSettings({ toolMode: "direct", verification: "self" });
+	});
+
+	it("fails closed when verification settings are missing, not live, lost read tick, or missing reviewer (never defaults to self)", () => {
+		assert.equal(readVerificationPolicyFromThing(undefined).kind, "unavailable");
+		const notLive = {
+			ref: { state: { value: { kind: "loading" } } },
+		} as never;
+		assert.equal(readVerificationPolicyFromThing(notLive).kind, "unavailable");
+		const noReadTick = {
+			ref: { state: { value: { kind: "live" } }, ticks: {} },
+		} as never;
+		assert.equal(readVerificationPolicyFromThing(noReadTick).kind, "unavailable");
+		const missingReviewer = {
+			ref: {
+				state: { value: { kind: "live" } },
+				read: {
+					verification: { value: "independent" },
+					reviewer: { value: null },
+				},
+			},
+		} as never;
+		// Even with a mock read face missing reviewer, independent never falls back to self.
+		const result = readVerificationPolicyFromThing(missingReviewer);
+		assert.equal(result.kind, "unavailable");
+
+		// Pending control request deterministically pauses.
+		const det = evaluateDeterministic(
+			{ objective: "Ship it" },
+			{
+				tasks: [],
+				controlRequests: [
+					{
+						id: "req-1" as never,
+						action: "pause",
+						scope: {},
+						status: "pending",
+						requestedBy: { kind: "person", name: "Ann" },
+						requestedAt: 1000 as never,
+					},
+				],
+			},
+			"Done.",
+		);
+		assert.equal(det.kind, "pause");
+	});
+});
+
+// Keep references used by later task slices clean without lint noise.
+void (0 as unknown as ExecutionTransition | GoalExecution | typeof emptyTree | typeof summarizeTree);

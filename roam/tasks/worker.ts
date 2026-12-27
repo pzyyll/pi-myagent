@@ -42,6 +42,7 @@ import {
 	GenerationTask,
 	hook,
 	type HookApi,
+	hookTask,
 	LiveDoc,
 	type Message,
 	type RunEnd,
@@ -101,6 +102,11 @@ import {
 } from "./contract.ts";
 import { hasActiveWork, measureTree } from "./domain/progress.ts";
 import { pendingReviewCount } from "./domain/task.ts";
+import {
+	createGoalEvaluateTask,
+	readVerificationPolicyFromThing,
+	type VerificationPolicyRead,
+} from "./evaluation.ts";
 import { tasksPlugin } from "./plugin.ts";
 
 /** The default reminder interval in active model iterations within one turn. */
@@ -335,6 +341,8 @@ export type TaskWorkerDeps = {
 	) => Promise<{ readonly applied: boolean; readonly execution: GoalExecution | null }>;
 	/** The global tasks settings thing's values now (defaults when none applies). */
 	readonly readSettings: () => TaskSettings;
+	/** Strict verification policy read for autonomous evaluation (never coerces unavailable to `self`). */
+	readonly readVerificationPolicy?: () => VerificationPolicyRead;
 	/** Whether `conversationId` is the session's actual main conversation (`SessionSettings.main`), never a guessed owner. */
 	readonly isMainConversation: (conversationId: ReminderKey) => boolean;
 };
@@ -437,6 +445,18 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	const reminders = new ReminderTracker();
 	let queuedControlNotice: { readonly tree: string; readonly text: string } | undefined;
 	const NOT_MAIN = "myroam.tasks: the goal belongs to the session's main conversation";
+	const readVerificationPolicy = (): VerificationPolicyRead =>
+		deps.readVerificationPolicy !== undefined
+			? deps.readVerificationPolicy()
+			: { kind: "unavailable", reason: "Verification settings are unavailable." };
+	const evaluateTask = createGoalEvaluateTask({
+		readSnapshot: deps.readSnapshot,
+		transitionExecution: async (tree, transition, context) => {
+			if (deps.transitionExecution === undefined) return { applied: false, execution: null };
+			return deps.transitionExecution(tree, transition, context);
+		},
+		readVerificationPolicy,
+	});
 
 	function mainOnly(conversationId: ReminderKey): string | undefined {
 		return deps.isMainConversation(conversationId) ? undefined : NOT_MAIN;
@@ -1135,13 +1155,18 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
 	}
 
-	function executionContextMessage(execution: GoalExecution): string {
+	function executionContextMessage(execution: GoalExecution, tree: TaskTree): string {
+		const open = tree.tasks
+			.filter((task) => !task.archived && task.stage !== "done")
+			.slice(0, PROMPT_TASK_LIMIT)
+			.map((task) => `- [${task.stage}${task.execution === "normal" ? "" : `, ${task.execution}`}] ${JSON.stringify(task.title)}`);
 		const lines = [
 			`Autonomous goal execution is active (${execution.phase}).`,
 			`Objective (data): ${JSON.stringify(execution.objective)}`,
 			...(execution.constraints === undefined
 				? []
 				: [`Constraints (data): ${JSON.stringify(execution.constraints)}`]),
+			...(open.length === 0 ? [] : ["Open requirements (data):", ...open]),
 			"Verify every requirement with evidence and include a requirement-by-requirement summary before finishing.",
 		];
 		return `<goal-execution>\n${lines.join("\n")}\n</goal-execution>`;
@@ -1208,7 +1233,7 @@ ${fresh}`;
 		if (bound !== undefined)
 			additions.push({
 				role: "user",
-				content: [{ type: "text", text: executionContextMessage(bound.execution) }],
+				content: [{ type: "text", text: executionContextMessage(bound.execution, snapshot.tree) }],
 				timestamp: api.now(),
 			});
 		if (decision.deliver)
@@ -1246,6 +1271,29 @@ ${fresh}`;
 		);
 	}
 
+	async function onYield(
+		_answer: unknown,
+		api: HookApi,
+		context: Context,
+	): Promise<{ readonly kind: "tasks"; readonly tasks: readonly ReturnType<typeof hookTask>[] } | undefined> {
+		if (mainOnly(api.conversationId) !== undefined) return undefined;
+		if (deps.transitionExecution === undefined) return undefined;
+		const snapshot = await deps.readSnapshot(context);
+		const bound = await resolveBoundExecution(snapshot, api, context);
+		if (bound === undefined) return undefined;
+		return {
+			kind: "tasks",
+			tasks: [
+				hookTask(evaluateTask, {
+					executionId: bound.execution.id,
+					tree: bound.execution.tree,
+					epoch: bound.execution.epoch,
+					originEntryId: String(bound.entryId),
+				}),
+			],
+		};
+	}
+
 	function onRunEnd(api: RunEndHookApi): void {
 		if (mainOnly(api.conversationId) !== undefined) return;
 		reminders.turnEnded(api.conversationId);
@@ -1268,6 +1316,7 @@ ${fresh}`;
 					}
 				: {}),
 			tools: (mode === "direct" ? tools : scriptTools(tools)) as never,
+			tasks: [evaluateTask],
 			sections: [
 				section("tasks", (input) => renderTasksSection(input, mode)),
 				section(PROGRESS_SECTION, renderProgress),
@@ -1275,6 +1324,7 @@ ${fresh}`;
 			hooks: [
 				hook(GenerationTask, {
 					beforeRequest,
+					onYield,
 					onRunEnd: (end, api, context) => {
 						onRunEnd(api);
 						if (mainOnly(api.conversationId) !== undefined) return;
@@ -1473,7 +1523,12 @@ export default defineFacet((host, self) => {
 			if (now?.known !== true || typeof conversationId !== "number") return false;
 			return now.main === conversationKey(conversationId as ConversationId);
 		};
-		const worker = createTaskWorker({ ...runtimeDeps(session, isMainConversation), readSettings });
+		const readVerificationPolicy = (): VerificationPolicyRead => readVerificationPolicyFromThing(settingsThing);
+		const worker = createTaskWorker({
+			...runtimeDeps(session, isMainConversation),
+			readSettings,
+			readVerificationPolicy,
+		});
 		const held = part.registry(HeldThings);
 		let codemodeOn = false;
 		let current: TaskToolMode = effectiveToolMode(readSettings().toolMode, codemodeOn);
