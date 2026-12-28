@@ -198,7 +198,14 @@ for (const [name, viewport] of [
 				getComputedStyle(document.querySelector("[data-tasks-progress-meta]")!).columnGap,
 			);
 			assert.ok(Math.abs(auto.left - count.right - gap) <= 1, "Auto follows the done count");
-			const divider = getComputedStyle(document.querySelector("[data-tasks-goal-auto]")!, "::before");
+			const label = document.querySelector("[data-tasks-goal-auto]")!;
+			const text = document.createRange();
+			text.selectNodeContents([...label.childNodes].find((node) => node.textContent === "Auto")!);
+			assert.ok(
+				rect('[data-tasks-goal-auto] [role="switch"]').right <= text.getBoundingClientRect().left,
+				"switch precedes Auto text",
+			);
+			const divider = getComputedStyle(label, "::before");
 			assert.ok(
 				Number.parseFloat(divider.width) > 0 && Number.parseFloat(divider.height) > 0,
 				"Auto has a visible separator",

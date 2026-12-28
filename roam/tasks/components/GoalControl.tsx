@@ -111,7 +111,6 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 	);
 	const auto = (
 		<label className={styles.goalControl} data-tasks-goal-auto="">
-			{t("goalAuto")}
 			<Switch.Root
 				aria-label={t("goalAuto")}
 				checked={automatic}
@@ -120,6 +119,7 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 			>
 				<Switch.Thumb />
 			</Switch.Root>
+			{t("goalAuto")}
 		</label>
 	);
 
