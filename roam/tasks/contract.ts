@@ -28,6 +28,7 @@ import { type EpochMs, EpochMs as EpochMsSchema } from "@earendil-works/pi-roam/
 import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
 import {
 	activeExecutionOf,
+	autoMode,
 	EXECUTION_RECEIPTS_MAX,
 	ExecutionBinding,
 	ExecutionCommand,
@@ -139,7 +140,15 @@ const summaryFields = {
 	lastUsed: EpochMsSchema,
 };
 export const TreeSummary = obj(summaryFields);
-export const GoalDetailSummary = obj({ ...summaryFields, ...GoalDetails });
+const goalStatusFields = {
+	autonomous: bool(),
+	goalPaused: bool(),
+	executionPhase: opt(ExecutionPhase),
+};
+const goalExecutionFields = { ...goalStatusFields, executionReason: opt(str({ max: 400 })) };
+const SnapshotSummary = obj({ ...summaryFields, status: opt(obj(goalExecutionFields)) });
+export const GoalListSummary = obj({ ...summaryFields, ...goalStatusFields });
+export const GoalDetailSummary = obj({ ...summaryFields, ...goalExecutionFields, ...GoalDetails });
 export type TreeSummary = Static<typeof TreeSummary>;
 
 const GoalSeed = obj({
@@ -160,12 +169,15 @@ export const AutonomousStart = obj({
 });
 export type AutonomousStart = Static<typeof AutonomousStart>;
 
+export const GoalControlAction = oneOf("start", "pause", "resume");
+
 /** One plan command's idempotency receipt: what it asked and the board revision it answered with. */
 export const PlanCommandReceipt = obj({
 	command: CommandIdSchema,
 	revision: int({ min: 0 }),
 	at: EpochMsSchema,
 	action: oneOf("create", "activate", "update"),
+	control: opt(GoalControlAction),
 	changes: opt(obj(GoalPatch)),
 	seed: opt(GoalSeed),
 	seedDigest: opt(str({ max: 64 })),
@@ -200,7 +212,7 @@ export function isPlanComplete(summary: Pick<TreeSummary, "completed" | "total">
 export const TasksSnapshot = obj({
 	session: SessionIdSchema,
 	active: TreeIdSchema,
-	trees: arr(TreeSummary, { max: 100 }),
+	trees: arr(SnapshotSummary, { max: 100 }),
 	tree: TaskTree,
 	revision: int({ min: 0 }),
 	boardRevision: int({ min: 0 }),
@@ -369,6 +381,7 @@ export type ActivatePlanCommand = Static<typeof ActivatePlanCommand>;
 /** Every plan command: separate from task transitions, versioned by the board revision. */
 const UpdateGoalCommand = obj({
 	kind: lit("goal-update"),
+	control: opt(GoalControlAction),
 	autonomous: opt(bool()),
 	commandId: CommandIdSchema,
 	expectedBoardRevision: int({ min: 0 }),
@@ -515,7 +528,7 @@ export const TasksSettingsId = str<TasksSettingsId>();
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 5,
+	version: 6,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -583,10 +596,22 @@ export function summarizeTree(board: Pick<SessionBoard, "usedAt">, tree: TaskTre
 export function snapshotOf(session: SessionId, board: SessionBoard): TasksSnapshot {
 	const active = board.active;
 	const tree = board.trees[active] ?? emptyTree(active);
-	const trees: TreeSummary[] = Object.values(board.trees)
-		.map((stored) => summarizeTree(board, stored))
+	function snapshotSummary(stored: TaskTree) {
+		const execution = activeExecutionOf(stored.id, board.executions);
+		return {
+			...summarizeTree(board, stored),
+			status: {
+				autonomous: autoMode(stored.auto, execution),
+				goalPaused: stored.goalPaused === true,
+				...(execution && { executionPhase: execution.phase }),
+				...(execution?.reason !== undefined && { executionReason: execution.reason }),
+			},
+		};
+	}
+	const trees = Object.values(board.trees)
+		.map(snapshotSummary)
 		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-	if (!Object.hasOwn(board.trees, active)) trees.push(summarizeTree(board, tree));
+	if (!Object.hasOwn(board.trees, active)) trees.push(snapshotSummary(tree));
 	const execution = activeExecutionOf(active, board.executions);
 	return {
 		session,

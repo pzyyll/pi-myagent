@@ -933,42 +933,59 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 		assert.equal(det.kind, "pause");
 	});
 
-	it("continues the existing goal after Code Mode enables Goal Mode without a second delivery", async () => {
-		await configureTaskSettings({ toolMode: "codemode", verification: "self" });
-		const target = await scriptedSession("Enable Goal Mode", [
-			callAnswer("codemode", {
-				code: `return await tools.goal_create({title:"Verify build",autonomous:false,tasks:[{title:"Run build",stage:"in_progress"}]});`,
-			}),
-			callAnswer("codemode", {
-				code: `const {active}=await tools.goal_list({});return await tools.goal_update({goal:active,autonomous:true});`,
-			}),
-			"Done.",
-			callAnswer("codemode", {
-				code: `const list=await tools.task_list({scope:"open"});return await tools.task_update({task:list.tasks[0].id,stage:"done",evidence:["build passed"]});`,
-			}),
-			"Verified the build: build passed and all requirements are complete.",
-		]);
-		await t.host.root(async (root) => {
-			await (
-				await root.get(SessionControl, { session: target })
-			).send(
-				{
-					text: "Create a tracking goal for the build, then enable Goal Mode on it.",
-					author: { kind: "person", person: owner.person, name: owner.name },
-					requestId: uuidv7(),
-				},
-				root,
+	for (const resume of [false, true]) {
+		it(`continues the existing goal after Code Mode ${resume ? "resumes with the latest mode" : "enables Goal Mode"} without a second delivery`, async () => {
+			await configureTaskSettings({ toolMode: "codemode", verification: "self" });
+			const control = (action: "pause" | "resume") =>
+				callAnswer("codemode", {
+					code: `const {active}=await tools.goal_list({});return await tools.goal_control({goal:active,action:"${action}"});`,
+				});
+			const target = await scriptedSession("Enable Goal Mode", [
+				callAnswer("codemode", {
+					code: `return await tools.goal_create({title:"Verify build",autonomous:false,tasks:[{title:"Run build",stage:"in_progress"}]});`,
+				}),
+				...(resume ? [control("pause")] : []),
+				callAnswer("codemode", {
+					code: `const {active}=await tools.goal_list({});return await tools.goal_update({goal:active,autonomous:true});`,
+				}),
+				...(resume ? [control("resume")] : []),
+				"Done.",
+				callAnswer("codemode", {
+					code: `const list=await tools.task_list({scope:"open"});return await tools.task_update({task:list.tasks[0].id,stage:"done",evidence:["build passed"]});`,
+				}),
+				"Verified the build: build passed and all requirements are complete.",
+			]);
+			await t.host.root(async (root) => {
+				await (
+					await root.get(SessionControl, { session: target })
+				).send(
+					{
+						text: resume
+							? "Create a tracking goal for the build, pause it, enable Goal Mode and resume it."
+							: "Create a tracking goal for the build, then enable Goal Mode on it.",
+						author: { kind: "person", person: owner.person, name: owner.name },
+						requestId: uuidv7(),
+					},
+					root,
+				);
+			}, context);
+			const done = await waitForPhase(target, ["completed", "blocked"]);
+			assert.equal(done.tree.auto, true);
+			if (resume) {
+				assert.equal(done.tree.goalPaused, false);
+				assert.deepEqual(
+					done.tree.controlRequests.map((r) => r.action),
+					["pause", "auto-on", "resume"],
+				);
+			}
+			assert.equal(done.execution?.phase, "completed");
+			assert.equal(done.tree.tasks[0]?.stage, "done");
+			assert.equal(
+				(await entriesOf(target)).some((entry) => entry.kind === TaskExecutionEntry.kind),
+				false,
 			);
-		}, context);
-		const done = await waitForPhase(target, ["completed", "blocked"]);
-		assert.equal(done.tree.auto, true);
-		assert.equal(done.execution?.phase, "completed");
-		assert.equal(done.tree.tasks[0]?.stage, "done");
-		assert.equal(
-			(await entriesOf(target)).some((entry) => entry.kind === TaskExecutionEntry.kind),
-			false,
-		);
-	});
+		});
+	}
 
 	it("continues goal_create(autonomous: true) in the creating run with zero TaskExecutionEntry deliveries (direct & codemode), while autonomous: false ends normally", async () => {
 		// Verify Option A intent guidance & exclusions are present in the main prompt.
@@ -1130,7 +1147,7 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 		assert.equal(JSON.stringify(await entriesOf(trackSession)).includes("MUST NOT CONTINUE."), false);
 	});
 
-	it("rejects autonomous creation and mode changes on steered multi-origin runs and continued failed runs with zero side effects", async () => {
+	it("rejects autonomous creation, mode changes and goal controls on steered multi-origin runs and continued failed runs with zero side effects", async () => {
 		let executePlanCalled = 0;
 		const makeWorker = (
 			liveState: {
@@ -1172,18 +1189,23 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 				run: { taskId: number; inputs: number[]; turns: number; first: number };
 				runFailure?: { first?: number };
 			},
-			mode?: boolean,
+			mode?: boolean | "resume",
 		) => {
 			const toolDef = (
 				worker.extension.tools as readonly {
 					name: string;
 					execute: (args: unknown, api: unknown, ctx: unknown) => Promise<{ readonly isError?: boolean }>;
 				}[]
-			).find((tool) => tool.name === (mode === undefined ? "goal_create" : "goal_update"))!;
+			).find(
+				(tool) =>
+					tool.name === (mode === undefined ? "goal_create" : mode === "resume" ? "goal_control" : "goal_update"),
+			)!;
 			return toolDef.execute(
-				mode !== undefined
-					? { goal: "main", autonomous: mode }
-					: { title: "Bad auth", expectedOutcome: "Should fail", autonomous: true, tasks: [{ title: "Work" }] },
+				mode === "resume"
+					? { goal: "main", action: mode }
+					: mode !== undefined
+						? { goal: "main", autonomous: mode }
+						: { title: "Bad auth", expectedOutcome: "Should fail", autonomous: true, tasks: [{ title: "Work" }] },
 				{
 					conversationId: 1,
 					callId: "c1",
@@ -1218,7 +1240,7 @@ describe("onYield continuation, self-check evidence, review pause, and unavailab
 		const resAgent = await callGoalWrite(makeWorker(single, agentEntry), single);
 		assert.equal(resAgent.isError, true, "must reject non-person origin");
 
-		for (const mode of [true, false]) {
+		for (const mode of [true, false, "resume"] as const) {
 			for (const [state, entry] of [
 				[multiOrigin, personEntry],
 				[failedCarry, personEntry],

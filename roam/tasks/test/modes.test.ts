@@ -1,4 +1,4 @@
-// The tasks tools' run mode through the real harness: direct tools by default, the nine tools behind Code Mode when
+// The tasks tools' run mode through the real harness: direct tools by default, the ten tools behind Code Mode when
 // the goal selects it, the fallback to direct tools while Code Mode is off, and the recovery when it is on again.
 
 import assert from "node:assert/strict";
@@ -40,6 +40,7 @@ const TASK_TOOLS = [
 	"goal_activate",
 	"goal_get",
 	"goal_update",
+	"goal_control",
 	"task_create",
 	"task_update",
 	"task_list",
@@ -205,6 +206,11 @@ describe("task tool modes", () => {
 			code: `return await tools.goal_update({goal: "${codeGoal.active}", description: "Updated from Code Mode"});`,
 		});
 		assert.equal(updated.isError, false, updated.text);
+		const started = await askTool("codemode", {
+			code: `return await tools.goal_control({goal: "${codeGoal.active}", action: "start"});`,
+		});
+		assert.equal(started.isError, false, started.text);
+		assert.equal((codeJson(started) as { action: string }).action, "start");
 		const afterCodeTask = codeJson(await askTool("codemode", { code: "return await tools.goal_list({});" })) as {
 			revision: number;
 		};

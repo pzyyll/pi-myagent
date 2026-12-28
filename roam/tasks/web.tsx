@@ -38,6 +38,7 @@ export default defineFacet((_host, self) => {
 		["goal_activate", "cardPlanActivate"],
 		["goal_get", "cardPlanGet"],
 		["goal_update", "cardPlanUpdate"],
+		["goal_control", "cardGoalControl"],
 		// Keep cards in transcripts recorded before the goal tool rename.
 		["plan_list", "cardPlanList"],
 		["plan_create", "cardPlanCreate"],

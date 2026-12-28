@@ -109,7 +109,7 @@ import { tasksPlugin } from "./plugin.ts";
 /** One persisted document per session: its active tree and every goal by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 9,
+	version: 10,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -124,11 +124,12 @@ export const Boards = tasksPlugin.document("boards", {
  * Version 5 adds the board revision, goal use times and plan-command receipts; legacy recency falls back to the
  * latest task update, or zero for an empty or never-updated goal. Version 8 adds per-tree autonomous execution
  * records (absent meaning tracking) and execution command receipts. Version 9 adds optional mode and pause fields.
+ * Version 10 adds an optional control action to goal update receipts.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	// Version 6 only adds optional goal metadata and a new receipt variant.
 	// Version 7 adds optional initial task receipts.
-	if (from === 5 || from === 6 || from === 7 || from === 8) return old as unknown as SessionBoard;
+	if (from === 5 || from === 6 || from === 7 || from === 8 || from === 9) return old as unknown as SessionBoard;
 	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
@@ -234,7 +235,7 @@ export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {
-	version: 6,
+	version: 7,
 	params: {},
 	members: {
 		board: keyed(SessionBoardSchema),
@@ -346,8 +347,9 @@ export function applyPlanCommand(
 					existing.changes?.title === command.changes.title &&
 					existing.changes?.description === command.changes.description &&
 					existing.changes?.expectedOutcome === command.changes.expectedOutcome &&
+					existing.control === command.control &&
 					existing.autonomous === command.autonomous &&
-					(command.autonomous === undefined ||
+					((command.autonomous === undefined && command.control === undefined) ||
 						(existing.entryId === meta.autonomousStart?.entryId &&
 							existing.callId === meta.autonomousStart?.callId))
 				: existing.action === "create"
@@ -388,7 +390,10 @@ export function applyPlanCommand(
 			`myroam.tasks: board revision ${command.expectedBoardRevision} is stale; the board is at ${board.revision}`,
 		);
 	if (command.kind === "goal-update") {
-		if (command.autonomous === undefined && hasLiveExecution(board.executions)) {
+		const control =
+			command.control ??
+			(command.autonomous === undefined ? undefined : command.autonomous ? "auto-on" : "auto-off");
+		if (control === undefined && hasLiveExecution(board.executions)) {
 			fail(
 				"invalid",
 				"executionLive",
@@ -399,8 +404,8 @@ export function applyPlanCommand(
 		if (tree !== board.active) fail("invalid", "planNotActive", "myroam.tasks: activate this goal before editing it");
 		const edits =
 			changes.title !== undefined || changes.description !== undefined || changes.expectedOutcome !== undefined;
-		if (edits === (command.autonomous !== undefined))
-			fail("invalid", "invalidCommand", "Supply either metadata or a Goal Mode change, not both");
+		if (Number(edits) + Number(command.autonomous !== undefined) + Number(command.control !== undefined) !== 1)
+			fail("invalid", "invalidCommand", "Supply metadata, a mode change or one goal control");
 		requireAgentGoal(board, tree, meta.actor);
 		const current = board.trees[tree] ?? emptyTree(tree);
 		const title = changes.title?.trim() ?? current.title;
@@ -408,15 +413,16 @@ export function applyPlanCommand(
 		let updated = { ...current, ...changes, title };
 		let execution: GoalExecution | undefined;
 		const origin = meta.autonomousStart;
-		if (command.autonomous !== undefined) {
+		if (control !== undefined) {
 			if (meta.actor.kind !== "agent" || !origin?.runTaskId)
-				fail("forbidden", "executionOnlyPerson", "Goal Mode needs a verified person and current run");
+				fail("forbidden", "executionOnlyPerson", "Goal control needs a verified person and current run");
 			// Record the same control and activity as the switch. The main worker is already handling this input.
+			const previous = board.executions?.[tree];
 			const applied = applyCommand(
 				current,
 				{
 					kind: "request-control",
-					action: command.autonomous ? "auto-on" : "auto-off",
+					action: control,
 					commandId: meta.newId() as CommandId,
 					expectedRevision: current.revision,
 					tree,
@@ -424,19 +430,21 @@ export function applyPlanCommand(
 				{
 					actor: { kind: "person", name: origin.initiator.name },
 					person: origin.initiator.person,
-					settleMode: true,
+					settleControl: true,
+					live: isLiveExecution(previous),
+					resumable: previous !== undefined && RESUMABLE_EXECUTION_PHASES.has(previous.phase),
 					now: meta.now,
 					newId: meta.newId,
 				},
 			);
 			if (applied.result.kind !== "requested" || applied.result.duplicate || applied.duplicate)
-				fail("invalid", "requestPending", "A mode change is pending");
+				fail("invalid", "requestPending", "A control request is pending");
 			updated = applied.tree;
 			execution = executionForControl(
 				updated,
 				updated.controlRequests.at(-1)!,
 				{ entryId: origin.entryId, runTaskId: origin.runTaskId },
-				board.executions?.[tree],
+				previous,
 				meta.now,
 				() => meta.newExecutionId?.() ?? (meta.newId() as ExecutionId),
 			);
@@ -445,9 +453,9 @@ export function applyPlanCommand(
 		const receipt: PlanCommandReceipt = {
 			command: command.commandId,
 			action: "update",
-			...(command.autonomous !== undefined && origin
-				? { autonomous: command.autonomous, entryId: origin.entryId, callId: origin.callId }
-				: {}),
+			...(command.control !== undefined ? { control: command.control } : {}),
+			...(command.autonomous !== undefined ? { autonomous: command.autonomous } : {}),
+			...(control !== undefined && origin ? { entryId: origin.entryId, callId: origin.callId } : {}),
 			tree,
 			title,
 			changes,
@@ -718,7 +726,7 @@ export default defineFacet((host) => {
 								live,
 								resumable,
 								...(initiator ? { person: initiator.person } : {}),
-								...(idleMode ? { settleMode: true } : {}),
+								...(idleMode ? { settleControl: true } : {}),
 								actor,
 								now,
 								newId: () => uuidv7(),
@@ -1143,17 +1151,17 @@ async function executePlan(
 ): Promise<PlanCommandOutcome> {
 	if (
 		(command.kind === "plan-create" && command.autonomous === true) ||
-		(command.kind === "goal-update" && command.autonomous !== undefined)
+		(command.kind === "goal-update" && (command.autonomous !== undefined || command.control !== undefined))
 	) {
 		const principal = ctx.principal;
 		if (principal?.kind !== "worker" || principal.session !== session || autonomousStart === undefined) {
-			throw forbidden("myroam.tasks: Goal Mode requires this session's verified main worker", {
+			throw forbidden("myroam.tasks: Goal control requires this session's verified main worker", {
 				message: errorMessage("executionOnlyPerson"),
 			});
 		}
 		const initiatorPerson = autonomousStart.initiator.person.trim();
 		if (initiatorPerson === "") {
-			throw forbidden("myroam.tasks: Goal Mode requires a verified initiating person", {
+			throw forbidden("myroam.tasks: Goal control requires a verified initiating person", {
 				message: errorMessage("executionOnlyPerson"),
 			});
 		}

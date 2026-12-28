@@ -221,6 +221,35 @@ describe("task tools", () => {
 		assert.equal(snap.tree.tasks.find((row) => row.id === reviewed!.task)!.stage, "review");
 	});
 
+	it("task_update rejects mixed archive edits and unchanged archive states without writing", async () => {
+		const [created] = await create([{ title: "Still active" }]);
+		const task = created!.task;
+		const before = await snapshot();
+		const mixed = await tool("task_update", { task, archived: true, blockReason: null });
+		assert.equal(mixed.isError, true, mixed.text);
+		assert.match(mixed.text, /archived/i);
+		const unchanged = await tool("task_update", { task, archived: false });
+		assert.equal(unchanged.isError, true, unchanged.text);
+		assert.match(unchanged.text, /unchanged/i);
+		assert.deepEqual(await snapshot(), before);
+	});
+
+	it("task_update archives and restores a task without bypassing review", async () => {
+		const [created] = await create([{ title: "Pending approval", stage: "review", evidence: ["ready"] }]);
+		const task = created!.task;
+		for (const archived of [true, false]) {
+			const updated = await tool("task_update", { task, archived });
+			assert.equal(updated.isError, false, updated.text);
+			const detail = jsonOf(await tool("task_get", { task })) as { task: Task };
+			assert.equal(detail.task.archived, archived);
+			assert.equal(detail.task.stage, "review");
+			assert.equal(detail.task.requiresReview, true);
+		}
+		const approval = await tool("task_update", { task, stage: "done" });
+		assert.equal(approval.isError, true);
+		assert.match(approval.text, /person/i);
+	});
+
 	it("task_update keeps real step ids, evidence, result and a discussion reply under the same task; task_get returns history and discussion", async () => {
 		const [created] = await create([{ title: "Implement it", steps: [{ title: "One" }, { title: "Two" }] }]);
 		const id = created!.task;
@@ -455,6 +484,23 @@ describe("task tools", () => {
 		assert.equal(trackingParsed.autonomous, undefined);
 		assert.equal(trackingParsed.executionId, undefined);
 		assert.equal((await snapshot()).execution, undefined);
+
+		const listed = jsonOf(await tool("goal_list", {})).goals as Record<string, unknown>[];
+		const historical = listed.find((row) => row.id === snap.active)!;
+		assert.equal(historical.autonomous, true);
+		assert.equal(historical.executionPhase, "blocked");
+		assert.equal(historical.goalPaused, false);
+		assert.equal("executionReason" in historical, false);
+		const current = listed.find((row) => row.id === trackingParsed.active)!;
+		assert.equal(current.autonomous, false);
+		assert.equal(current.goalPaused, false);
+		assert.equal("executionPhase" in current, false);
+		const detail = jsonOf(await tool("goal_get", { goal: snap.active })).goal as Record<string, unknown>;
+		assert.equal(detail.autonomous, true);
+		assert.equal(detail.executionPhase, "blocked");
+		assert.equal(detail.goalPaused, false);
+		assert.ok(snap.execution?.reason);
+		assert.equal(detail.executionReason, snap.execution.reason);
 	});
 	it("goal_update switches Goal Mode on an existing tracking goal in the current run", async () => {
 		const created = await tool("goal_create", {
@@ -489,5 +535,42 @@ describe("task tools", () => {
 		assert.deepEqual(after.tree.tasks, before.tree.tasks);
 		assert.equal(after.execution?.phase, "stopped");
 		assert.ok(after.execution.binding?.runTaskId);
+	});
+	it("goal_control starts, pauses and resumes the active goal without changing mode or bypassing pause", async () => {
+		const created = await tool("goal_create", { title: "Ship project", tasks: [{ title: "Build" }] });
+		const goal = jsonOf(created).active;
+		const control = (action: string) => tool("goal_control", { goal, action });
+		const started = await control("start");
+		assert.equal(started.isError, false, started.text);
+		assert.equal(jsonOf(started).action, "start");
+		const task = (await snapshot()).tree.tasks[0]!.id;
+		await tool("task_update", { task, stage: "in_progress" });
+		const paused = await control("pause");
+		assert.equal(paused.isError, false, paused.text);
+		const pending = await snapshot();
+		assert.equal(pending.tree.goalPaused, true);
+		const pausedStatus = jsonOf(await tool("goal_get", { goal })).goal as {
+			goalPaused: boolean;
+			autonomous: boolean;
+		};
+		assert.equal(pausedStatus.goalPaused, true);
+		assert.equal(pausedStatus.autonomous, false);
+		assert.equal(pending.tree.tasks[0]?.execution, "paused");
+		assert.equal((await control("start")).isError, true);
+		assert.deepEqual(await snapshot(), pending);
+		const resumed = await control("resume");
+		assert.equal(resumed.isError, false, resumed.text);
+		const after = await snapshot();
+		assert.equal(after.tree.goalPaused, false);
+		assert.equal(after.tree.tasks[0]?.execution, "normal");
+		assert.equal(after.execution, undefined);
+		assert.deepEqual(
+			after.tree.controlRequests.map((r) => [r.action, r.status]),
+			[
+				["start", "acknowledged"],
+				["pause", "acknowledged"],
+				["resume", "acknowledged"],
+			],
+		);
 	});
 });
