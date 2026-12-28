@@ -3351,13 +3351,17 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	margin-inline-start: auto;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
 
-.waiting + .goalControl {
-	margin-inline-start: 0;
+.goalControl::before {
+	flex: none;
+	inline-size: var(--semantic-dimension-border-width-default);
+	block-size: var(--semantic-dimension-size-icon-small);
+	margin-inline-end: calc(var(--semantic-dimension-space-gap-small) - var(--semantic-dimension-space-gap-x-small));
+	background: var(--semantic-color-border-secondary);
+	content: "";
 }
 
 .goalIcon {

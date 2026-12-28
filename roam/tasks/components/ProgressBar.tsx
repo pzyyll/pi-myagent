@@ -76,6 +76,7 @@ export function ProgressBar({ measure, waiting, control, auto }: ProgressBarProp
 				<span className={styles.count} data-tasks-count="">
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
+				{auto}
 				{waiting > 0 ? (
 					<span
 						className={`${styles.waiting} ${styles.waitingActive}`}
@@ -87,7 +88,6 @@ export function ProgressBar({ measure, waiting, control, auto }: ProgressBarProp
 						<span>{t("waitingForYou", waiting)}</span>
 					</span>
 				) : null}
-				{auto}
 			</div>
 			<ProgressSegments measure={measure} />
 		</div>

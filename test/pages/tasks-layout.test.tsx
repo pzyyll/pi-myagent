@@ -182,7 +182,7 @@ for (const [name, viewport] of [
 			assert.ok(Math.abs(bar.right - head.right) <= 1, "the bar ends with the title row");
 			assert.ok(bar.width >= head.width - 1, "the bar spans the whole header width");
 
-			// Summary left: plan control, percent, done count. Summary right: waiting count, then Auto flush with the title row.
+			// Summary left: plan control, percent, done count and Auto. The waiting count stays flush right.
 			const control = rect("[data-tasks-plan-control]");
 			const percent = rect("[data-tasks-summary-percent]");
 			const count = rect("[data-tasks-count]");
@@ -193,8 +193,17 @@ for (const [name, viewport] of [
 			assert.ok(Math.abs(center(control) - center(percent)) <= 2, "the control and percent share the summary row");
 			assert.ok(percent.right <= count.left + 1, "the done count follows the percent");
 			assert.ok(Math.abs(center(percent) - center(waiting)) <= 2, "waiting stays on the summary row");
-			assert.ok(waiting.right <= auto.left, "waiting precedes Auto");
-			assert.ok(Math.abs(auto.right - head.right) <= 1, "Auto is flush right with the title row");
+			assert.ok(auto.right <= waiting.left, "Auto precedes waiting");
+			const gap = Number.parseFloat(
+				getComputedStyle(document.querySelector("[data-tasks-progress-meta]")!).columnGap,
+			);
+			assert.ok(Math.abs(auto.left - count.right - gap) <= 1, "Auto follows the done count");
+			const divider = getComputedStyle(document.querySelector("[data-tasks-goal-auto]")!, "::before");
+			assert.ok(
+				Number.parseFloat(divider.width) > 0 && Number.parseFloat(divider.height) > 0,
+				"Auto has a visible separator",
+			);
+			assert.ok(Math.abs(waiting.right - head.right) <= 1, "waiting is flush right with the title row");
 			assert.ok(Math.abs(center(control) - center(auto)) <= 2, "both controls share the summary row");
 			assert.ok(waiting.left > count.right, "waiting is on the right side of the summary");
 
