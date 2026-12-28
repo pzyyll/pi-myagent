@@ -89,6 +89,7 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 		const hasDetails = hasChildren || task.steps.length > 0;
 		const collapsed = folded.has(task.id);
 		const percent = measure.nodes[task.id]?.percent ?? 0;
+		const isWorking = !task.archived && task.stage === "in_progress" && task.execution === "normal";
 		const allStepsCheckedUnfinished =
 			task.stage !== "done" && task.steps.length > 0 && task.steps.every((step) => step.done);
 		const foldFromRow = (event: MouseEvent<HTMLDivElement>) => {
@@ -104,6 +105,7 @@ export function Timeline({ tree, tasks, events, numbers, measure, mode, folded, 
 						className={styles.branchTarget}
 						data-expandable={hasDetails ? "" : undefined}
 						data-tasks-tree-target=""
+						data-working={isWorking ? "" : undefined}
 						onClick={foldFromRow}
 					>
 						<div className={styles.branchTitleGroup}>

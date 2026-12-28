@@ -108,6 +108,37 @@ it("shows the same header progress in every view and leaves only the title and f
 		["done", "in_progress", "review"],
 		"each task row keeps its stage dot",
 	);
+	const workingDots = [...card.querySelectorAll<HTMLElement>("[data-tasks-tree-dot][data-working]")];
+	assert.equal(workingDots.length, 1, "only the in-progress tree task dot animates");
+	assert.equal(workingDots[0]?.getAttribute("data-stage"), "in_progress");
+	const dotStream = workingDots[0]?.querySelector<HTMLElement>("[data-tasks-tree-dot-stream]");
+	assert.ok(dotStream !== null, "working tree dot renders the dual-stream ring");
+	const dotStreamStyle = getComputedStyle(dotStream);
+	assert.ok(
+		dotStreamStyle.backgroundImage.includes("conic-gradient"),
+		"working tree dot stream uses a conic-gradient",
+	);
+	assert.notEqual(dotStreamStyle.animationName, "none", "working tree dot stream animates");
+	assert.equal(dotStreamStyle.animationIterationCount, "infinite");
+	const legendInProgress = [...document.querySelectorAll<HTMLElement>('[data-stage="in_progress"]')].find(
+		(el) =>
+			el.closest("[data-tasks-tree-card]") === null && el.matches("span") && !el.hasAttribute("data-tasks-tree-dot"),
+	);
+	assert.ok(legendInProgress !== undefined, "footer legend keeps its in-progress dot");
+	assert.equal(legendInProgress.hasAttribute("data-working"), false, "legend dot stays static");
+	assert.equal(
+		legendInProgress.querySelector("[data-tasks-tree-dot-stream]"),
+		null,
+		"legend dot does not render the stream ring",
+	);
+	const workingTargets = [...card.querySelectorAll<HTMLElement>("[data-tasks-tree-target][data-working]")];
+	assert.equal(workingTargets.length, 1, "only the in-progress tree row gets the left-edge accent");
+	const workingTargetStyle = getComputedStyle(workingTargets[0]!);
+	assert.notEqual(workingTargetStyle.boxShadow, "none", "active tree row renders the inset left-edge bar");
+	assert.ok(
+		workingTargetStyle.backgroundImage.includes("linear-gradient"),
+		"active tree row renders the subtle linear-gradient wash",
+	);
 	const firstBranch = card.querySelector("[data-tree-task]");
 	assert.ok(firstBranch !== null);
 	assert.notEqual(getComputedStyle(firstBranch, "::before").content, "none", "sibling dots keep their connector");

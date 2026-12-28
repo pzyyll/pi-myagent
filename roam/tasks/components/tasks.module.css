@@ -804,6 +804,128 @@
 	background: var(--semantic-color-text-negative);
 }
 
+.statusDot[data-tasks-tree-dot][data-working] {
+	--tasks-dot-ring-base: light-dark(
+		color-mix(in oklab, var(--semantic-color-border-information) 20%, transparent),
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 24%, transparent)
+	);
+	--tasks-dot-ring-mid: light-dark(var(--semantic-color-text-information), var(--semantic-color-logo-symbol-4));
+	--tasks-dot-ring-peak: light-dark(
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 55%, var(--semantic-color-text-information)),
+		color-mix(in oklab, var(--semantic-color-icon-on-primary-fill) 68%, var(--semantic-color-logo-symbol-4))
+	);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	background: transparent;
+	overflow: visible;
+}
+
+.statusDotBloom {
+	position: absolute;
+	inset: calc(-1.5 * var(--semantic-dimension-space-gap-xx-small));
+	border-radius: var(--semantic-dimension-radius-full);
+	filter: blur(var(--semantic-dimension-space-gap-xx-small));
+	opacity: 0.44;
+	pointer-events: none;
+	z-index: 0;
+}
+
+.statusDotRingShell {
+	position: absolute;
+	inset: calc(-0.75 * var(--semantic-dimension-space-gap-xx-small));
+	border-radius: var(--semantic-dimension-radius-full);
+	overflow: hidden;
+	pointer-events: none;
+	z-index: 1;
+}
+
+.statusDotStream {
+	position: absolute;
+	inset: 0;
+	border-radius: var(--semantic-dimension-radius-full);
+	z-index: 0;
+}
+
+.statusDotStream,
+.statusDotBloom {
+	background: conic-gradient(
+		from 0deg,
+		var(--tasks-dot-ring-base) 0deg,
+		var(--tasks-dot-ring-base) 26deg,
+		var(--tasks-dot-ring-mid) 112deg,
+		var(--tasks-dot-ring-peak) 152deg,
+		var(--tasks-dot-ring-mid) 168deg,
+		var(--tasks-dot-ring-base) 180deg,
+		var(--tasks-dot-ring-base) 206deg,
+		var(--tasks-dot-ring-mid) 292deg,
+		var(--tasks-dot-ring-peak) 332deg,
+		var(--tasks-dot-ring-mid) 348deg,
+		var(--tasks-dot-ring-base) 360deg
+	);
+	animation: tasks-dot-spin 2.6s linear infinite;
+}
+
+.statusDotMask {
+	position: absolute;
+	inset: calc(var(--semantic-dimension-border-width-medium) * 0.85);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	z-index: 1;
+}
+
+.statusDotCore {
+	position: relative;
+	z-index: 2;
+	inline-size: calc(var(--semantic-dimension-size-icon-small) * 0.56);
+	block-size: calc(var(--semantic-dimension-size-icon-small) * 0.56);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: radial-gradient(
+		circle at 38% 34%,
+		var(--tasks-dot-ring-mid) 0%,
+		var(--semantic-color-background-fill-primary) 86%
+	);
+	animation: tasks-dot-core-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes tasks-dot-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes tasks-dot-core-breathe {
+	0%,
+	100% {
+		transform: scale(0.94);
+	}
+	50% {
+		transform: scale(1.04);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.statusDotStream {
+		animation: none;
+		background: var(--tasks-dot-ring-mid);
+		opacity: 0.68;
+	}
+
+	.statusDotBloom {
+		animation: none;
+		opacity: 0.16;
+	}
+
+	.statusDotCore {
+		animation: none;
+		transform: none;
+	}
+}
+
 .stageGlyph {
 	display: inline-flex;
 	align-items: center;
@@ -1037,6 +1159,27 @@
 
 .branchTarget:hover {
 	background: var(--semantic-color-background-fill-secondary);
+}
+
+.branchTarget[data-working] {
+	--tasks-row-accent: light-dark(var(--semantic-color-text-information), var(--semantic-color-logo-symbol-4));
+	background: linear-gradient(
+		90deg in oklab,
+		color-mix(in oklab, var(--tasks-row-accent) 10%, transparent) 0%,
+		transparent 45%
+	);
+	box-shadow: inset var(--semantic-dimension-border-width-medium) 0 0
+		color-mix(in oklab, var(--tasks-row-accent) 78%, transparent);
+}
+
+.branchTarget[data-working]:hover {
+	background: linear-gradient(
+		90deg in oklab,
+		color-mix(in oklab, var(--tasks-row-accent) 12%, var(--semantic-color-background-fill-secondary)) 0%,
+		var(--semantic-color-background-fill-secondary) 46%,
+		var(--semantic-color-background-fill-secondary) 100%
+	);
+	box-shadow: inset var(--semantic-dimension-border-width-medium) 0 0 var(--tasks-row-accent);
 }
 
 .branchTarget[data-expandable] {

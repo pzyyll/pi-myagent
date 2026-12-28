@@ -78,4 +78,25 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 			/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.cardWorkingSvg\s*\{[^}]*display:\s*none/s,
 		);
 	});
+
+	it("gives working tree dots a token-only dual-stream ring and active row accent that stop for reduced motion", () => {
+		assert.match(
+			css,
+			/\.statusDot\[data-tasks-tree-dot\]\[data-working\]\s*\{[^}]*--tasks-dot-ring-base:\s*light-dark\(/s,
+		);
+		assert.match(
+			css,
+			/\.statusDotStream,\s*\.statusDotBloom\s*\{[^}]*conic-gradient\([^}]*animation:\s*tasks-dot-spin\b/s,
+		);
+		assert.match(css, /\.statusDotCore\s*\{[^}]*animation:\s*tasks-dot-core-breathe\b/s);
+		assert.match(
+			css,
+			/\.branchTarget\[data-working\]\s*\{[^}]*linear-gradient\([^;]*\bin oklab\b[^}]*box-shadow:\s*inset\b/s,
+		);
+		assert.match(css, /\.branchTarget\[data-working\]:hover\s*\{[^}]*box-shadow:\s*inset\b/s);
+		assert.match(
+			css,
+			/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.statusDotStream\s*\{[^}]*animation:\s*none[\s\S]*?\.statusDotBloom\s*\{[^}]*animation:\s*none[\s\S]*?\.statusDotCore\s*\{[^}]*animation:\s*none/s,
+		);
+	});
 });
