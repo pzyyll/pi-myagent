@@ -79,15 +79,16 @@ async function create(fields: Record<string, unknown>[]): Promise<{ task: string
 }
 
 describe("task stage guidance", () => {
-	it("names every valid stage, the todo default and the forbidden pending synonym in every input and guidance", async () => {
+	it("names every valid stage and the todo default in every input and guidance without an extra synonym warning", async () => {
 		const stage = (TaskDraft as unknown as { properties: { stage: { description?: string } } }).properties.stage;
 		assert.match(stage.description ?? "", /todo/);
 		assert.match(stage.description ?? "", /in_progress/);
 		assert.match(stage.description ?? "", /review/);
 		assert.match(stage.description ?? "", /done/);
-		assert.match(stage.description ?? "", /pending is not a stage/);
+		assert.doesNotMatch(stage.description ?? "", /pending/i);
 		assert.match(stage.description ?? "", /Defaults? to todo/);
-		assert.match(planningGuidance("auto"), /omit stage.*defaults to todo.*never use pending/i);
+		assert.match(planningGuidance("auto"), /omit stage.*defaults to todo/i);
+		assert.doesNotMatch(planningGuidance("auto"), /pending as a stage/i);
 		type Shape = {
 			readonly name: string;
 			readonly parameters: {
