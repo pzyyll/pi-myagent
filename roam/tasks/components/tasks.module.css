@@ -1326,32 +1326,145 @@
 	border-color: var(--semantic-color-border-information);
 }
 
-@property --tasks-card-angle {
-	syntax: "<angle>";
-	inherits: false;
-	initial-value: 0deg;
-}
-
-/* The opaque surface clips the orbit to the card's existing border. */
+/* Dual optical meteors traveling at constant linear speed along the card border perimeter. */
 .card[data-tasks-kanban-card][data-working] {
-	border-color: transparent;
-	background-image:
-		linear-gradient(var(--card-surface), var(--card-surface)),
-		conic-gradient(
-			from var(--tasks-card-angle) in oklab,
-			var(--semantic-color-border-information) 0deg 285deg,
-			var(--semantic-color-text-information) 342deg,
-			var(--semantic-color-icon-on-primary-fill) 354deg,
-			var(--semantic-color-border-information) 360deg
-		);
-	background-origin: border-box;
-	background-clip: padding-box, border-box;
-	animation: tasks-card-orbit 4s linear infinite;
+	--tasks-beam-track: light-dark(
+		color-mix(in oklab, var(--semantic-color-border-information) 26%, transparent),
+		color-mix(in oklab, var(--semantic-color-border-information) 24%, transparent)
+	);
+	--tasks-beam-tail: light-dark(
+		color-mix(in oklab, var(--semantic-color-border-information) 58%, transparent),
+		color-mix(in oklab, var(--semantic-color-border-information) 56%, transparent)
+	);
+	--tasks-beam-body: var(--semantic-color-text-information);
+	--tasks-beam-peak: light-dark(
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 52%, var(--semantic-color-text-information)),
+		color-mix(in oklab, var(--semantic-color-icon-on-primary-fill) 62%, var(--semantic-color-logo-symbol-4))
+	);
+	--tasks-beam-halo: light-dark(
+		color-mix(in oklab, var(--semantic-color-border-information) 46%, var(--semantic-color-logo-symbol-4)),
+		color-mix(in oklab, var(--semantic-color-logo-symbol-4) 72%, var(--semantic-color-border-information))
+	);
+	border-color: var(--tasks-beam-track);
+	box-shadow: 0 0 var(--semantic-dimension-space-padding-large)
+		color-mix(in oklab, var(--tasks-beam-halo) 16%, transparent);
 }
 
-@keyframes tasks-card-orbit {
+.cardHigh[data-tasks-kanban-card][data-working] {
+	box-shadow:
+		inset var(--semantic-dimension-border-width-focus-ring) 0 0 var(--semantic-color-text-on-secondary-fill-warning),
+		0 0 var(--semantic-dimension-space-padding-large) color-mix(in oklab, var(--tasks-beam-halo) 16%, transparent);
+}
+
+.cardSelected[data-tasks-kanban-card][data-working] {
+	border-color: var(--semantic-color-border-information);
+}
+
+.cardSelected[data-tasks-kanban-card][data-working] .cardWorkingSvg {
+	opacity: 0.25;
+}
+
+.cardSelected[data-tasks-kanban-card][data-working] .cardWorkingSvg rect {
+	animation-play-state: paused;
+}
+
+.cardWorkingSvg {
+	position: absolute;
+	inset: calc(-0.5 * var(--semantic-dimension-border-width-default));
+	inline-size: calc(100% + var(--semantic-dimension-border-width-default));
+	block-size: calc(100% + var(--semantic-dimension-border-width-default));
+	overflow: visible;
+	pointer-events: none;
+	z-index: 1;
+}
+
+.cardWorkingSvg rect {
+	fill: none;
+	rx: calc(
+		var(--semantic-dimension-radius-medium) + var(--semantic-dimension-radius-small) -
+			var(--semantic-dimension-border-width-default) / 2
+	);
+	ry: calc(
+		var(--semantic-dimension-radius-medium) + var(--semantic-dimension-radius-small) -
+			var(--semantic-dimension-border-width-default) / 2
+	);
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	vector-effect: non-scaling-stroke;
+}
+
+/* Period 50 on pathLength 100 draws two opposing meteors with leading heads aligned at 22 and 72. */
+.cardWorkingHalo {
+	stroke: var(--tasks-beam-halo);
+	stroke-width: var(--semantic-dimension-space-padding-small);
+	opacity: 0.36;
+	filter: blur(calc(var(--semantic-dimension-space-gap-x-small) * 0.85));
+	stroke-dasharray: 12 38;
+	transition: opacity var(--semantic-transition-feedback);
+	animation: tasks-card-beam-halo 5.4s linear infinite;
+}
+
+.card[data-tasks-kanban-card][data-working]:hover .cardWorkingHalo {
+	opacity: 0.56;
+}
+
+.cardWorkingTail {
+	stroke: var(--tasks-beam-tail);
+	stroke-width: calc(var(--semantic-dimension-border-width-default) * 1.3);
+	opacity: 0.58;
+	stroke-dasharray: 22 28;
+	animation: tasks-card-beam-tail 5.4s linear infinite;
+}
+
+.cardWorkingCore {
+	stroke: var(--tasks-beam-body);
+	stroke-width: calc(var(--semantic-dimension-border-width-default) * 1.5);
+	opacity: 0.92;
+	stroke-dasharray: 9 41;
+	animation: tasks-card-beam-core 5.4s linear infinite;
+}
+
+.cardWorkingHead {
+	stroke: var(--tasks-beam-peak);
+	stroke-width: var(--semantic-dimension-border-width-medium);
+	opacity: 0.98;
+	stroke-dasharray: 2.2 47.8;
+	animation: tasks-card-beam-head 5.4s linear infinite;
+}
+
+@keyframes tasks-card-beam-tail {
+	from {
+		stroke-dashoffset: 0;
+	}
 	to {
-		--tasks-card-angle: 1turn;
+		stroke-dashoffset: -100;
+	}
+}
+
+@keyframes tasks-card-beam-halo {
+	from {
+		stroke-dashoffset: -10;
+	}
+	to {
+		stroke-dashoffset: -110;
+	}
+}
+
+@keyframes tasks-card-beam-core {
+	from {
+		stroke-dashoffset: -13;
+	}
+	to {
+		stroke-dashoffset: -113;
+	}
+}
+
+@keyframes tasks-card-beam-head {
+	from {
+		stroke-dashoffset: -19.8;
+	}
+	to {
+		stroke-dashoffset: -119.8;
 	}
 }
 
@@ -1647,8 +1760,9 @@
 @media (prefers-reduced-motion: reduce) {
 	.card[data-tasks-kanban-card][data-working] {
 		border-color: var(--semantic-color-border-information);
-		background-image: none;
-		animation: none;
+	}
+	.cardWorkingSvg {
+		display: none;
 	}
 	.cardInFlight {
 		opacity: 1;

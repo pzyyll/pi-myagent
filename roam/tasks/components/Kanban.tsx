@@ -955,6 +955,8 @@ function TaskCardView({
 		onSelect?.(task.id);
 		onOpen(task.id);
 	};
+	const isWorking =
+		!overlay && !readOnly && !task.archived && task.stage === "in_progress" && task.execution === "normal";
 	const motionProps = animateLayout
 		? { layout: "position" as const, transition: { duration: 0.18, ease: "easeOut" as const } }
 		: {};
@@ -980,11 +982,7 @@ function TaskCardView({
 			data-task-id={overlay ? undefined : task.id}
 			data-tasks-card-placeholder={overlay ? undefined : dragging ? "" : undefined}
 			data-task-stage={task.stage}
-			data-working={
-				!overlay && !readOnly && !task.archived && task.stage === "in_progress" && task.execution === "normal"
-					? ""
-					: undefined
-			}
+			data-working={isWorking ? "" : undefined}
 			data-tasks-kanban-card={overlay ? undefined : ""}
 			onClick={(event) => {
 				if (overlay) return;
@@ -992,6 +990,14 @@ function TaskCardView({
 				openCard();
 			}}
 		>
+			{isWorking ? (
+				<svg aria-hidden="true" className={styles.cardWorkingSvg} data-tasks-card-working-beam="" focusable="false">
+					<rect className={styles.cardWorkingHalo} height="100%" pathLength={100} width="100%" x="0" y="0" />
+					<rect className={styles.cardWorkingTail} height="100%" pathLength={100} width="100%" x="0" y="0" />
+					<rect className={styles.cardWorkingCore} height="100%" pathLength={100} width="100%" x="0" y="0" />
+					<rect className={styles.cardWorkingHead} height="100%" pathLength={100} width="100%" x="0" y="0" />
+				</svg>
+			) : null}
 			<div className={styles.cardTop} data-tasks-card-meta="">
 				<span className={styles.meta}>{numberText(number)}</span>
 				<span className={styles.grow} />

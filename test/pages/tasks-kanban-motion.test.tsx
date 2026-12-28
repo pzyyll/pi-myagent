@@ -52,25 +52,42 @@ for (const [viewport, color] of [
 		assert.equal(border().borderTopWidth, getComputedStyle(idle).borderTopWidth);
 		assert.equal(border().borderRadius, getComputedStyle(idle).borderRadius);
 		assert.equal(getComputedStyle(card, "::before").content, "none");
-		assert.equal(border().backgroundClip, "padding-box, border-box");
-		assert.equal(getComputedStyle(idle).animationName, "none");
-		assert.equal(border().animationIterationCount, "infinite");
-		const orbit = card
-			.getAnimations()
-			.find((animation) => animation instanceof CSSAnimation && animation.animationName === border().animationName);
-		assert.ok(orbit);
-		orbit.pause();
-		orbit.currentTime = 0;
-		const start = border().backgroundImage;
-		orbit.currentTime = 1000;
-		assert.notEqual(border().backgroundImage, start);
+		assert.equal(
+			getComputedStyle(card, "::after").animationName,
+			"none",
+			"working beam leaves ::after free for landing flash",
+		);
+		assert.equal(idle.querySelector("[data-tasks-card-working-beam]"), null);
+		const beam = card.querySelector<SVGSVGElement>("[data-tasks-card-working-beam]");
+		assert.ok(beam !== null, "working card renders the perimeter SVG beam");
+		assert.equal(beam.getAttribute("aria-hidden"), "true");
+		assert.equal(getComputedStyle(beam).pointerEvents, "none");
+		const layers = [...beam.querySelectorAll<SVGRectElement>("rect")];
+		assert.equal(layers.length, 4, "halo, tail, core and head layers render together");
+		for (const layer of layers) {
+			assert.equal(layer.getAttribute("pathLength"), "100");
+			const style = getComputedStyle(layer);
+			assert.equal(style.animationIterationCount, "infinite");
+			assert.ok(Number.parseFloat(style.rx) > 0, `expected rounded SVG corner rx, got ${style.rx}`);
+			assert.equal(style.rx, style.ry);
+			const anim = layer
+				.getAnimations()
+				.find((candidate) => candidate instanceof CSSAnimation && candidate.animationName === style.animationName);
+			assert.ok(anim, `expected CSS animation on beam layer ${style.animationName}`);
+			anim.pause();
+			anim.currentTime = 0;
+			const startOffset = getComputedStyle(layer).strokeDashoffset;
+			anim.currentTime = 1000;
+			assert.notEqual(getComputedStyle(layer).strokeDashoffset, startOffset);
+		}
 		await personMoveTask(session, page.person, page.name, { task: idByTitle.get("Start")!, stage: "review" });
 		const moved = await waitFor(() => {
 			const el = document.querySelector(`[data-task-stage="review"][data-task-id="${idByTitle.get("Start")}"]`);
 			assert.ok(el);
 			return el;
 		});
-		assert.equal(getComputedStyle(moved).animationName, "none");
+		assert.equal(moved.querySelector("[data-tasks-card-working-beam]"), null);
+		assert.deepEqual(page.errors, []);
 	});
 }
 

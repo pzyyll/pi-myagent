@@ -55,4 +55,27 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 		assert.match(css, /\.cardSelected\s*\{[^}]*border-information/s);
 		assert.match(css, /\.stageGlyph\[data-stage="todo"\]/);
 	});
+
+	it("renders working Kanban cards with a token-only dual-meteor SVG perimeter beam that stops for reduced motion", () => {
+		assert.doesNotMatch(css, /tasks-card-orbit|--tasks-card-angle/);
+		assert.match(
+			css,
+			/\.card\[data-tasks-kanban-card\]\[data-working\]\s*\{[^}]*--tasks-beam-track:\s*light-dark\(/s,
+		);
+		assert.match(css, /\.cardWorkingSvg\s*\{[^}]*pointer-events:\s*none/s);
+		assert.match(css, /\.cardWorkingSvg\s+rect\s*\{[^}]*vector-effect:\s*non-scaling-stroke/s);
+		assert.match(css, /\.cardWorkingHalo\s*\{[^}]*stroke-dasharray:\s*12 38/s);
+		assert.match(css, /\.cardWorkingTail\s*\{[^}]*stroke-dasharray:\s*22 28/s);
+		assert.match(css, /\.cardWorkingCore\s*\{[^}]*stroke-dasharray:\s*9 41/s);
+		assert.match(css, /\.cardWorkingHead\s*\{[^}]*stroke-dasharray:\s*2\.2 47\.8/s);
+		assert.match(css, /\.card\[data-tasks-kanban-card\]\[data-working\]:hover\s+\.cardWorkingHalo\b/);
+		assert.match(
+			css,
+			/@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.card\[data-tasks-kanban-card\]\[data-working\]\s*\{[^}]*border-color:\s*var\(--semantic-color-border-information\)/s,
+		);
+		assert.match(
+			css,
+			/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.cardWorkingSvg\s*\{[^}]*display:\s*none/s,
+		);
+	});
 });
