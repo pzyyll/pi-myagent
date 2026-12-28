@@ -881,11 +881,7 @@
 	inline-size: calc(var(--semantic-dimension-size-icon-small) * 0.56);
 	block-size: calc(var(--semantic-dimension-size-icon-small) * 0.56);
 	border-radius: var(--semantic-dimension-radius-full);
-	background: radial-gradient(
-		circle at 38% 34%,
-		var(--tasks-dot-ring-mid) 0%,
-		var(--semantic-color-background-fill-primary) 86%
-	);
+	background: var(--semantic-color-background-fill-primary);
 	animation: tasks-dot-core-breathe 2.6s ease-in-out infinite;
 }
 

@@ -88,7 +88,11 @@ describe("the tasks stylesheet follows the semantic v5 layout contract", () => {
 			css,
 			/\.statusDotStream,\s*\.statusDotBloom\s*\{[^}]*conic-gradient\([^}]*animation:\s*tasks-dot-spin\b/s,
 		);
-		assert.match(css, /\.statusDotCore\s*\{[^}]*animation:\s*tasks-dot-core-breathe\b/s);
+		assert.match(
+			css,
+			/\.statusDotCore\s*\{[^}]*background:\s*var\(--semantic-color-background-fill-primary\);[^}]*animation:\s*tasks-dot-core-breathe\b/s,
+		);
+		assert.doesNotMatch(css, /\.statusDotCore\s*\{[^}]*radial-gradient\(/s);
 		assert.match(
 			css,
 			/\.branchTarget\[data-working\]\s*\{[^}]*linear-gradient\([^;]*\bin oklab\b[^}]*box-shadow:\s*inset\b/s,
