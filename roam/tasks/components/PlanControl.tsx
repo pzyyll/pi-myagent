@@ -44,7 +44,8 @@ export type PlanControlProps = {
 
 export function PlanControl({ action, pending, busy, onRequest }: PlanControlProps) {
 	const { t } = useMessages(messages);
-	const disabled = busy || pending !== undefined;
+	const pendingRequest = pending !== undefined;
+	const disabled = busy || pendingRequest;
 	const label =
 		pending !== undefined
 			? t(pendingLabels[pending])
@@ -53,14 +54,14 @@ export function PlanControl({ action, pending, busy, onRequest }: PlanControlPro
 		disabled || action === "start"
 			? label
 			: `${label} · ${t(action === "pause" ? "pausePlanHint" : "resumePlanHint")}`;
-	const glyph = disabled ? "pending" : action === "pause" ? "pause" : "resume";
+	const glyph = pendingRequest ? "pending" : action === "pause" ? "pause" : "resume";
 	return (
 		<IconButton
 			aria-label={label}
 			className={styles.planToggle}
 			data-action={action}
 			data-control-pending={pending}
-			data-pending={disabled ? "true" : undefined}
+			data-pending={pendingRequest ? "true" : undefined}
 			data-tasks-plan-control=""
 			density="compact"
 			disabled={disabled}

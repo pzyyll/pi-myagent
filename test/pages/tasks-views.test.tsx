@@ -69,6 +69,30 @@ it("shows the goal control as one icon toggle before the progress bar", async ()
 	assert.equal(pending.textContent?.trim(), "");
 });
 
+it("keeps the normal action glyph while a request is in flight without a pending control request", async () => {
+	const page = await componentPage({
+		facets: [{ name: "tasks", facet: tasksWeb }],
+		builtIns: ["things", "transcript", "preferences"],
+	});
+	const render = (busy: boolean) =>
+		page.render(<PlanControl action="pause" pending={undefined} busy={busy} onRequest={() => {}} />);
+	render(false);
+	const idle = await page.screen.findByRole<HTMLButtonElement>("button", { name: "Pause goal" });
+	const actionGlyph = idle.querySelector("svg path")?.getAttribute("d");
+	assert.ok(actionGlyph);
+	render(true);
+	await waitFor(() =>
+		assert.equal(page.screen.getByRole<HTMLButtonElement>("button", { name: "Pause goal" }).disabled, true),
+	);
+	const busy = page.screen.getByRole<HTMLButtonElement>("button", { name: "Pause goal" });
+	assert.equal(
+		busy.querySelector("svg path")?.getAttribute("d"),
+		actionGlyph,
+		"busy without a pending request must keep the Pause glyph",
+	);
+	assert.equal(busy.getAttribute("data-pending"), null);
+});
+
 it("shows goal titles from legacy plan and plans answers", async () => {
 	const page = await componentPage({
 		facets: [{ name: "tasks", facet: tasksWeb }],
