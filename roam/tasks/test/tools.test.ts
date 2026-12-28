@@ -13,8 +13,10 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
 import { mirroredRoamRepository } from "../../../test/roam-repository.ts";
-import { type Task, type TasksSnapshot, TasksBoard } from "../contract.ts";
+import { type Task, type TasksSnapshot, TasksBoard, TaskDraft } from "../contract.ts";
+import { planningGuidance } from "../worker.ts";
 
 let repository: ReturnType<typeof mirroredRoamRepository>;
 let t: TestServer;
@@ -75,6 +77,48 @@ async function create(fields: Record<string, unknown>[]): Promise<{ task: string
 	const parsed = jsonOf(result);
 	return parsed.tasks as { task: string; key?: string }[];
 }
+
+describe("task stage guidance", () => {
+	it("names every valid stage, the todo default and the forbidden pending synonym in every input and guidance", async () => {
+		const stage = (TaskDraft as unknown as { properties: { stage: { description?: string } } }).properties.stage;
+		assert.match(stage.description ?? "", /todo/);
+		assert.match(stage.description ?? "", /in_progress/);
+		assert.match(stage.description ?? "", /review/);
+		assert.match(stage.description ?? "", /done/);
+		assert.match(stage.description ?? "", /pending is not a stage/);
+		assert.match(stage.description ?? "", /Defaults? to todo/);
+		assert.match(planningGuidance("auto"), /omit stage.*defaults to todo.*never use pending/i);
+		type Shape = {
+			readonly name: string;
+			readonly parameters: {
+				readonly properties: Record<
+					string,
+					{
+						readonly description?: string;
+						readonly items?: { readonly properties: { readonly stage: { readonly description?: string } } };
+					}
+				>;
+			};
+		};
+		const plugins = await h.host.registry(HarnessPlugins, context);
+		const schemas = [...plugins.value.values()].flatMap(
+			(entry) => (entry.value.tools ?? []) as readonly unknown[],
+		) as Shape[];
+		for (const name of ["goal_create", "task_create"]) {
+			const tasks = schemas.find((row) => row.name === name)!.parameters.properties.tasks!;
+			assert.match(tasks.items!.properties.stage.description ?? "", /Valid values: todo.*in_progress.*review.*done/);
+			assert.match(tasks.items!.properties.stage.description ?? "", /Defaults? to todo when omitted/);
+		}
+		assert.match(
+			schemas.find((row) => row.name === "task_update")!.parameters.properties.stage!.description ?? "",
+			/Omit to keep the current stage/,
+		);
+		assert.match(
+			schemas.find((row) => row.name === "task_list")!.parameters.properties.stage!.description ?? "",
+			/Return only tasks in this stage/,
+		);
+	});
+});
 
 describe("task tools", () => {
 	it("rejects empty goals and implicit agent bootstrap without writing anything", async () => {

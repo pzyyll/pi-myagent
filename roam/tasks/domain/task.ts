@@ -86,6 +86,9 @@ export const DEFAULT_TREE_TITLE = "Goal";
 /** Stages; the order is the board's and the list's order. */
 export const TaskStage = oneOf("todo", "in_progress", "review", "done");
 export type TaskStage = Static<typeof TaskStage>;
+/** The stage names and meanings shown in Agent tool inputs. */
+export const TASK_STAGE_DESCRIPTION =
+	"Task workflow stage. Valid values: todo (not started), in_progress (being worked on), review (waiting for human review), done (completed). pending is not a stage.";
 export const STAGES: readonly TaskStage[] = ["todo", "in_progress", "review", "done"];
 
 /** Execution: normal, paused (acknowledged pause request) or blocked (with a reason). */

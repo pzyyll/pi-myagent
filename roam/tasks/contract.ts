@@ -5,6 +5,7 @@
 import {
 	arr,
 	bool,
+	described,
 	int,
 	editor,
 	type IdOf,
@@ -62,6 +63,7 @@ import {
 	TaskPriority as TaskPrioritySchema,
 	TaskSettings,
 	TaskStage as TaskStageSchema,
+	TASK_STAGE_DESCRIPTION,
 	pendingReviewCount,
 	TaskToolMode,
 	TASK_LIMITS,
@@ -238,7 +240,12 @@ export const TaskDraft = obj({
 	owner: opt(str({ max: 40 })),
 	weight: opt(int({ min: 1, max: 100 })),
 	priority: opt(TaskPrioritySchema),
-	stage: opt(TaskStageSchema),
+	stage: opt(
+		described(
+			TaskStageSchema,
+			`${TASK_STAGE_DESCRIPTION} Defaults to todo when omitted; omit stage for new tasks that have not started.`,
+		),
+	),
 	requiresReview: opt(bool()),
 	steps: opt(arr(StepInput, { max: 100 })),
 	evidence: opt(arr(str({ min: 1, max: 500 }), { max: 20 })),
