@@ -43,7 +43,7 @@ import {
 export type ApplyMeta = {
 	readonly actor: Actor;
 	readonly person?: string;
-	readonly idleMode?: boolean;
+	readonly settleMode?: boolean;
 	readonly live?: boolean;
 	readonly resumable?: boolean;
 	readonly now: EpochMs;
@@ -603,7 +603,7 @@ function requestControl(working: TaskTree, command: RequestControlCommand, run: 
 		requestedAt: run.now,
 	});
 	addEvent(working, { kind: "request", task: command.task, request: id, text: command.action }, run);
-	if (mode && run.idleMode)
+	if (mode && run.settleMode)
 		decideControl(
 			working,
 			{

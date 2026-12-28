@@ -436,7 +436,7 @@ describe("task tools", () => {
 		assert.equal(bad.isError, true, bad.text);
 		assert.deepEqual(await snapshot(), beforeBad);
 
-		// goal_update must not accept autonomous execution enablement.
+		// Mode changes must not also rewrite the objective.
 		const badUpdate = await tool("goal_update", {
 			goal: snap.active,
 			title: "Try toggle",
@@ -455,5 +455,39 @@ describe("task tools", () => {
 		assert.equal(trackingParsed.autonomous, undefined);
 		assert.equal(trackingParsed.executionId, undefined);
 		assert.equal((await snapshot()).execution, undefined);
+	});
+	it("goal_update switches Goal Mode on an existing tracking goal in the current run", async () => {
+		const created = await tool("goal_create", {
+			title: "Existing goal",
+			autonomous: false,
+			tasks: [{ title: "Check results", stage: "in_progress" }],
+		});
+		const goal = jsonOf(created).active;
+		const before = await snapshot();
+		h.respond(
+			[true, false]
+				.map((autonomous) =>
+					fauxAssistantMessage([fauxToolCall("goal_update", { goal, autonomous } as never)], {
+						stopReason: "toolUse",
+					}),
+				)
+				.concat([fauxAssistantMessage([fauxText("Mode test complete.")])]),
+		);
+		await h.ask("Enable Goal Mode on this goal, then disable it.", context);
+		const updates = h
+			.results()
+			.filter((row) => row.tool === "goal_update")
+			.slice(-2);
+		for (const row of updates) assert.equal(row.isError, false, row.text);
+		assert.deepEqual(
+			updates.map((row) => jsonOf(row).autonomous),
+			[true, false],
+		);
+		const after = await snapshot();
+		assert.equal(after.active, goal);
+		assert.equal(after.tree.auto, false);
+		assert.deepEqual(after.tree.tasks, before.tree.tasks);
+		assert.equal(after.execution?.phase, "stopped");
+		assert.ok(after.execution.binding?.runTaskId);
 	});
 });

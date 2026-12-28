@@ -150,9 +150,10 @@ const GoalSeed = obj({
 /** How many plan-command receipts one session board keeps (oldest dropped first). */
 export const PLAN_RECEIPTS_MAX = 200;
 
-/** Server-verified attribution for an atomic `goal_create(autonomous: true)` call (never taken from model args). */
+/** Server-verified attribution for an explicit Goal Mode change or autonomous creation (never taken from model args). */
 export const AutonomousStart = obj({
 	initiator: ExecutionInitiator,
+	runTaskId: opt(str({ min: 1, max: 160 })),
 	entryId: str({ min: 1, max: 160 }),
 	callId: str({ min: 1, max: 200 }),
 	conversationKey: opt(str({ min: 1, max: 64 })),
@@ -368,6 +369,7 @@ export type ActivatePlanCommand = Static<typeof ActivatePlanCommand>;
 /** Every plan command: separate from task transitions, versioned by the board revision. */
 const UpdateGoalCommand = obj({
 	kind: lit("goal-update"),
+	autonomous: opt(bool()),
 	commandId: CommandIdSchema,
 	expectedBoardRevision: int({ min: 0 }),
 	tree: TreeIdSchema,
@@ -513,7 +515,7 @@ export const TasksSettingsId = str<TasksSettingsId>();
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 4,
+	version: 5,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),
