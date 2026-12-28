@@ -182,7 +182,7 @@ for (const [name, viewport] of [
 			assert.ok(Math.abs(bar.right - head.right) <= 1, "the bar ends with the title row");
 			assert.ok(bar.width >= head.width - 1, "the bar spans the whole header width");
 
-			// Summary left: plan control, percent, done count and Auto. The waiting count stays flush right.
+			// Summary left: plan control, percent, done count and Goal Mode. The waiting count stays flush right.
 			const control = rect("[data-tasks-plan-control]");
 			const percent = rect("[data-tasks-summary-percent]");
 			const count = rect("[data-tasks-count]");
@@ -193,22 +193,22 @@ for (const [name, viewport] of [
 			assert.ok(Math.abs(center(control) - center(percent)) <= 2, "the control and percent share the summary row");
 			assert.ok(percent.right <= count.left + 1, "the done count follows the percent");
 			assert.ok(Math.abs(center(percent) - center(waiting)) <= 2, "waiting stays on the summary row");
-			assert.ok(auto.right <= waiting.left, "Auto precedes waiting");
+			assert.ok(auto.right <= waiting.left, "Goal Mode precedes waiting");
 			const gap = Number.parseFloat(
 				getComputedStyle(document.querySelector("[data-tasks-progress-meta]")!).columnGap,
 			);
-			assert.ok(Math.abs(auto.left - count.right - gap) <= 1, "Auto follows the done count");
+			assert.ok(Math.abs(auto.left - count.right - gap) <= 1, "Goal Mode follows the done count");
 			const label = document.querySelector("[data-tasks-goal-auto]")!;
 			const text = document.createRange();
-			text.selectNodeContents([...label.childNodes].find((node) => node.textContent === "Auto")!);
+			text.selectNodeContents([...label.childNodes].find((node) => node.textContent === "Goal Mode")!);
 			assert.ok(
 				rect('[data-tasks-goal-auto] [role="switch"]').right <= text.getBoundingClientRect().left,
-				"switch precedes Auto text",
+				"switch precedes Goal Mode text",
 			);
 			const divider = getComputedStyle(label, "::before");
 			assert.ok(
 				Number.parseFloat(divider.width) > 0 && Number.parseFloat(divider.height) > 0,
-				"Auto has a visible separator",
+				"Goal Mode has a visible separator",
 			);
 			assert.ok(Math.abs(waiting.right - head.right) <= 1, "waiting is flush right with the title row");
 			assert.ok(Math.abs(center(control) - center(auto)) <= 2, "both controls share the summary row");
@@ -248,11 +248,11 @@ for (const [name, viewport] of [
 	});
 }
 
-it("lets a paused goal change Auto without resuming work", async () => {
+it("lets a paused goal change Goal Mode without resuming work", async () => {
 	const { page, session } = await openPanel();
 	await page.user.click(page.screen.getByRole("button", { name: "Pause goal" }));
 	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Resume goal" })), { timeout: 5000 });
-	const auto = page.screen.getByRole("switch", { name: "Auto" });
+	const auto = page.screen.getByRole("switch", { name: "Goal Mode" });
 	await page.user.click(auto);
 	await waitFor(() => assert.equal(auto.getAttribute("aria-checked"), "true"));
 	const resume = page.screen.getByRole<HTMLButtonElement>("button", { name: "Resume goal" });

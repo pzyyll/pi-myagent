@@ -352,18 +352,18 @@ it("keeps a long plan title and its picker inside a phone viewport in dark mode"
 	assert.ok(box.left >= -1 && box.right <= document.documentElement.clientWidth + 1, "the menu fits the viewport");
 });
 
-it("offers one Start button and Auto only on the active goal and requests a tree-wide start", async () => {
+it("offers one Start button and Goal Mode only on the active goal and requests a tree-wide start", async () => {
 	const { page, session, planA, planB } = await openPlans();
 	const summary = document.querySelector("[data-tasks-progress-meta]")!;
 	assert.equal(summary.querySelectorAll('[aria-label="Start goal"]').length, 1);
-	assert.equal(page.screen.getByRole("switch", { name: "Auto" }).getAttribute("aria-checked"), "false");
+	assert.equal(page.screen.getByRole("switch", { name: "Goal Mode" }).getAttribute("aria-checked"), "false");
 	assert.equal(page.screen.queryByRole("button", { name: "Stop" }), null);
 	await openPlanMenu(page);
 	await page.user.click(document.querySelector(`[data-plan-id="${planA}"]`)!);
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-history-banner]") !== null));
 	await page.screen.findByText("Finished A");
 	assert.equal(document.querySelector("[data-tasks-plan-control]"), null);
-	assert.equal(page.screen.queryByRole("switch", { name: "Auto" }), null);
+	assert.equal(page.screen.queryByRole("switch", { name: "Goal Mode" }), null);
 	await page.user.click(page.screen.getByRole("button", { name: "Return to active goal" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Start goal" }));
 	await waitFor(async () => {
@@ -375,9 +375,9 @@ it("offers one Start button and Auto only on the active goal and requests a tree
 	});
 });
 
-it("changes Auto on an idle goal without starting work and records the correct activity", async () => {
+it("changes Goal Mode on an idle goal without starting work and records the correct activity", async () => {
 	const { page, session } = await openPlans();
-	const auto = page.screen.getByRole("switch", { name: "Auto" });
+	const auto = page.screen.getByRole("switch", { name: "Goal Mode" });
 	await page.user.click(auto);
 	await waitFor(() => {
 		assert.equal(auto.getAttribute("aria-checked"), "true");
@@ -395,6 +395,6 @@ it("changes Auto on an idle goal without starting work and records the correct a
 	await page.user.click(page.screen.getByLabelText("Timeline view"));
 	await page.user.click(await page.screen.findByRole("option", { name: "Activity" }));
 	const activity = document.querySelector('[data-tasks-view="activity"]');
-	assert.match(activity?.textContent ?? "", /requested enabling Auto/);
-	assert.match(activity?.textContent ?? "", /requested disabling Auto/);
+	assert.match(activity?.textContent ?? "", /requested enabling Goal Mode/);
+	assert.match(activity?.textContent ?? "", /requested disabling Goal Mode/);
 });

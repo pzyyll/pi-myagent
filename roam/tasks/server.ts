@@ -675,7 +675,7 @@ export default defineFacet((host) => {
 								now,
 								newId: () => uuidv7(),
 							});
-							// Reject before sending a work message rather than silently running without Auto.
+							// Reject before sending a work message rather than silently running without Goal Mode.
 							if (
 								!applied.duplicate &&
 								command.kind === "request-control" &&
@@ -957,8 +957,8 @@ async function sendControlRequest(
 		pause: "Pause goal",
 		resume: "Resume goal",
 		start: "Start goal",
-		"auto-on": "Enable Auto",
-		"auto-off": "Disable Auto",
+		"auto-on": "Enable Goal Mode",
+		"auto-off": "Disable Goal Mode",
 	}[command.action];
 	const scope = command.task === undefined ? "whole goal" : `task ${command.task}`;
 	const instruction =

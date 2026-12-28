@@ -1110,8 +1110,8 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 			else
 				parts.push(
 					outcome.action === "auto-on"
-						? "Auto enabled; do not resume paused work"
-						: "Auto disabled; continue this turn normally without automatic continuation",
+						? "Goal Mode enabled; do not resume paused work"
+						: "Goal Mode disabled; continue this turn normally without automatic continuation",
 				);
 		}
 		if (parts.length === 0) return "";
