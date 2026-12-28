@@ -352,46 +352,49 @@ it("keeps a long plan title and its picker inside a phone viewport in dark mode"
 	assert.ok(box.left >= -1 && box.right <= document.documentElement.clientWidth + 1, "the menu fits the viewport");
 });
 
-it("shows autonomous goal controls on the active goal, transitions through stop/start, and hides them in history", async () => {
+it("offers one Start button and Auto only on the active goal and requests a tree-wide start", async () => {
 	const { page, session, planA, planB } = await openPlans();
-	// Active goal Beta has tasks and no execution yet: show Run until complete distinct from PlanControl.
-	const startBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]");
-	assert.ok(startBtn !== null, "active goal with tasks must show Run until complete");
-	assert.equal(startBtn.textContent, "", "autonomous start control is compact icon-only");
-	assert.equal(startBtn.dataset.hierarchy, "tertiary", "avoid Elanor secondary inner border");
-	assert.equal(getComputedStyle(startBtn, "::before").content, "none", "avoid nested IconButton ::before box");
-	assert.match(startBtn.getAttribute("aria-label") ?? "", /Run until complete/i);
-	assert.equal(startBtn.getAttribute("title"), startBtn.getAttribute("aria-label"));
-
-	// Browsing history hides autonomous execution controls completely.
+	const summary = document.querySelector("[data-tasks-progress-meta]")!;
+	assert.equal(summary.querySelectorAll('[aria-label="Start goal"]').length, 1);
+	assert.equal(page.screen.getByRole("switch", { name: "Auto" }).getAttribute("aria-checked"), "false");
+	assert.equal(page.screen.queryByRole("button", { name: "Stop" }), null);
 	await openPlanMenu(page);
 	await page.user.click(document.querySelector(`[data-plan-id="${planA}"]`)!);
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 10_000 });
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-history-banner]") !== null));
-	assert.equal(document.querySelector("[data-tasks-goal-control]"), null, "history hides GoalControl");
-	assert.equal(document.querySelector("[data-tasks-goal-start]"), null);
+	await page.screen.findByText("Finished A");
+	assert.equal(document.querySelector("[data-tasks-plan-control]"), null);
+	assert.equal(page.screen.queryByRole("switch", { name: "Auto" }), null);
 	await page.user.click(page.screen.getByRole("button", { name: "Return to active goal" }));
-	await waitFor(() => assert.equal(planTitle(), "/ Beta plan"));
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null));
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-start]") !== null));
-	await page.user.click(document.querySelector<HTMLButtonElement>("[data-tasks-goal-start]")!);
-	// `makeTasksSession` uses `model: null`, so wait for `starting` to settle to a resumable state before clicking Stop;
-	// otherwise the phase pill widens mid-click and shifts Stop under the pointer.
-	await waitFor(
-		() => {
-			assert.ok(document.querySelector("[data-tasks-goal-resume]") !== null);
-			assert.ok(document.querySelector("[data-tasks-goal-stop]") !== null);
-		},
-		{ timeout: 10_000 },
-	);
-	const phaseEl = document.querySelector("[data-tasks-goal-phase]");
-	assert.ok(phaseEl !== null, "execution phase badge must be shown");
+	await page.user.click(await page.screen.findByRole("button", { name: "Start goal" }));
+	await waitFor(async () => {
+		const snapshot = await boardSnapshot(session, page.person, page.name);
+		assert.equal(snapshot.active, planB);
+		const request = snapshot.tree.controlRequests.at(-1);
+		assert.equal(request?.action, "start");
+		assert.equal(request.scope.task, undefined);
+	});
+});
 
-	const stopBtn = document.querySelector<HTMLButtonElement>("[data-tasks-goal-stop]")!;
-	await page.user.click(stopBtn);
-	await waitFor(() => assert.ok(document.querySelector("[data-tasks-goal-start]") !== null), { timeout: 10_000 });
-	const afterStop = await boardSnapshot(session, page.person, page.name);
-	assert.equal(afterStop.active, planB);
-	assert.equal(afterStop.execution?.phase, "stopped");
-	assert.equal(afterStop.tree.tasks.length, 2, "stopping retains tasks");
+it("changes Auto on an idle goal without starting work and records the correct activity", async () => {
+	const { page, session } = await openPlans();
+	const auto = page.screen.getByRole("switch", { name: "Auto" });
+	await page.user.click(auto);
+	await waitFor(() => {
+		assert.equal(auto.getAttribute("aria-checked"), "true");
+		assert.equal(auto.matches(":disabled, [aria-disabled=true]"), false);
+	});
+	assert.ok(page.screen.getByRole("button", { name: "Start goal" }));
+	await page.user.click(auto);
+	await waitFor(() => assert.equal(auto.getAttribute("aria-checked"), "false"));
+	const snapshot = await boardSnapshot(session, page.person, page.name);
+	assert.equal(snapshot.execution, undefined);
+	assert.deepEqual(
+		snapshot.tree.controlRequests.map((r) => r.action),
+		["auto-on", "auto-off"],
+	);
+	await page.user.click(page.screen.getByLabelText("Timeline view"));
+	await page.user.click(await page.screen.findByRole("option", { name: "Activity" }));
+	const activity = document.querySelector('[data-tasks-view="activity"]');
+	assert.match(activity?.textContent ?? "", /requested enabling Auto/);
+	assert.match(activity?.textContent ?? "", /requested disabling Auto/);
 });

@@ -197,7 +197,7 @@ export const TaskComment = obj({
 });
 export type TaskComment = Static<typeof TaskComment>;
 
-export const RequestAction = oneOf("pause", "resume");
+export const RequestAction = oneOf("pause", "resume", "start", "auto-on", "auto-off");
 export type RequestAction = Static<typeof RequestAction>;
 
 export const RequestStatus = oneOf("pending", "acknowledged", "rejected", "superseded");
@@ -213,6 +213,7 @@ export const ControlRequest = obj({
 	scope: ControlScope,
 	status: RequestStatus,
 	requestedBy: Actor,
+	person: opt(str({ min: 1, max: 120 })),
 	requestedAt: EpochMsSchema,
 	decidedBy: opt(Actor),
 	decidedAt: opt(EpochMsSchema),

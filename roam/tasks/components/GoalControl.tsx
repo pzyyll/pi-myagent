@@ -1,28 +1,22 @@
-// Autonomous goal execution controls: compact actions placed on the progress summary row after the done count
-// (`GoalControl`, distinct from the tree-level `PlanControl` pause icon) plus a conditional notice banner below the
-// progress bar that appears only when there is an active error, a blocked/paused/interrupted reason, or a reviewer
-// model to surface. Idle tracking goals occupy zero extra vertical space.
-
-import { IconButton } from "@earendil-works/elanor-react";
+import { IconButton, Switch } from "@earendil-works/elanor-react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import {
+	autoMode,
 	type CommandId,
-	type ExecutionAction,
+	type RequestAction,
+	RESUMABLE_EXECUTION_PHASES,
 	type ExecutionPhase,
 	isLiveExecution,
 	type TasksSnapshot,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { PlanControl } from "./PlanControl.tsx";
 import type { BoardPlain } from "./projection.ts";
 import styles from "./tasks.module.css";
 
 // Material Symbols paths (Apache-2.0, as repackaged by Elanor), matching `PlanControl.tsx`.
-const PLAY_PATH = "M336-216v-528l408 264-408 264Zm73-265Zm-1 133 204-132-204-132v264Z";
-const PAUSE_PATH =
-	"M528-192v-576h240v576H528Zm-336 0v-576h240v576H192Zm408-72h96v-432h-96v432Zm-336 0h96v-432h-96v432Zm0-432v432-432Zm336 0v432-432Z";
-const STOP_PATH = "M240-240v-480h480v480H240Zm72-72h336v-336H312v336Zm0 0v-336 336Z";
 const CLOSE_PATH = "m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z";
 
 function Glyph({ path }: { readonly path: string }) {
@@ -67,7 +61,7 @@ export type GoalControlProps = {
 	readonly activeView: boolean;
 };
 
-/** Shared state and elements for autonomous goal execution: summary-row `controls` and conditional `notice`. */
+/** Both summary controls share one tree request and one pending state. */
 export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps) {
 	const { t } = useMessages(messages);
 	const action = useAction(plain);
@@ -79,99 +73,57 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 	}, [snapshot.tree.id, snapshot.execution?.epoch, snapshot.execution?.phase]);
 
 	if (!activeView || !snapshot.tree.tasks.some((task) => !task.archived)) {
-		return { controls: null, notice: null };
+		return { control: null, auto: null, notice: null };
 	}
 
-	const exec = snapshot.execution;
-	const live = isLiveExecution(exec);
-	const resumable =
-		exec !== undefined && (exec.phase === "paused" || exec.phase === "blocked" || exec.phase === "interrupted");
-	const canStart = exec === undefined || exec.phase === "stopped" || exec.phase === "completed";
-
-	const run = (kind: ExecutionAction) => {
-		if (action.pending) return;
+	const { tree, execution: exec } = snapshot;
+	const pending = tree.controlRequests.find(
+		(request) => request.status === "pending" && request.scope.task === undefined,
+	)?.action;
+	const disabled = action.pending || pending !== undefined;
+	const paused =
+		tree.goalPaused ||
+		(exec !== undefined && RESUMABLE_EXECUTION_PHASES.has(exec.phase)) ||
+		tree.tasks.some((task) => !task.archived && task.execution === "paused");
+	const active =
+		isLiveExecution(exec) ||
+		tree.tasks.some((task) => !task.archived && task.stage === "in_progress" && task.execution === "normal");
+	const automatic = autoMode(tree.auto, exec);
+	const run = (request: RequestAction) => {
+		if (disabled) return;
 		setDismissedError(undefined);
 		const command = {
-			kind,
+			kind: "request-control" as const,
 			commandId: uuidv7() as CommandId,
-			tree: snapshot.tree.id,
-			expectedBoardRevision: snapshot.boardRevision,
-			expectedTreeRevision: snapshot.tree.revision,
-			...(exec !== undefined && kind !== "start" ? { expectedEpoch: exec.epoch } : {}),
+			tree: tree.id,
+			expectedRevision: tree.revision,
+			action: request,
 		};
-		void action.run((ctx) => plain.execution({ command }, ctx));
+		void action.run((ctx) => plain.execute({ command }, ctx));
 	};
-
-	const controls = (
-		<div className={styles.goalControl} data-tasks-goal-control="">
-			{exec !== undefined ? (
-				<span className={styles.goalPhase} data-phase={exec.phase} data-tasks-goal-phase={exec.phase}>
-					{t(phaseLabelKey(exec.phase))}
-				</span>
-			) : null}
-			{canStart ? (
-				<IconButton
-					aria-label={t("goalRunUntilComplete")}
-					className={styles.goalIconButton}
-					data-tasks-goal-start=""
-					density="compact"
-					disabled={action.pending}
-					hierarchy="tertiary"
-					onClick={() => run("start")}
-					title={t("goalRunUntilComplete")}
-					type="button"
-				>
-					<Glyph path={PLAY_PATH} />
-				</IconButton>
-			) : null}
-			{live ? (
-				<IconButton
-					aria-label={t("goalPause")}
-					className={styles.goalIconButton}
-					data-tasks-goal-pause=""
-					density="compact"
-					disabled={action.pending}
-					hierarchy="tertiary"
-					onClick={() => run("pause")}
-					title={t("goalPause")}
-					type="button"
-				>
-					<Glyph path={PAUSE_PATH} />
-				</IconButton>
-			) : null}
-			{resumable ? (
-				<IconButton
-					aria-label={t("goalResume")}
-					className={styles.goalIconButton}
-					data-tasks-goal-resume=""
-					density="compact"
-					disabled={action.pending}
-					hierarchy="tertiary"
-					onClick={() => run("resume")}
-					title={t("goalResume")}
-					type="button"
-				>
-					<Glyph path={PLAY_PATH} />
-				</IconButton>
-			) : null}
-			{live || resumable ? (
-				<IconButton
-					aria-label={t("goalStop")}
-					className={styles.goalStopIconButton}
-					data-tasks-goal-stop=""
-					density="compact"
-					disabled={action.pending}
-					hierarchy="tertiary"
-					onClick={() => run("stop")}
-					title={t("goalStop")}
-					type="button"
-				>
-					<Glyph path={STOP_PATH} />
-				</IconButton>
-			) : null}
-		</div>
+	const control = (
+		<PlanControl
+			action={paused ? "resume" : active ? "pause" : "start"}
+			pending={pending}
+			busy={action.pending}
+			onRequest={run}
+		/>
+	);
+	const auto = (
+		<label className={styles.goalControl} data-tasks-goal-auto="">
+			{t("goalAuto")}
+			<Switch.Root
+				aria-label={t("goalAuto")}
+				checked={automatic}
+				disabled={disabled}
+				onCheckedChange={(checked) => run(checked ? "auto-on" : "auto-off")}
+			>
+				<Switch.Thumb />
+			</Switch.Root>
+		</label>
 	);
 
+	const canStart = exec === undefined || exec.phase === "stopped" || exec.phase === "completed";
 	const reasonText =
 		!canStart && exec?.reason !== undefined && exec.reason.trim() !== "" ? exec.reason.trim() : undefined;
 	const reviewer = !canStart || exec?.phase === "completed" ? exec?.reviewer : undefined;
@@ -191,6 +143,11 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 				{showMeta ? (
 					<div className={`${styles.goalNotice} ${metaTone}`} role="status">
 						<div className={styles.goalNoticeBody}>
+							{exec !== undefined ? (
+								<span className={styles.goalPhase} data-phase={exec.phase} data-tasks-goal-phase={exec.phase}>
+									{t(phaseLabelKey(exec.phase))}
+								</span>
+							) : null}
 							{reasonText !== undefined ? (
 								<span className={styles.goalReason} data-tasks-goal-reason="">
 									{reasonText}
@@ -225,5 +182,5 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 			</div>
 		);
 
-	return { controls, notice };
+	return { control, auto, notice };
 }

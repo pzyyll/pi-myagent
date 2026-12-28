@@ -1,9 +1,6 @@
-// The whole-plan work control: one icon toggle before the header summary counts, showing Pause for active work,
-// Resume for paused work, and a neutral pending glyph while the agent is reaching its next safe boundary. Its
-// accessible name and title say the action or pending state; it starts no direct write and never interrupts an active run.
-
 import { IconButton } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { RequestAction } from "../contract.ts";
 import { messages } from "../messages.ts";
 import styles from "./tasks.module.css";
 
@@ -30,34 +27,46 @@ function PlanGlyph({ kind }: { readonly kind: "pause" | "resume" | "pending" }) 
 	);
 }
 
+const pendingLabels = {
+	start: "startPending",
+	pause: "pausePending",
+	resume: "resumePending",
+	"auto-on": "autoOnPending",
+	"auto-off": "autoOffPending",
+} as const;
+
 export type PlanControlProps = {
-	readonly action: "pause" | "resume";
-	readonly pending: boolean;
+	readonly action: "start" | "pause" | "resume";
+	readonly pending?: RequestAction;
 	readonly busy: boolean;
-	readonly onRequest: (action: "pause" | "resume") => void;
+	readonly onRequest: (action: RequestAction) => void;
 };
 
-/** The plan's one icon state toggle: Pause, Resume, or the disabled pending glyph. */
 export function PlanControl({ action, pending, busy, onRequest }: PlanControlProps) {
 	const { t } = useMessages(messages);
-	const label = pending
-		? t(action === "pause" ? "pausePending" : "resumePending")
-		: t(action === "pause" ? "pausePlan" : "resumePlan");
-	const hint = pending ? label : `${label} · ${t(action === "pause" ? "pausePlanHint" : "resumePlanHint")}`;
-	const glyph = pending ? "pending" : action === "pause" ? "pause" : "resume";
+	const disabled = busy || pending !== undefined;
+	const label =
+		pending !== undefined
+			? t(pendingLabels[pending])
+			: t(action === "start" ? "startPlan" : action === "pause" ? "pausePlan" : "resumePlan");
+	const hint =
+		disabled || action === "start"
+			? label
+			: `${label} · ${t(action === "pause" ? "pausePlanHint" : "resumePlanHint")}`;
+	const glyph = disabled ? "pending" : action === "pause" ? "pause" : "resume";
 	return (
 		<IconButton
 			aria-label={label}
 			className={styles.planToggle}
 			data-action={action}
-			data-control-pending={pending ? action : undefined}
-			data-pending={pending ? "true" : undefined}
+			data-control-pending={pending}
+			data-pending={disabled ? "true" : undefined}
 			data-tasks-plan-control=""
 			density="compact"
-			disabled={pending || busy}
+			disabled={disabled}
 			hierarchy="tertiary"
 			onClick={() => {
-				if (!pending && !busy) onRequest(action);
+				if (!disabled) onRequest(action);
 			}}
 			title={hint}
 			type="button"

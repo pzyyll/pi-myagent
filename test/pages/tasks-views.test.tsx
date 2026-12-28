@@ -45,7 +45,7 @@ it("shows the goal control as one icon toggle before the progress bar", async ()
 		page.render(
 			<PlanControl
 				action="pause"
-				pending={pending}
+				pending={pending ? "pause" : undefined}
 				busy={false}
 				onRequest={(action) => {
 					requested = action;

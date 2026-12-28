@@ -10,7 +10,7 @@ import { waitFor } from "@testing-library/dom";
 import { TasksPanel } from "../../roam/tasks/components/TasksPanel.tsx";
 import type { TaskDraft } from "../../roam/tasks/contract.ts";
 import tasksWeb from "../../roam/tasks/web.tsx";
-import { makeTasksSession, seedTasks } from "./tasks-layout.node.ts";
+import { boardSnapshot, createPlan, makeTasksSession } from "./tasks-layout.node.ts";
 
 const route = { value: undefined, inner: [], go: () => {}, replace: () => {} };
 const conversation = "main" as never;
@@ -22,15 +22,16 @@ const drafts: readonly TaskDraft[] = [
 	{ key: "wait", title: "Wait for review", weight: 1, stage: "review", requiresReview: true },
 ];
 
-async function openPanel(viewport = DESKTOP) {
+async function openPanel(viewport = DESKTOP, colorScheme: "dark" | "light" = "light") {
 	const page = await componentPage({
 		as: "owner",
 		viewport,
+		colorScheme,
 		facets: [{ name: "tasks", facet: tasksWeb }],
 		builtIns: ["things", "transcript", "preferences"],
 	});
 	const session = await makeTasksSession(page.team, page.person, "Layout session");
-	await seedTasks(session, page.person, page.name, drafts);
+	await createPlan(session, page.person, page.name, "Ship the build", drafts);
 	page.render(<TasksPanel conversation={conversation} route={route} session={session} />);
 	await page.loaded();
 	await waitFor(() => assert.ok(document.querySelector("[data-tasks-toolbar]") !== null), { timeout: 15_000 });
@@ -159,47 +160,51 @@ for (const [name, viewport] of [
 	["desktop", DESKTOP],
 	["phone", PHONE],
 ] as const) {
-	it(`puts the summary row and the full-width bar between the title row and the toolbar at ${name} width`, async () => {
-		const { page } = await openPanel(viewport);
-		const head = rect("[data-tasks-panel] > header");
-		const progress = rect("[data-tasks-progress]");
-		const meta = rect("[data-tasks-progress-meta]");
-		const bar = rect("[data-tasks-progress-bar]");
-		const toolbar = rect("[data-tasks-toolbar]");
+	for (const theme of ["light", "dark"] as const) {
+		it(`puts the summary row and the full-width bar between the title row and the toolbar at ${name} width in ${theme} mode`, async () => {
+			const { page } = await openPanel(viewport, theme);
+			const head = rect("[data-tasks-panel] > header");
+			const progress = rect("[data-tasks-progress]");
+			const meta = rect("[data-tasks-progress-meta]");
+			const bar = rect("[data-tasks-progress-bar]");
+			const toolbar = rect("[data-tasks-toolbar]");
 
-		// Vertical order: title row, summary row, full-width bar, then the view tabs and filters.
-		assert.ok(head.top < meta.top, "the summary row sits below the title row");
-		assert.ok(meta.bottom <= bar.top + 1, "the bar is a separate row below the summary");
-		assert.ok(bar.bottom <= toolbar.top + 1, "the view tabs come below the bar");
-		assert.ok(bar.height <= meta.height, "the bar is a thin row");
+			// Vertical order: title row, summary row, full-width bar, then the view tabs and filters.
+			assert.ok(head.top < meta.top, "the summary row sits below the title row");
+			assert.ok(meta.bottom <= bar.top + 1, "the bar is a separate row below the summary");
+			assert.ok(bar.bottom <= toolbar.top + 1, "the view tabs come below the bar");
+			assert.ok(bar.height <= meta.height, "the bar is a thin row");
 
-		// The summary area and the bar align with both sides of the title row.
-		assert.ok(Math.abs(progress.left - head.left) <= 1, "the summary starts with the title row");
-		assert.ok(Math.abs(progress.right - head.right) <= 1, "the summary ends with the title row");
-		assert.ok(Math.abs(bar.left - head.left) <= 1, "the bar starts with the title row");
-		assert.ok(Math.abs(bar.right - head.right) <= 1, "the bar ends with the title row");
-		assert.ok(bar.width >= head.width - 1, "the bar spans the whole header width");
+			// The summary area and the bar align with both sides of the title row.
+			assert.ok(Math.abs(progress.left - head.left) <= 1, "the summary starts with the title row");
+			assert.ok(Math.abs(progress.right - head.right) <= 1, "the summary ends with the title row");
+			assert.ok(Math.abs(bar.left - head.left) <= 1, "the bar starts with the title row");
+			assert.ok(Math.abs(bar.right - head.right) <= 1, "the bar ends with the title row");
+			assert.ok(bar.width >= head.width - 1, "the bar spans the whole header width");
 
-		// Summary left: plan control, percent, done count. Summary right: waiting count, flush with the title row.
-		const control = rect("[data-tasks-plan-control]");
-		const percent = rect("[data-tasks-summary-percent]");
-		const count = rect("[data-tasks-count]");
-		const waiting = rect("[data-tasks-waiting]");
-		const center = (box: DOMRect) => box.top + box.height / 2;
-		assert.ok(control.right <= percent.left + 1, "the plan control comes before the percent");
-		assert.ok(Math.abs(center(control) - center(percent)) <= 2, "the control and percent share the summary row");
-		assert.ok(percent.right <= count.left + 1, "the done count follows the percent");
-		assert.ok(Math.abs(center(percent) - center(waiting)) <= 2, "waiting stays on the summary row");
-		assert.ok(Math.abs(waiting.right - head.right) <= 1, "waiting is flush right with the title row");
-		assert.ok(waiting.left > count.right, "waiting is on the right side of the summary");
+			// Summary left: plan control, percent, done count. Summary right: waiting count, then Auto flush with the title row.
+			const control = rect("[data-tasks-plan-control]");
+			const percent = rect("[data-tasks-summary-percent]");
+			const count = rect("[data-tasks-count]");
+			const waiting = rect("[data-tasks-waiting]");
+			const auto = rect("[data-tasks-goal-auto]");
+			const center = (box: DOMRect) => box.top + box.height / 2;
+			assert.ok(control.right <= percent.left + 1, "the plan control comes before the percent");
+			assert.ok(Math.abs(center(control) - center(percent)) <= 2, "the control and percent share the summary row");
+			assert.ok(percent.right <= count.left + 1, "the done count follows the percent");
+			assert.ok(Math.abs(center(percent) - center(waiting)) <= 2, "waiting stays on the summary row");
+			assert.ok(waiting.right <= auto.left, "waiting precedes Auto");
+			assert.ok(Math.abs(auto.right - head.right) <= 1, "Auto is flush right with the title row");
+			assert.ok(Math.abs(center(control) - center(auto)) <= 2, "both controls share the summary row");
+			assert.ok(waiting.left > count.right, "waiting is on the right side of the summary");
 
-		assert.ok(
-			document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
-			"the header does not overflow horizontally",
-		);
-		assert.deepEqual(page.errors, []);
-	});
-
+			assert.ok(
+				document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+				"the header does not overflow horizontally",
+			);
+			assert.deepEqual(page.errors, []);
+		});
+	}
 	it(`shows the unified 0% header progress on an empty plan at ${name} width`, async () => {
 		const page = await componentPage({
 			as: "owner",
@@ -216,7 +221,8 @@ for (const [name, viewport] of [
 		assert.equal(progress.querySelector("[data-tasks-summary-percent]")?.textContent, "0%");
 		assert.equal(progress.querySelector("[data-tasks-count]")?.textContent, "0 / 0 done");
 		assert.equal(progress.querySelector("[data-tasks-waiting]"), null, "zero waiting reviews are hidden");
-		assert.equal(progress.querySelector("[data-tasks-plan-control]"), null, "nothing is active, paused or pending");
+		assert.equal(progress.querySelector("[data-tasks-plan-control]"), null, "an empty goal cannot start");
+		assert.equal(progress.querySelector('[role="switch"]'), null);
 		const bar = progress.querySelector('[role="progressbar"]');
 		assert.ok(bar !== null);
 		assert.equal(bar.querySelectorAll("[data-tasks-segment]").length, 0, "an empty plan has no filled segment");
@@ -225,3 +231,22 @@ for (const [name, viewport] of [
 		assert.deepEqual(page.errors, []);
 	});
 }
+
+it("lets a paused goal change Auto without resuming work", async () => {
+	const { page, session } = await openPanel();
+	await page.user.click(page.screen.getByRole("button", { name: "Pause goal" }));
+	await waitFor(() => assert.ok(page.screen.queryByRole("button", { name: "Resume goal" })), { timeout: 5000 });
+	const auto = page.screen.getByRole("switch", { name: "Auto" });
+	await page.user.click(auto);
+	await waitFor(() => assert.equal(auto.getAttribute("aria-checked"), "true"));
+	const resume = page.screen.getByRole<HTMLButtonElement>("button", { name: "Resume goal" });
+	await waitFor(() => assert.equal(resume.disabled, false));
+	await page.user.click(resume);
+	await waitFor(async () => {
+		const { tree } = await boardSnapshot(session, page.person, page.name);
+		assert.deepEqual(
+			tree.controlRequests.map((request) => request.action),
+			["pause", "auto-on", "resume"],
+		);
+	});
+});

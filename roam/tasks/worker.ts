@@ -1075,7 +1075,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 	}
 
 	type ControlOutcome = {
-		readonly action: "pause" | "resume";
+		readonly action: ControlRequest["action"];
 		readonly status: "acknowledged" | "rejected";
 		readonly task?: TaskId;
 	};
@@ -1105,7 +1105,14 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 					(candidate) => !candidate.archived && candidate.execution === "paused",
 				).length;
 				parts.push(`paused the whole goal (${paused} ${paused === 1 ? "task" : "tasks"})`);
-			} else parts.push("resumed the goal's paused tasks");
+			} else if (outcome.action === "resume") parts.push("resumed the goal's paused tasks");
+			else if (outcome.action === "start") parts.push("started the goal");
+			else
+				parts.push(
+					outcome.action === "auto-on"
+						? "Auto enabled; do not resume paused work"
+						: "Auto disabled; continue this turn normally without automatic continuation",
+				);
 		}
 		if (parts.length === 0) return "";
 		const lines = [`Control requests settled: ${parts.join("; ")}.`];
@@ -1115,10 +1122,20 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		return `<task-control>\n${lines.join("\n")}\n</task-control>`;
 	}
 
-	async function settlePending(snapshot: TasksSnapshot, context: Context): Promise<readonly ControlOutcome[]> {
+	async function settlePending(
+		snapshot: TasksSnapshot,
+		context: Context,
+		api?: RequestHookApi,
+	): Promise<readonly ControlOutcome[]> {
 		const pending = snapshot.tree.controlRequests.filter((request) => request.status === "pending");
 		const outcomes: ControlOutcome[] = [];
 		if (pending.length === 0) return outcomes;
+		const live = await api?.snapshot?.(LiveDoc, api.conversationId as ConversationId, context);
+		const run = live?.run;
+		const binding =
+			run?.first !== undefined && live?.runFailure?.first !== run.first
+				? { entryId: String(run.first), runTaskId: String(run.taskId) }
+				: undefined;
 		let revision = snapshot.tree.revision;
 		const tree = snapshot.tree.id;
 		for (const request of pending) {
@@ -1133,6 +1150,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 							expectedRevision: revision,
 							request: request.id,
 							decision: "acknowledge",
+							...(binding && request.scope.task === undefined ? { binding } : {}),
 						},
 						context,
 					);
@@ -1222,6 +1240,15 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		if (live?.runFailure?.first !== undefined && live.runFailure.first === run.first) return undefined;
 		const firstEntry = await api.entry(run.first, context);
 		if (firstEntry === undefined) return undefined;
+		if (exec.source === "control") {
+			if (
+				exec.origin.kind !== "control" ||
+				exec.binding?.entryId !== String(run.first) ||
+				exec.binding.runTaskId !== String(run.taskId)
+			)
+				return undefined;
+			return { execution: exec, entryId: run.first, runTaskId: String(run.taskId) };
+		}
 		if (exec.source === "panel") {
 			if (firstEntry.kind !== TaskExecutionEntry.kind || exec.origin.kind !== "panel") return undefined;
 			const drawn = drawnInput(firstEntry);
@@ -1280,7 +1307,7 @@ export function createTaskWorker(deps: TaskWorkerDeps): TaskWorker {
 		queuedControlNotice = undefined;
 		if (snapshot.tree.controlRequests.some((request) => request.status === "pending")) {
 			const settledTree = snapshot.tree.id;
-			const outcomes = await settlePending(snapshot, context);
+			const outcomes = await settlePending(snapshot, context, api);
 			snapshot = await deps.readSnapshot(context);
 			if (snapshot.tree.id === settledTree) {
 				const fresh = controlNoticeText(outcomes, snapshot);

@@ -29,6 +29,7 @@ import { TaskEvent as TaskEventSchema } from "./domain/events.ts";
 import {
 	activeExecutionOf,
 	EXECUTION_RECEIPTS_MAX,
+	ExecutionBinding,
 	ExecutionCommand,
 	ExecutionId,
 	ExecutionInitiator,
@@ -43,6 +44,7 @@ import {
 	type CommentId,
 	CommentId as CommentIdSchema,
 	ControlRequest,
+	RequestAction,
 	DEFAULT_TREE,
 	DEFAULT_TREE_TITLE,
 	NOTE_MAX,
@@ -113,6 +115,8 @@ export const GoalPatch = { title: opt(str({ min: 1, max: 200 })), ...GoalDetails
 /** One goal's task tree with its events, discussions and control requests. */
 export const TaskTree = obj({
 	...GoalDetails,
+	auto: opt(bool()),
+	goalPaused: opt(bool()),
 	id: TreeIdSchema,
 	title: str({ min: 1, max: 200 }),
 	revision: int({ min: 0 }),
@@ -309,7 +313,7 @@ export const RequestControlCommand = obj({
 	commandId: CommandIdSchema,
 	tree: TreeIdSchema,
 	expectedRevision: int({ min: 0 }),
-	action: oneOf("pause", "resume"),
+	action: RequestAction,
 	/** Left out: a request for the whole tree. */
 	task: opt(TaskIdSchema),
 });
@@ -322,6 +326,7 @@ export const DecideControlCommand = obj({
 	expectedRevision: int({ min: 0 }),
 	request: RequestIdSchema,
 	decision: oneOf("acknowledge", "reject"),
+	binding: opt(ExecutionBinding),
 	note: opt(str({ max: 300 })),
 });
 export type DecideControlCommand = Static<typeof DecideControlCommand>;
@@ -508,7 +513,7 @@ export const TasksSettingsId = str<TasksSettingsId>();
  * session's worker write through. People let in on the session, its own worker and the server hold it.
  */
 export const TasksBoard = tasksPlugin.remote("board", {
-	version: 3,
+	version: 4,
 	params: { session: SessionIdSchema },
 	hostAddress: () => Server(),
 	admission: obj({}),

@@ -1,5 +1,5 @@
 // The plan's weighted progress in the pane header: a summary row (plan control, percent and done count on the left,
-// waiting count on the right while non-zero) above one full-width segmented bar. Every view shows it; filters never change it.
+// waiting count when non-zero, then Auto on the right) above one full-width segmented bar. Every view shows it; filters never change it.
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ReactNode } from "react";
@@ -56,14 +56,11 @@ export function ProgressSegments({ measure }: { readonly measure: TreeMeasure })
 type ProgressBarProps = {
 	readonly measure: TreeMeasure;
 	readonly waiting: number;
-	/** The plan control icon placed before the percent when the plan can pause, resume or has a pending request. */
 	readonly control?: ReactNode;
-	/** Autonomous goal execution controls placed after the done count on the summary row. */
-	readonly execution?: ReactNode;
+	readonly auto?: ReactNode;
 };
 
-/** The header's unified progress: summary row (plan control, percent, done count, execution controls, waiting count) and the full-width bar. */
-export function ProgressBar({ measure, waiting, control, execution }: ProgressBarProps) {
+export function ProgressBar({ measure, waiting, control, auto }: ProgressBarProps) {
 	const { t } = useMessages(messages);
 	const shown = shownPercent(measure);
 	return (
@@ -79,12 +76,6 @@ export function ProgressBar({ measure, waiting, control, execution }: ProgressBa
 				<span className={styles.count} data-tasks-count="">
 					{t("doneCount", measure.completed, measure.total)}
 				</span>
-				{execution ? (
-					<>
-						<span aria-hidden="true" className={styles.metaDivider} />
-						{execution}
-					</>
-				) : null}
 				{waiting > 0 ? (
 					<span
 						className={`${styles.waiting} ${styles.waitingActive}`}
@@ -96,6 +87,7 @@ export function ProgressBar({ measure, waiting, control, execution }: ProgressBa
 						<span>{t("waitingForYou", waiting)}</span>
 					</span>
 				) : null}
+				{auto}
 			</div>
 			<ProgressSegments measure={measure} />
 		</div>

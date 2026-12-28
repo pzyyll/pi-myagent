@@ -48,7 +48,7 @@ export const RESUMABLE_EXECUTION_PHASES: ReadonlySet<ExecutionPhase> = new Set([
 export const STALL_LIMIT = 3;
 export const EXECUTION_RECEIPTS_MAX = 200;
 
-export const ExecutionSource = oneOf("panel", "goal_create");
+export const ExecutionSource = oneOf("panel", "goal_create", "control");
 export type ExecutionSource = Static<typeof ExecutionSource>;
 
 export const ExecutionInitiator = obj({
@@ -58,6 +58,7 @@ export const ExecutionInitiator = obj({
 export type ExecutionInitiator = Static<typeof ExecutionInitiator>;
 
 export const ExecutionOrigin = union([
+	obj({ kind: lit("control"), request: str({ min: 1, max: 160 }) }),
 	obj({ kind: lit("panel"), deliveryId: str({ min: 1, max: 160 }) }),
 	obj({
 		kind: lit("goal_create"),
@@ -203,6 +204,11 @@ export const ExecutionTransition = union([
 	}),
 ]);
 export type ExecutionTransition = Static<typeof ExecutionTransition>;
+
+/** Older goals and autonomous goal_create have an execution but no explicit mode yet. */
+export function autoMode(setting: boolean | undefined, execution: GoalExecution | undefined): boolean {
+	return setting ?? (execution !== undefined && execution.phase !== "stopped");
+}
 
 export function isLiveExecution(execution: Pick<GoalExecution, "phase"> | undefined): boolean {
 	return execution !== undefined && LIVE_EXECUTION_PHASES.has(execution.phase);

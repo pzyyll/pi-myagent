@@ -97,7 +97,11 @@ import {
 	applyExecutionCommand,
 	applyExecutionTransition,
 	createRunningExecution,
+	autoMode,
+	freezeObjective,
 	hasLiveExecution,
+	isLiveExecution,
+	RESUMABLE_EXECUTION_PHASES,
 } from "./domain/execution.ts";
 import { fail, TaskError } from "./domain/task.ts";
 import { tasksPlugin } from "./plugin.ts";
@@ -105,7 +109,7 @@ import { tasksPlugin } from "./plugin.ts";
 /** One persisted document per session: its active tree and every goal by tree id. */
 export const Boards = tasksPlugin.document("boards", {
 	schema: SessionBoardSchema,
-	version: 8,
+	version: 9,
 	keyed: true,
 	persist: true,
 	initial: () => emptyBoard(),
@@ -119,12 +123,12 @@ export const Boards = tasksPlugin.document("boards", {
  * Review imply a person's sign-off, so older persisted Review tasks without `requiresReview` get the requirement.
  * Version 5 adds the board revision, goal use times and plan-command receipts; legacy recency falls back to the
  * latest task update, or zero for an empty or never-updated goal. Version 8 adds per-tree autonomous execution
- * records (absent meaning tracking) and execution command receipts.
+ * records (absent meaning tracking) and execution command receipts. Version 9 adds optional mode and pause fields.
  */
 export function migrateBoards(old: JsonObject, from: number): SessionBoard {
 	// Version 6 only adds optional goal metadata and a new receipt variant.
 	// Version 7 adds optional initial task receipts.
-	if (from === 5 || from === 6 || from === 7) return old as unknown as SessionBoard;
+	if (from === 5 || from === 6 || from === 7 || from === 8) return old as unknown as SessionBoard;
 	if (from !== 1 && from !== 2 && from !== 3 && from !== 4)
 		throw new Error(`myroam.tasks: no migration of boards from version ${from}`);
 	const board = old as unknown as {
@@ -230,7 +234,7 @@ export function migrateTasksSettings(old: JsonValue, from: number): TaskSettings
 
 /** The server's store contract: the keyed boards, one transaction per command and a revision read. */
 const TasksStore = tasksPlugin.local("store", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
 		board: keyed(SessionBoardSchema),
@@ -240,6 +244,8 @@ const TasksStore = tasksPlugin.local("store", {
 				actor: ActorSchema,
 				now: EpochMsSchema,
 				command: CommandSchema,
+				initiator: opt(ExecutionInitiator),
+				idleMode: opt(bool()),
 			}),
 			CommandOutcomeSchema,
 		),
@@ -634,7 +640,7 @@ export default defineFacet((host) => {
 		const boards = self.document(Boards);
 		return {
 			board: boards,
-			execute: async ({ session, actor, now, command }, ctx): Promise<CommandOutcome> => {
+			execute: async ({ session, actor, now, command, initiator, idleMode }, ctx): Promise<CommandOutcome> => {
 				const outcome = await boards.change(
 					session,
 					(draft) => {
@@ -657,11 +663,42 @@ export default defineFacet((host) => {
 						try {
 							requireAgentGoal(current, command.tree, actor);
 							if (Object.keys(current.trees).length === 0) current.active = command.tree;
+							const previous = current.executions?.[tree.id];
+							const live = isLiveExecution(previous);
+							const resumable = previous !== undefined && RESUMABLE_EXECUTION_PHASES.has(previous.phase);
 							applied = applyCommand(tree, command, {
+								live,
+								resumable,
+								...(initiator ? { person: initiator.person } : {}),
+								...(idleMode ? { idleMode } : {}),
 								actor,
 								now,
 								newId: () => uuidv7(),
 							});
+							// Reject before sending a work message rather than silently running without Auto.
+							if (
+								!applied.duplicate &&
+								command.kind === "request-control" &&
+								command.task === undefined &&
+								(((command.action === "start" || command.action === "resume") &&
+									autoMode(tree.auto, previous)) ||
+									(command.action === "auto-on" && !idleMode && !tree.goalPaused && !resumable))
+							)
+								freezeObjective(tree);
+							if (
+								!applied.duplicate &&
+								command.kind === "decide-control" &&
+								command.decision === "acknowledge"
+							) {
+								const request = applied.tree.controlRequests.find((row) => row.id === command.request);
+								if (request && request.scope.task === undefined) {
+									const next = executionForControl(applied.tree, request, command.binding, previous, now);
+									if (next !== undefined) {
+										draft.executions = { ...current.executions, [tree.id]: next };
+										draft.revision = current.revision + 1;
+									}
+								}
+							}
 						} catch (error) {
 							throw toChordError(error);
 						}
@@ -837,6 +874,47 @@ function toChordError(error: unknown): unknown {
 		: invalid("args", error.message, { message });
 }
 
+/** Settle the execution and task states in the same transaction, using the worker's current run. */
+function executionForControl(
+	tree: TaskTree,
+	request: TaskTree["controlRequests"][number],
+	binding: GoalExecution["binding"],
+	previous: GoalExecution | undefined,
+	now: EpochMs,
+): GoalExecution | undefined {
+	const action = request.action;
+	const paused =
+		tree.goalPaused ||
+		tree.tasks.some((task) => !task.archived && task.execution === "paused") ||
+		(previous && RESUMABLE_EXECUTION_PHASES.has(previous.phase));
+	const auto = autoMode(tree.auto, previous);
+	if (action === "pause" || !auto) {
+		if (
+			!previous ||
+			(!isLiveExecution(previous) && !(action === "resume" && RESUMABLE_EXECUTION_PHASES.has(previous.phase)))
+		)
+			return;
+		return {
+			...previous,
+			epoch: previous.epoch + 1,
+			phase: action === "pause" ? "paused" : "stopped",
+			updatedAt: now,
+		};
+	}
+	if (isLiveExecution(previous) || (action === "auto-on" && paused)) return;
+	if (!request.person || !binding?.entryId || !binding.runTaskId) return;
+	return createRunningExecution({
+		id: uuidv7() as ExecutionId,
+		tree,
+		initiatedBy: { person: request.person, name: request.requestedBy.name },
+		source: "control",
+		origin: { kind: "control", request: request.id },
+		binding,
+		phase: "running",
+		now,
+	});
+}
+
 /** Ticks on the session's agent thing that show a person may change the goal (Participant or above). */
 const WRITE_TICKS = new Set(["send", "stop", "archive", "configure"]);
 
@@ -851,7 +929,11 @@ async function assertCanWrite(
 	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
 	try {
 		const answer = await until(access.answer, (now) => now !== undefined, ctx);
-		if (answer === null || !answer.ticks.some((tick) => WRITE_TICKS.has(tick))) {
+		if (
+			answer === null ||
+			!answer.ticks.some((tick) => WRITE_TICKS.has(tick)) ||
+			(command.kind === "request-control" && command.task === undefined && !answer.ticks.includes("send"))
+		) {
 			throw forbidden("myroam.tasks: this caller may only read the goal", { message: errorMessage("readOnly") });
 		}
 	} finally {
@@ -860,7 +942,7 @@ async function assertCanWrite(
 }
 
 /**
- * Sends an accepted pause/resume request to the main conversation as a plugin input. When a run is active the input is
+ * Sends an accepted work control request to the main conversation as a plugin input. When a run is active the input is
  * queued as a steer and handled at its next step; when the session is idle it starts a run at once. The worker's main
  * boundary hook then acknowledges or rejects the pending request, and the agent pauses or continues the work.
  */
@@ -871,12 +953,22 @@ async function sendControlRequest(
 	requestId: string,
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	const action = command.action === "pause" ? "Pause goal" : "Resume goal";
+	const action = {
+		pause: "Pause goal",
+		resume: "Resume goal",
+		start: "Start goal",
+		"auto-on": "Enable Auto",
+		"auto-off": "Disable Auto",
+	}[command.action];
 	const scope = command.task === undefined ? "whole goal" : `task ${command.task}`;
 	const instruction =
-		command.action === "pause"
-			? "Pause active work in this scope at a safe checkpoint and preserve saved progress. Do not advance paused tasks until a resume request is acknowledged. If other requested work remains, continue it; otherwise end the turn."
-			: "Continue work in this scope from saved progress. Check blocked dependencies first, then continue eligible tasks and update the task board as you work.";
+		command.action === "auto-on" || command.action === "auto-off"
+			? "Change the goal mode only. Do not start or resume paused work. Continue current work without interruption. Follow the latest task-control and goal-execution state."
+			: command.action === "start"
+				? "Start work on the active goal. Use task_list to check the tasks and update progress as you work."
+				: command.action === "pause"
+					? "Pause active work in this scope at a safe checkpoint and preserve saved progress. Do not advance paused tasks until a resume request is acknowledged. If other requested work remains, continue it; otherwise end the turn."
+					: "Continue work in this scope from saved progress. Check blocked dependencies first, then continue eligible tasks and update the task board as you work.";
 	const text = [
 		"Tasks · Work control",
 		"",
@@ -913,8 +1005,36 @@ async function executeBoard(
 	ctx: Ctx<PiRoamPrincipal>,
 ): Promise<CommandOutcome> {
 	await assertCanWrite(session, command, ctx);
-	const outcome = await store.execute({ session, actor: actorOf(ctx.principal), now: epochNow(), command }, ctx);
-	if (command.kind === "request-control" && outcome.result.kind === "requested" && outcome.duplicate !== true) {
+	const goalControl = command.kind === "request-control" && command.task === undefined;
+	const person = ctx.principal?.kind === "person" ? ctx.principal : undefined;
+	if (goalControl && !person)
+		throw forbidden("Goal controls require a person", { message: errorMessage("executionOnlyPerson") });
+	const idleMode =
+		goalControl &&
+		(command.action === "auto-on" || command.action === "auto-off") &&
+		(await runtime.host.root(
+			async (root) =>
+				(await (await root.get(SessionControl, { session })).answer({ entries: 1 }, root)).state === "idle",
+			ctx,
+		));
+	const outcome = await store.execute(
+		{
+			session,
+			actor: actorOf(ctx.principal),
+			now: epochNow(),
+			command,
+			idleMode,
+			...(goalControl && person ? { initiator: { person: person.person, name: person.name } } : {}),
+		},
+		ctx,
+	);
+	if (
+		command.kind === "request-control" &&
+		outcome.result.kind === "requested" &&
+		!idleMode &&
+		!outcome.result.duplicate &&
+		outcome.duplicate !== true
+	) {
 		await sendControlRequest(runtime, session, command, outcome.result.request, ctx);
 	}
 	if (

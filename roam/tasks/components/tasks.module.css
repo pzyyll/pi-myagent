@@ -619,10 +619,6 @@
 	line-height: 1.45;
 }
 
-.actionError {
-	min-inline-size: 0;
-}
-
 .content {
 	display: flex;
 	flex: 1 1 auto;
@@ -3353,17 +3349,15 @@
 
 .goalControl {
 	display: inline-flex;
-	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	min-inline-size: 0;
+	margin-inline-start: auto;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 }
 
-.metaDivider {
-	flex: none;
-	inline-size: var(--semantic-dimension-border-width-default);
-	block-size: var(--semantic-dimension-size-icon-small);
-	background: var(--semantic-color-border-secondary);
+.waiting + .goalControl {
+	margin-inline-start: 0;
 }
 
 .goalIcon {
@@ -3372,62 +3366,6 @@
 	block-size: calc(var(--semantic-dimension-size-icon-small) + var(--semantic-dimension-space-gap-xx-small));
 }
 
-.goalIconButton,
-.goalStopIconButton {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: none;
-	box-sizing: border-box;
-	inline-size: calc(var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-padding-xx-small));
-	block-size: calc(var(--semantic-dimension-size-icon) + var(--semantic-dimension-space-padding-xx-small));
-	min-inline-size: 0;
-	min-block-size: 0;
-	padding: 0;
-	border-radius: var(--semantic-dimension-radius-medium);
-	transition:
-		background-color var(--semantic-transition-feedback),
-		border-color var(--semantic-transition-feedback),
-		color var(--semantic-transition-feedback);
-}
-
-.goalIconButton::before,
-.goalStopIconButton::before {
-	content: none;
-}
-
-.goalIconButton {
-	border: var(--semantic-dimension-border-width-default) solid color-mix(in oklch, currentColor 25%, transparent);
-	background: color-mix(in oklch, currentColor 8%, transparent);
-	color: var(--semantic-color-text-positive);
-}
-
-.goalIconButton:hover:not(:disabled) {
-	background: color-mix(in oklch, currentColor 15%, transparent);
-}
-
-.goalIconButton:active:not(:disabled) {
-	background: color-mix(in oklch, currentColor 20%, transparent);
-}
-
-.goalIconButton[data-tasks-goal-pause] {
-	color: var(--semantic-color-text-on-secondary-fill-warning);
-}
-
-.goalStopIconButton {
-	border: var(--semantic-dimension-border-width-default) solid transparent;
-	background: transparent;
-	color: var(--semantic-color-text-secondary);
-}
-
-.goalStopIconButton:hover:not(:disabled) {
-	border-color: color-mix(in oklch, var(--semantic-color-text-negative) 24%, transparent);
-	background: color-mix(in oklch, var(--semantic-color-text-negative) 8%, transparent);
-	color: var(--semantic-color-text-negative);
-}
-
-.goalIconButton:focus-visible,
-.goalStopIconButton:focus-visible,
 .goalNoticeDismiss:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-border-information);
 	outline-offset: var(--semantic-dimension-space-gap-xx-small);

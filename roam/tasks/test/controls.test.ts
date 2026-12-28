@@ -1166,6 +1166,40 @@ describe("discussions: board-only comments, explicit sends and replies (real har
 });
 
 describe("execution control: pause/resume requests at a safe boundary (real harness)", () => {
+	it("does not wake the agent in normal mode when Auto Start lacks an objective", async () => {
+		const session = await scriptedSession("Auto without objective", ["Unexpected start."]);
+		await executeOn(session, { kind: "create", tasks: [{ title: "Work", stage: "todo" }] });
+		await executeOn(session, { kind: "request-control", action: "auto-on" });
+		const before = await conversationEntriesOf(session);
+		await assert.rejects(executeOn(session, { kind: "request-control", action: "start" }));
+		assert.equal((await conversationEntriesOf(session)).length, before.length);
+		assert.equal((await snapshotOf(session)).tree.controlRequests.length, 1);
+	});
+
+	it("changes Auto while idle and paused without waking the agent and resumes in normal mode", async () => {
+		const session = await scriptedSession("Switch while paused", ["Paused.", "Normal work."]);
+		await executeOn(session, { kind: "create", tasks: [{ title: "Work", stage: "in_progress" }] });
+		const control = (action: string) => executeOn(session, { kind: "request-control", action });
+		const before = await conversationEntriesOf(session);
+		await control("auto-on");
+		assert.equal((await snapshotOf(session)).tree.auto, true);
+		assert.equal((await snapshotOf(session)).execution, undefined);
+		assert.equal((await conversationEntriesOf(session)).length, before.length);
+		await control("pause");
+		await waitForSessionAnswer(session, "Paused.");
+		const paused = await snapshotOf(session);
+		assert.equal(paused.tree.auto, true);
+		assert.equal(paused.tree.goalPaused, true);
+		await control("auto-off");
+		assert.equal((await snapshotOf(session)).tree.tasks[0]!.execution, "paused");
+		await control("resume");
+		await waitForSessionAnswer(session, "Normal work.");
+		const resumed = await snapshotOf(session);
+		assert.equal(resumed.tree.auto, false);
+		assert.equal(resumed.tree.tasks[0]!.execution, "normal");
+		assert.equal(resumed.execution, undefined);
+	});
+
 	it("wakes a stopped worker with a pause message and processes it in a model run", async () => {
 		const session = await scriptedSession("Cold wake", ["Paused on wake."]);
 		const created = await executeOn(session, {
@@ -1396,6 +1430,118 @@ describe("goal execution delivery and binding (real harness)", () => {
 			after.execution?.binding?.entryId !== undefined,
 			`expected bound entryId after run executed, got ${JSON.stringify(after.execution)}`,
 		);
+	});
+
+	async function createControlGoal(session: SessionId) {
+		const client = await t.client(owner, context);
+		await client.root(async (ctx) => {
+			const board = await ctx.get(TasksBoard, { session });
+			try {
+				await board.plan(
+					{
+						command: {
+							kind: "plan-create",
+							commandId: uuidv7() as CommandId,
+							expectedBoardRevision: (board.snapshot.value as TasksSnapshot).boardRevision,
+							title: "Switch Auto",
+							expectedOutcome: "Keep working in the same run",
+							tasks: [{ title: "Incomplete work", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				board.release();
+			}
+		}, context);
+	}
+
+	it("resumes with Auto selected during pause, then pauses and resumes normally after switching it off", async () => {
+		const hold = { started: join(slowDir, uuidv7()), release: join(slowDir, uuidv7()) };
+		const session = await scriptedSession("Resume mode", [
+			"Paused normally.",
+			callAnswer("slow_hold", hold),
+			"Paused Auto.",
+			"Normal resume.",
+		]);
+		await createControlGoal(session);
+		const control = (action: string) => executeOn(session, { kind: "request-control", action });
+		await control("pause");
+		await waitForSessionAnswer(session, "Paused normally.");
+		await control("auto-on");
+		assert.equal((await snapshotOf(session)).execution, undefined);
+		await assert.rejects(control("start"), "start must not bypass pause");
+		try {
+			await control("resume");
+			await waitForFile(hold.started);
+			const running = await snapshotOf(session);
+			assert.equal(running.execution?.phase, "running");
+			assert.equal(running.tree.tasks[0]!.execution, "normal");
+			await control("pause");
+		} finally {
+			writeFileSync(hold.release, "go");
+		}
+		await waitForSessionAnswer(session, "Paused Auto.");
+		const paused = await snapshotOf(session);
+		assert.equal(paused.execution?.phase, "paused");
+		assert.equal(paused.tree.auto, true);
+		await control("auto-off");
+		assert.equal((await snapshotOf(session)).tree.goalPaused, true);
+		await control("resume");
+		await waitForSessionAnswer(session, "Normal resume.");
+		const normal = await snapshotOf(session);
+		assert.equal(normal.tree.auto, false);
+		assert.equal(normal.execution?.phase, "stopped");
+		assert.equal(normal.tree.tasks[0]!.execution, "normal");
+	});
+
+	it("switches Auto on and off at tool boundaries without replacing or continuing the active run", async () => {
+		const first = { started: join(slowDir, uuidv7()), release: join(slowDir, uuidv7()) };
+		const second = { started: join(slowDir, uuidv7()), release: join(slowDir, uuidv7()) };
+		const session = await scriptedSession("Switch Auto during work", [
+			callAnswer("slow_hold", first),
+			callAnswer("slow_hold", second),
+			"Finished both holds.",
+			"Unexpected continuation.",
+		]);
+		await createControlGoal(session);
+
+		try {
+			await sendScriptedInput(session, "Work on the plan.");
+			await waitForFile(first.started);
+			const on = await executeOn(session, { kind: "request-control", action: "auto-on" });
+			const onId = (on.result as { request: string }).request;
+			const pending = await waitForRequestStatus(session, onId, "pending");
+			assert.equal(pending.tree.auto ?? false, false);
+			assert.equal(pending.execution, undefined);
+			writeFileSync(first.release, "go");
+
+			await waitForFile(second.started);
+			const active = await waitForRequestStatus(session, onId, "acknowledged");
+			assert.equal(active.tree.auto, true);
+			assert.equal(active.execution?.phase, "running");
+			assert.ok(active.execution.binding?.runTaskId);
+			const off = await executeOn(session, { kind: "request-control", action: "auto-off" });
+			const offId = (off.result as { request: string }).request;
+			const stopping = await waitForRequestStatus(session, offId, "pending");
+			assert.equal(stopping.tree.auto, true);
+			assert.equal(stopping.execution?.phase, "running");
+			assert.deepEqual(stopping.execution.binding, active.execution.binding);
+			writeFileSync(second.release, "go");
+
+			await waitForSessionAnswer(session, "Finished both holds.");
+			const after = await waitForRequestStatus(session, offId, "acknowledged");
+			assert.equal(after.tree.auto, false);
+			const entries = await conversationEntriesOf(session);
+			assert.equal(
+				entries.some((entry) => entry.kind === TaskExecutionEntry.kind),
+				false,
+			);
+			assert.equal(JSON.stringify(entries).includes("Unexpected continuation."), false);
+		} finally {
+			writeFileSync(first.release, "go");
+			writeFileSync(second.release, "go");
+		}
 	});
 
 	it("rejects starting a goal while the session is busy without writing state or steering the active run", async () => {

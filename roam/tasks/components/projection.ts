@@ -178,6 +178,21 @@ export function formatElapsed(minutes: number, t: Translator): string {
 	return t("elapsedHours", Math.floor(minutes / 60), minutes % 60);
 }
 
+function controlLabel(action: string | undefined, t: Translator): string {
+	switch (action) {
+		case "start":
+			return t("actionStart");
+		case "auto-on":
+			return t("actionAutoOn");
+		case "auto-off":
+			return t("actionAutoOff");
+		case "resume":
+			return t("actionResume");
+		default:
+			return t("actionPause");
+	}
+}
+
 /** The detail line of one activity event (the title is the task's title beside it). */
 export function eventDetail(event: TaskEvent, t: Translator): string {
 	switch (event.kind) {
@@ -200,7 +215,7 @@ export function eventDetail(event: TaskEvent, t: Translator): string {
 		case "request":
 		case "acknowledge":
 		case "reject": {
-			const action = event.text === "resume" ? t("actionResume") : t("actionPause");
+			const action = controlLabel(event.text, t);
 			return event.kind === "request"
 				? t("activityRequest", action)
 				: event.kind === "acknowledge"
@@ -241,7 +256,7 @@ export function eventSummary(
 		case "request":
 		case "acknowledge":
 		case "reject": {
-			const action = event.text === "resume" ? t("actionResume") : t("actionPause");
+			const action = controlLabel(event.text, t);
 			const scope = task === undefined ? t("scopeTree") : label;
 			const line =
 				event.kind === "request"

@@ -24,7 +24,6 @@ import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useRef, useState } from "react";
 import { uuidv7 } from "@earendil-works/pi-roam/v1";
 import {
-	type Command,
 	type CommandId,
 	type PlanCommand,
 	STAGES,
@@ -39,7 +38,6 @@ import { pendingReviewCount } from "../domain/task.ts";
 import { messages } from "../messages.ts";
 import { useGoalControl } from "./GoalControl.tsx";
 import { Kanban } from "./Kanban.tsx";
-import { PlanControl } from "./PlanControl.tsx";
 import { PlanPicker } from "./PlanPicker.tsx";
 import { List } from "./List.tsx";
 import {
@@ -112,7 +110,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	const [now, setNow] = useState(() => Date.now());
 	const [selectedTask, setSelectedTask] = useState<TaskId | null>(null);
 	const filtersPopup = usePopup();
-	const controlAction = useAction(plain);
 
 	// Plan navigation: the panel follows the live active plan by default and keeps a viewed history id locally.
 	const [selectedPlanId, setSelectedPlanId] = useState<TreeId | null>(null);
@@ -137,7 +134,7 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	>(null);
 	const [planError, setPlanError] = useState<string | undefined>(undefined);
 	const planAction = useAction(plain);
-	const goalExecution = useGoalControl({ plain, snapshot, activeView: isActiveView });
+	const goal = useGoalControl({ plain, snapshot, activeView: isActiveView });
 
 	useEffect(() => {
 		if (isActiveView) {
@@ -484,32 +481,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 		setPriority("");
 	};
 
-	const pendingTreeRequest = isActiveView
-		? tree.controlRequests.find((request) => request.status === "pending" && request.scope.task === undefined)
-		: undefined;
-	const hasActive = activeCount > 0;
-	const hasPaused = tree.tasks.some((task) => !task.archived && task.execution === "paused");
-	const requestTreeControl = async (action: "pause" | "resume") => {
-		const command = {
-			kind: "request-control",
-			commandId: uuidv7() as CommandId,
-			tree: tree.id,
-			expectedRevision: tree.revision,
-			action,
-		} as Command;
-		await controlAction.run((ctx) => plain.execute({ command }, ctx));
-	};
-	const actionError = controlAction.error;
-	const planControlAction: "pause" | "resume" = pendingTreeRequest?.action ?? (hasPaused ? "resume" : "pause");
-	const planControl =
-		!isActiveView || (pendingTreeRequest === undefined && !hasActive && !hasPaused) ? undefined : (
-			<PlanControl
-				action={planControlAction}
-				busy={controlAction.pending}
-				onRequest={(action) => void requestTreeControl(action)}
-				pending={pendingTreeRequest !== undefined}
-			/>
-		);
 	const detailTask = detail?.kind === "task" ? tree.tasks.find((task) => task.id === detail.id) : null;
 	const showingDetail = detail !== null && detailTask !== undefined;
 	if (showingDetail) {
@@ -538,8 +509,8 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 	return (
 		<div className={styles.panel} data-tasks-panel="">
 			{header}
-			<ProgressBar control={planControl} execution={goalExecution.controls} measure={measure} waiting={waiting} />
-			{goalExecution.notice}
+			<ProgressBar control={goal.control} auto={goal.auto} measure={measure} waiting={waiting} />
+			{goal.notice}
 			{historyBanner}
 			{planErrorBanner}
 			{confirmBanner}
@@ -716,11 +687,6 @@ function Panel({ plain, snapshot }: { readonly plain: BoardPlain; readonly snaps
 							<span className={styles.alertCta}>{t("staleViewAction")}</span>
 						</Button>
 					))}
-				</div>
-			)}
-			{actionError === undefined ? null : (
-				<div className={styles.actionError}>
-					<ErrorLine text={actionError} />
 				</div>
 			)}
 			<div className={styles.content}>

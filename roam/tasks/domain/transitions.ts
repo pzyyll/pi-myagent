@@ -42,6 +42,10 @@ import {
 /** What ticks one command: who acts, when, and how its ids are minted. */
 export type ApplyMeta = {
 	readonly actor: Actor;
+	readonly person?: string;
+	readonly idleMode?: boolean;
+	readonly live?: boolean;
+	readonly resumable?: boolean;
 	readonly now: EpochMs;
 	readonly newId: (kind: "task" | "step" | "event" | "comment" | "request") => string;
 };
@@ -549,6 +553,9 @@ function delivery(working: TaskTree, command: DeliveryCommand, run: Run): Comman
 
 function requestControl(working: TaskTree, command: RequestControlCommand, run: Run): CommandResult {
 	const taskId = command.task ?? null;
+	const mode = command.action === "auto-on" || command.action === "auto-off";
+	if ((mode || command.action === "start") && (taskId !== null || !working.tasks.some((task) => !task.archived)))
+		fail("invalid", "notActive", "Goal control requires a nonempty goal");
 	const scopeMatches = (request: TaskTree["controlRequests"][number]) => (request.scope.task ?? null) === taskId;
 	const duplicate = working.controlRequests.find(
 		(request) => request.status === "pending" && request.action === command.action && scopeMatches(request),
@@ -556,6 +563,14 @@ function requestControl(working: TaskTree, command: RequestControlCommand, run: 
 	if (duplicate !== undefined) return { kind: "requested", request: duplicate.id, duplicate: true };
 	if (working.controlRequests.some((request) => request.status === "pending" && scopeMatches(request)))
 		fail("invalid", "requestPending", "myroam.tasks: another control request is pending for this scope");
+	if (
+		command.action === "start" &&
+		(run.live ||
+			run.resumable ||
+			working.goalPaused ||
+			working.tasks.some((task) => !task.archived && task.execution === "paused"))
+	)
+		fail("invalid", "executionStateInvalid", "Cannot start a running or paused goal");
 	if (taskId !== null) {
 		const task = findTask(working, taskId);
 		if (task.archived) fail("invalid", "taskArchived", `myroam.tasks: task ${task.id} is archived`);
@@ -571,10 +586,11 @@ function requestControl(working: TaskTree, command: RequestControlCommand, run: 
 		const active = working.tasks.some(
 			(task) => !task.archived && task.stage === "in_progress" && task.execution === "normal",
 		);
-		if (!active) fail("invalid", "notActive", "myroam.tasks: no active task to pause");
-	} else {
+		if (!active && !run.live) fail("invalid", "notActive", "myroam.tasks: no active task to pause");
+	} else if (command.action === "resume") {
 		const paused = working.tasks.some((task) => !task.archived && task.execution === "paused");
-		if (!paused) fail("invalid", "notPaused", "myroam.tasks: no paused task to resume");
+		if (!paused && !working.goalPaused && !run.resumable)
+			fail("invalid", "notPaused", "myroam.tasks: no paused task to resume");
 	}
 	const id = run.newId("request") as RequestId;
 	working.controlRequests.push({
@@ -582,10 +598,24 @@ function requestControl(working: TaskTree, command: RequestControlCommand, run: 
 		action: command.action,
 		scope: command.task === undefined ? {} : { task: command.task },
 		status: "pending",
+		...(run.person === undefined ? {} : { person: run.person }),
 		requestedBy: run.actor,
 		requestedAt: run.now,
 	});
 	addEvent(working, { kind: "request", task: command.task, request: id, text: command.action }, run);
+	if (mode && run.idleMode)
+		decideControl(
+			working,
+			{
+				kind: "decide-control",
+				commandId: run.commandId,
+				tree: working.id,
+				expectedRevision: working.revision,
+				request: id,
+				decision: "acknowledge",
+			},
+			{ ...run, actor: { kind: "plugin", name: "myroam.tasks" } },
+		);
 	return { kind: "requested", request: id };
 }
 
@@ -608,7 +638,11 @@ function decideControl(working: TaskTree, command: DecideControlCommand, run: Ru
 		addEvent(working, { kind: "reject", task: request.scope.task, request: request.id, text: request.action }, run);
 		return { kind: "decided", request: request.id, status: "rejected" };
 	}
-	const affected = affectedTasks(working, request);
+	const affected = affectedTasks(working, request, run);
+	if (request.scope.task === undefined) {
+		if (request.action === "auto-on" || request.action === "auto-off") working.auto = request.action === "auto-on";
+		else working.goalPaused = request.action === "pause";
+	}
 	for (const task of affected) {
 		task.execution = request.action === "pause" ? "paused" : "normal";
 		task.updatedAt = run.now;
@@ -622,7 +656,7 @@ function decideControl(working: TaskTree, command: DecideControlCommand, run: Ru
 }
 
 /** The tasks a pending request applies to, checked now; a state that no longer fits is refused (the agent rejects). */
-function affectedTasks(working: TaskTree, request: ControlRequestRow): Task[] {
+function affectedTasks(working: TaskTree, request: ControlRequestRow, run: Run): Task[] {
 	const taskId = request.scope.task;
 	if (taskId !== undefined) {
 		const task = working.tasks.find((candidate) => candidate.id === taskId);
@@ -638,14 +672,16 @@ function affectedTasks(working: TaskTree, request: ControlRequestRow): Task[] {
 		}
 		return [task];
 	}
+	if (request.action !== "pause" && request.action !== "resume") return [];
 	if (request.action === "pause") {
 		const tasks = working.tasks.filter(
 			(task) => !task.archived && task.stage === "in_progress" && task.execution === "normal",
 		);
-		if (tasks.length === 0) fail("invalid", "notActive", "myroam.tasks: no active task to pause");
+		if (tasks.length === 0 && !run.live) fail("invalid", "notActive", "myroam.tasks: no active task to pause");
 		return tasks;
 	}
 	const tasks = working.tasks.filter((task) => !task.archived && task.execution === "paused");
-	if (tasks.length === 0) fail("invalid", "notPaused", "myroam.tasks: no paused task to resume");
+	if (tasks.length === 0 && !working.goalPaused && !run.resumable)
+		fail("invalid", "notPaused", "myroam.tasks: no paused task to resume");
 	return tasks;
 }
