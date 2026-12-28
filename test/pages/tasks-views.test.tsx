@@ -69,28 +69,45 @@ it("shows the goal control as one icon toggle before the progress bar", async ()
 	assert.equal(pending.textContent?.trim(), "");
 });
 
-it("keeps the normal action glyph while a request is in flight without a pending control request", async () => {
+it("keeps the normal action glyph and appearance while a request is in flight without a pending control request", async () => {
 	const page = await componentPage({
 		facets: [{ name: "tasks", facet: tasksWeb }],
 		builtIns: ["things", "transcript", "preferences"],
 	});
+	let requests = 0;
 	const render = (busy: boolean) =>
-		page.render(<PlanControl action="pause" pending={undefined} busy={busy} onRequest={() => {}} />);
+		page.render(
+			<div data-test-busy={busy ? "true" : "false"}>
+				<PlanControl
+					action="pause"
+					pending={undefined}
+					busy={busy}
+					onRequest={() => {
+						requests++;
+					}}
+				/>
+			</div>,
+		);
 	render(false);
 	const idle = await page.screen.findByRole<HTMLButtonElement>("button", { name: "Pause goal" });
 	const actionGlyph = idle.querySelector("svg path")?.getAttribute("d");
+	const idleOpacity = getComputedStyle(idle).opacity;
 	assert.ok(actionGlyph);
 	render(true);
-	await waitFor(() =>
-		assert.equal(page.screen.getByRole<HTMLButtonElement>("button", { name: "Pause goal" }).disabled, true),
-	);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(document.querySelector("[data-test-busy]")?.getAttribute("data-test-busy"), "true");
 	const busy = page.screen.getByRole<HTMLButtonElement>("button", { name: "Pause goal" });
+	assert.equal(busy.disabled, false);
 	assert.equal(
 		busy.querySelector("svg path")?.getAttribute("d"),
 		actionGlyph,
-		"busy without a pending request must keep the Pause glyph",
+		"in-flight request must keep the Pause glyph",
 	);
 	assert.equal(busy.getAttribute("data-pending"), null);
+	assert.equal(busy.getAttribute("data-disabled"), null);
+	assert.equal(getComputedStyle(busy).opacity, idleOpacity, "in-flight request must not dim the action");
+	await page.user.click(busy);
+	assert.equal(requests, 0, "in-flight request must still ignore repeated clicks");
 });
 
 it("shows goal titles from legacy plan and plans answers", async () => {

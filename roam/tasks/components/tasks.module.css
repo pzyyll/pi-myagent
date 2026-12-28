@@ -150,17 +150,21 @@
 	color: var(--semantic-color-text-on-secondary-fill-warning);
 }
 
+.planToggle[aria-disabled="true"] {
+	cursor: default;
+}
+
 .planToggle[data-pending="true"] {
 	cursor: default;
 	opacity: 1;
 	color: var(--semantic-color-text-secondary);
 }
 
-.planToggle:hover:not(:disabled) {
+.planToggle:hover:not([aria-disabled="true"]) {
 	background: color-mix(in oklch, currentColor 15%, transparent);
 }
 
-.planToggle:active:not(:disabled) {
+.planToggle:active:not([aria-disabled="true"]) {
 	background: color-mix(in oklch, currentColor 20%, transparent);
 }
 

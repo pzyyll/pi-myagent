@@ -80,7 +80,8 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 	const pending = tree.controlRequests.find(
 		(request) => request.status === "pending" && request.scope.task === undefined,
 	)?.action;
-	const disabled = action.pending || pending !== undefined;
+	const pendingRequest = pending !== undefined;
+	const disabled = action.pending || pendingRequest;
 	const paused =
 		tree.goalPaused ||
 		(exec !== undefined && RESUMABLE_EXECUTION_PHASES.has(exec.phase)) ||
@@ -112,9 +113,11 @@ export function useGoalControl({ plain, snapshot, activeView }: GoalControlProps
 	const auto = (
 		<label className={styles.goalControl} data-tasks-goal-auto="">
 			<Switch.Root
+				aria-busy={action.pending || undefined}
+				aria-disabled={disabled || undefined}
 				aria-label={t("goalAuto")}
 				checked={automatic}
-				disabled={disabled}
+				disabled={pendingRequest}
 				onCheckedChange={(checked) => run(checked ? "auto-on" : "auto-off")}
 			>
 				<Switch.Thumb />

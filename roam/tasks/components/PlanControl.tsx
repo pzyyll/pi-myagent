@@ -45,18 +45,20 @@ export type PlanControlProps = {
 export function PlanControl({ action, pending, busy, onRequest }: PlanControlProps) {
 	const { t } = useMessages(messages);
 	const pendingRequest = pending !== undefined;
-	const disabled = busy || pendingRequest;
+	const blocked = busy || pendingRequest;
 	const label =
 		pending !== undefined
 			? t(pendingLabels[pending])
 			: t(action === "start" ? "startPlan" : action === "pause" ? "pausePlan" : "resumePlan");
 	const hint =
-		disabled || action === "start"
+		blocked || action === "start"
 			? label
 			: `${label} · ${t(action === "pause" ? "pausePlanHint" : "resumePlanHint")}`;
 	const glyph = pendingRequest ? "pending" : action === "pause" ? "pause" : "resume";
 	return (
 		<IconButton
+			aria-busy={busy || undefined}
+			aria-disabled={blocked || undefined}
 			aria-label={label}
 			className={styles.planToggle}
 			data-action={action}
@@ -64,10 +66,10 @@ export function PlanControl({ action, pending, busy, onRequest }: PlanControlPro
 			data-pending={pendingRequest ? "true" : undefined}
 			data-tasks-plan-control=""
 			density="compact"
-			disabled={disabled}
+			disabled={pendingRequest}
 			hierarchy="tertiary"
 			onClick={() => {
-				if (!disabled) onRequest(action);
+				if (!blocked) onRequest(action);
 			}}
 			title={hint}
 			type="button"
