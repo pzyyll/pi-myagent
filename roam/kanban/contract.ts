@@ -202,7 +202,6 @@ export const ProjectBinding = obj({
 	bindingGen: opt(int({ min: 0 })),
 	authorizedBy: opt(str({ max: 120 })),
 	authorizedAt: opt(EpochMsSchema),
-	toolIsolationVerified: opt(bool()),
 	maxConcurrent: int({ min: 1, max: 10 }),
 });
 export type ProjectBinding = Static<typeof ProjectBinding>;
@@ -296,6 +295,17 @@ export const DeletedTombstone = obj({
 });
 export type DeletedTombstone = Static<typeof DeletedTombstone>;
 
+export const AutonomousAction = oneOf(
+	"prioritize",
+	"return",
+	"followup_blocked",
+	"accept",
+	"archive_duplicate",
+	"dispatch",
+	"request_approval",
+);
+export type AutonomousAction = Static<typeof AutonomousAction>;
+
 export const BoardConfig = obj({
 	runMode: RunMode,
 	paused: bool(),
@@ -304,6 +314,7 @@ export const BoardConfig = obj({
 	dailyBudgetExhausted: bool(),
 	modelUnavailableReason: opt(str({ max: 300 })),
 	approverPersonId: opt(str({ max: 120 })),
+	allowedAutoActions: opt(arr(AutonomousAction)),
 });
 export type BoardConfig = Static<typeof BoardConfig>;
 
@@ -510,6 +521,7 @@ export const ConfigPatchInput = obj({
 	autoArchiveDays: opt(int({ min: 0, max: 365 })),
 	orchestratorSessionId: opt(union([SessionIdSchema, nul()])),
 	approverPersonId: opt(union([str({ min: 1, max: 120 }), nul()])),
+	allowedAutoActions: opt(arr(AutonomousAction)),
 });
 export const BindingInput = obj({
 	projectId: str({ min: 1, max: 120 }),
@@ -519,7 +531,6 @@ export const BindingInput = obj({
 	sessionId: SessionIdSchema,
 	readOnly: opt(bool()),
 	authorized: opt(bool()),
-	toolIsolationVerified: opt(bool()),
 	maxConcurrent: opt(int({ min: 1, max: 10 })),
 });
 export const BindGoalInput = obj({
@@ -543,11 +554,13 @@ export const RequestApprovalInput = obj({
 });
 export const WorkerEvidenceInput = obj({
 	cardId: str({ min: 1, max: 120 }),
+	dispatchId: str({ min: 1, max: 160 }),
 	label: str({ min: 1, max: 500 }),
 	sourceVersion: opt(str({ max: 120 })),
 });
 export const WorkerBlockerInput = obj({
 	cardId: str({ min: 1, max: 120 }),
+	dispatchId: str({ min: 1, max: 160 }),
 	reason: str({ min: 1, max: 300 }),
 });
 export const OrchestratorCommandInput = union([

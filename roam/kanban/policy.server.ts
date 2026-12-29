@@ -1,7 +1,7 @@
 // Authorization and concurrency policy: resolves dispatch targets strictly from server-side project bindings
 // (never trusting model-supplied session IDs), checks pause state, archived state, authorization, and per-project caps.
 
-import { type BoardState, type KanbanCard, type ProjectBinding, type RunMode } from "./contract.ts";
+import type { AutonomousAction, BoardState, KanbanCard, ProjectBinding, RunMode } from "./contract.ts";
 import { failDomain, requireCard } from "./store.server.ts";
 
 export type OrchestratorActionKind =
@@ -14,14 +14,22 @@ export type OrchestratorActionKind =
 	| "dispatch"
 	| "request_approval";
 
-/** Enforces the three run modes (`manual`, `suggest`, `limited`) strictly for AI/Orchestrator actions. */
-export function assertRunModeAllows(runMode: RunMode, action: OrchestratorActionKind): void {
+/** Enforces the three modes strictly for AI actions. Limited mode needs an explicit per-action grant; read/list and
+ * suggestion notes stay available, while deletion and clearing Tasks sign-off are never autonomous actions. */
+export function assertRunModeAllows(
+	runMode: RunMode,
+	action: OrchestratorActionKind,
+	allowed: readonly AutonomousAction[] = [],
+): void {
 	if (runMode === "manual") {
 		failDomain("paused", "Orchestrator actions are disabled in manual mode");
 	}
+	if (action === "list_cards" || action === "followup_blocked") return;
 	if (runMode === "suggest") {
-		if (action === "list_cards" || action === "followup_blocked") return;
 		failDomain("forbidden", `Run mode 'suggest' forbids '${action}'; only reading and suggestion notes are allowed`);
+	}
+	if (!(allowed as readonly string[]).includes(action)) {
+		failDomain("forbidden", `Run mode 'limited' forbids '${action}' without an explicit administrator grant`);
 	}
 }
 
@@ -57,8 +65,8 @@ export function resolveDispatchTarget(
 	if (binding.readOnly) {
 		failDomain("forbidden", "Read-only binding cannot enforce tool restrictions for dispatch");
 	}
-	if (options.autoDispatch && card.source === "event_center" && !binding.toolIsolationVerified) {
-		failDomain("forbidden", "Worker lacks verified tool isolation for external event dispatch");
+	if (options.autoDispatch && card.source === "event_center") {
+		failDomain("forbidden", "External event auto-dispatch is disabled until Worker tool isolation can be verified");
 	}
 	const active = activeCardCountForProject(state, card.projectId, card.id);
 	if (active >= binding.maxConcurrent) failDomain("projectBusy");

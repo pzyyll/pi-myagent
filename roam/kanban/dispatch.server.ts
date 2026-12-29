@@ -157,8 +157,8 @@ export async function runDispatchAttempt(
 								  binding.bindingGen !== existing.bindingGen ||
 								  binding.authorizedBy !== existing.authorizedBy
 								? "Binding revoked or changed"
-								: existing.auto === true && card.source === "event_center" && !binding.toolIsolationVerified
-									? "Worker lacks verified tool isolation for external event dispatch"
+								: existing.auto === true && card.source === "event_center"
+									? "External event auto-dispatch is disabled until Worker tool isolation can be verified"
 									: card.activeDispatchId !== existing.dispatchId
 										? "Superseded by newer dispatch"
 										: card.projectId !== existing.projectId || card.version !== existing.cardVersion

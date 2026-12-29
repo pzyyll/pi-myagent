@@ -290,9 +290,11 @@ it("renders KanbanSettingsSurface with Pi Roam base-kit rows and binding editor"
 		facets: [{ name: "kanban", facet: kanbanWeb }],
 		builtIns: ["things", "coding", "transcript", "preferences"],
 	});
+	const board = sampleBoard();
+	board.config = { ...board.config, runMode: "limited", allowedAutoActions: ["prioritize"] };
 	page.render(
 		<KanbanSettingsSurface
-			board={sampleBoard()}
+			board={board}
 			onRemoveBinding={async () => {}}
 			onUpdateConfig={async () => {}}
 			onUpsertBinding={async () => {}}
@@ -301,4 +303,6 @@ it("renders KanbanSettingsSurface with Pi Roam base-kit rows and binding editor"
 	await page.screen.findByText("Board settings");
 	await page.screen.findByText("Authorized project bindings");
 	assert.ok(document.querySelector("[data-kanban-add-binding]") !== null);
+	assert.ok(document.querySelector("[data-kanban-auto-prioritize]") !== null);
+	assert.ok(document.querySelector("[data-kanban-auto-dispatch]") !== null);
 });

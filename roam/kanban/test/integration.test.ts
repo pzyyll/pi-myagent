@@ -574,7 +574,7 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 
 		// Switching to limited mode permits prioritize; downgrading back to manual denies listCards again.
 		await withBoard(inst.owner, async (ctx, b) => {
-			await b.updateConfig!({ runMode: "limited" } as never, ctx as never);
+			await b.updateConfig!({ runMode: "limited", allowedAutoActions: ["prioritize"] } as never, ctx as never);
 		});
 		await inst.server.host.root(
 			async (ctx) => {
@@ -728,6 +728,42 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			}
 		}, context);
 
+		// Even in limited mode, the Orchestrator cannot accept a Goal waiting for human sign-off.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!(
+				{
+					orchestratorSessionId: sessionOrch,
+					runMode: "limited",
+					allowedAutoActions: ["accept", "dispatch"],
+				} as never,
+				ctx as never,
+			);
+		});
+		const liveBeforeAiAccept = await withBoard(inst.owner, async (_ctx, b) => b.board.value.cards[card.id]!);
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					await assert.rejects(
+						() =>
+							bridge.orchestratorAction(
+								{ kind: "accept", cardId: card.id, expectedVersion: liveBeforeAiAccept.version },
+								ctx,
+							),
+						/Tasks human sign-off.*pending/,
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+		assert.equal(
+			(await withBoard(inst.owner, async (_ctx, b) => b.board.value.cards[card.id]!)).stage,
+			"in_progress",
+		);
+
 		// Direct acceptCard and moveCard to Done must also refuse while live Tasks Goal has pending sign-off.
 		await assert.rejects(() =>
 			withBoard(inst.owner, async (ctx, b) => {
@@ -833,10 +869,40 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			{ name: "OtherEditorR02", in: [inst.store.pi], role: "editor" },
 			context,
 		);
+		const adminR02 = await person(inst.server, { name: "AdminR02", in: [inst.store.pi], role: "admin" }, context);
+		for (const patch of [
+			{ approverPersonId: otherEditor.person },
+			{ runMode: "limited" },
+			{ orchestratorSessionId: sessionOrch },
+			{ approverPersonId: null },
+			{ allowedAutoActions: ["accept" as const] },
+		] as const) {
+			await assert.rejects(() => withBoard(otherEditor, (ctx, b) => b.updateConfig!(patch as never, ctx as never)));
+		}
+		// A workspace administrator can appoint governance, not only the machine owner.
+		const appointed = await withBoard(adminR02, (ctx, b) =>
+			b.updateConfig!(
+				{ approverPersonId: otherEditor.person, runMode: "limited", allowedAutoActions: ["prioritize"] } as never,
+				ctx as never,
+			),
+		);
+		assert.equal((appointed as { readonly approverPersonId?: string }).approverPersonId, otherEditor.person);
+		assert.equal((appointed as { readonly runMode?: string }).runMode, "limited");
+		assert.deepEqual((appointed as { readonly allowedAutoActions?: string[] }).allowedAutoActions, ["prioritize"]);
+		// Ordinary settings remain available to editors; the owner resets governance before the routing scenario.
+		const editorPaused = await withBoard(otherEditor, (ctx, b) =>
+			b.updateConfig!({ paused: false } as never, ctx as never),
+		);
+		assert.equal((editorPaused as { readonly paused?: boolean }).paused, false);
 
 		const card = await withBoard(inst.owner, async (ctx, b) => {
 			await b.updateConfig!(
-				{ orchestratorSessionId: sessionOrch, runMode: "limited", approverPersonId: null } as never,
+				{
+					orchestratorSessionId: sessionOrch,
+					runMode: "limited",
+					approverPersonId: null,
+					allowedAutoActions: ["request_approval"],
+				} as never,
 				ctx as never,
 			);
 			await b.upsertBinding!(
@@ -1070,7 +1136,7 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 		assert.equal(dupReconcile.approvalsConsumed, 0);
 	});
 
-	it("R03: enforces readOnly refusal, toolIsolationVerified for external auto-dispatch, original authorizer send tick, and cancels on revocation before retry", async () => {
+	it("R03: refuses readOnly and external auto-dispatch without trusting caller claims, rechecks the authorizer, and cancels on revocation", async () => {
 		const sessionR03 = await inst.makeSession("Worker R03");
 		const cardRO = await withBoard(inst.owner, async (ctx, b) => {
 			await b.upsertBinding!(
@@ -1097,10 +1163,31 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			),
 		);
 
-		// External event_center card cannot be auto-dispatched by Orchestrator to a Worker without verified tool isolation.
+		// A caller cannot certify tool isolation through the public binding contract.
+		await assert.rejects(() =>
+			withBoard(inst.owner, (ctx, b) =>
+				b.upsertBinding!(
+					{
+						projectId: "proj-r03-forged",
+						label: "Forged isolation",
+						sessionId: sessionR03,
+						toolIsolationVerified: true,
+					} as never,
+					ctx as never,
+				),
+			),
+		);
+		// External event_center cards cannot be auto-dispatched to a Worker until isolation can be verified.
 		const sessionExt = await inst.makeSession("Worker R03 Ext");
 		await withBoard(inst.owner, async (ctx, b) => {
-			await b.updateConfig!({ orchestratorSessionId: sessionOrch, runMode: "limited" } as never, ctx as never);
+			await b.updateConfig!(
+				{
+					orchestratorSessionId: sessionOrch,
+					runMode: "limited",
+					allowedAutoActions: ["dispatch"],
+				} as never,
+				ctx as never,
+			);
 			await b.upsertBinding!(
 				{
 					projectId: "proj-r03-ext",
@@ -1209,6 +1296,7 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			context,
 		);
 
+		let r04DispatchId = "";
 		const card = await withBoard(inst.owner, async (ctx, b) => {
 			await b.upsertBinding!(
 				{
@@ -1225,7 +1313,11 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 				{ title: "R04 Secret Evidence Card", projectId: "proj-r04" } as never,
 				ctx as never,
 			)) as KanbanCard;
-			await b.dispatchCard!({ cardId: created.id, expectedVersion: created.version } as never, ctx as never);
+			const dispatched = (await b.dispatchCard!(
+				{ cardId: created.id, expectedVersion: created.version } as never,
+				ctx as never,
+			)) as { readonly dispatchId: string };
+			r04DispatchId = dispatched.dispatchId;
 			return created;
 		});
 
@@ -1233,7 +1325,10 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			async (ctx) => {
 				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionR04 });
 				try {
-					await bridge.reportEvidence({ cardId: card.id, label: "SECRET_TOKEN_EVIDENCE_R04" }, ctx);
+					await bridge.reportEvidence(
+						{ cardId: card.id, dispatchId: r04DispatchId, label: "SECRET_TOKEN_EVIDENCE_R04" },
+						ctx,
+					);
 				} finally {
 					bridge.release();
 				}
@@ -1415,14 +1510,75 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 		assert.equal(afterRebind.bindings["proj-r09"]?.bindingGen, 3);
 		assert.notEqual(afterRebind.cards[card.id]?.binding?.status, "active");
 
-		// Old Worker A9 MUST be rejected on reportEvidence, reportBlocker, and bindGoal with old dsp1.
+		// Re-dispatch back to the same Worker A9. The old dispatch token must remain invalid in the new generation.
+		const reboundCard = afterRebind.cards[card.id]!;
+		const dsp2 = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.dispatchCard!(
+				{ cardId: card.id, expectedVersion: reboundCard.version } as never,
+				ctx as never,
+			)) as { readonly dispatchId: string; readonly sessionId: SessionId };
+		});
+		assert.equal(dsp2.sessionId, sessionA9);
+		assert.notEqual(dsp2.dispatchId, dsp1.dispatchId);
 		await inst.server.host.root(
 			async (ctx) => {
 				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionA9 });
 				try {
-					await assert.rejects(() => bridge.reportEvidence({ cardId: card.id, label: "stale-from-old-A9" }, ctx));
 					await assert.rejects(() =>
-						bridge.reportBlocker({ cardId: card.id, reason: "stale-blocker-from-old-A9" }, ctx),
+						bridge.reportEvidence(
+							{ cardId: card.id, dispatchId: dsp1.dispatchId, label: "stale-before-new-bind" },
+							ctx,
+						),
+					);
+					await assert.rejects(() =>
+						bridge.bindGoal({ cardId: card.id, goalId: goalA9, dispatchId: dsp1.dispatchId }, ctx),
+					);
+					const boundAgain = await bridge.bindGoal(
+						{ cardId: card.id, goalId: goalA9, dispatchId: dsp2.dispatchId },
+						ctx,
+					);
+					assert.equal((boundAgain as { readonly card: KanbanCard }).card.binding?.dispatchId, dsp2.dispatchId);
+					await assert.rejects(() =>
+						bridge.reportEvidence(
+							{ cardId: card.id, dispatchId: dsp1.dispatchId, label: "stale-after-new-bind" },
+							ctx,
+						),
+					);
+					await assert.rejects(() =>
+						bridge.reportBlocker(
+							{ cardId: card.id, dispatchId: dsp1.dispatchId, reason: "stale-blocker-after-new-bind" },
+							ctx,
+						),
+					);
+					const fresh = (await bridge.reportEvidence(
+						{ cardId: card.id, dispatchId: dsp2.dispatchId, label: "fresh-from-A9" },
+						ctx,
+					)) as KanbanCard;
+					assert.equal(fresh.evidence[0]?.label, "fresh-from-A9");
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionA9 } },
+		);
+
+		// The first dispatch token stays invalid even after A9 binds the new dispatch to the same Goal.
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionA9 });
+				try {
+					await assert.rejects(() =>
+						bridge.reportEvidence(
+							{ cardId: card.id, dispatchId: dsp1.dispatchId, label: "stale-from-old-A9" },
+							ctx,
+						),
+					);
+					await assert.rejects(() =>
+						bridge.reportBlocker(
+							{ cardId: card.id, dispatchId: dsp1.dispatchId, reason: "stale-blocker-from-old-A9" },
+							ctx,
+						),
 					);
 					await assert.rejects(() =>
 						bridge.bindGoal({ cardId: card.id, goalId: goalA9, dispatchId: dsp1.dispatchId }, ctx),

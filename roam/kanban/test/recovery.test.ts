@@ -232,7 +232,12 @@ describe("M6 recovery and auto-archive scheduler", () => {
 		);
 		const blk = applyWorkerReportBlocker(
 			b.state,
-			{ cardId: ing.cardId!, callerSessionId: sA, reason: "Needs secret" },
+			{
+				cardId: ing.cardId!,
+				dispatchId: q.dispatch.dispatchId,
+				callerSessionId: sA,
+				reason: "Needs secret",
+			},
 			meta(140),
 		);
 		const vBlk = blk.state.lease?.wakeVersion ?? 0;
@@ -240,7 +245,12 @@ describe("M6 recovery and auto-archive scheduler", () => {
 
 		const evi = applyWorkerSubmitEvidence(
 			blk.state,
-			{ cardId: ing.cardId!, callerSessionId: sA, label: "log.txt" },
+			{
+				cardId: ing.cardId!,
+				dispatchId: q.dispatch.dispatchId,
+				callerSessionId: sA,
+				label: "log.txt",
+			},
 			meta(150),
 		);
 		const vEvi = evi.state.lease?.wakeVersion ?? 0;

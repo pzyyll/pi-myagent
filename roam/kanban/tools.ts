@@ -55,7 +55,7 @@ export function runOrchestratorAction(
 	}
 	if (meta.actorKind === "worker") failDomain("workerForbidden");
 	if (meta.actorKind === "ai" || meta.actorKind === undefined) {
-		assertRunModeAllows(state.config.runMode, action.kind);
+		assertRunModeAllows(state.config.runMode, action.kind, state.config.allowedAutoActions);
 	}
 	if (action.kind === "accept") {
 		const res = applyAcceptCard(
@@ -131,17 +131,43 @@ export function runOrchestratorAction(
 	};
 }
 
-function assertWorkerOwnsCard(state: BoardState, card: KanbanCard, callerSessionId: SessionId): void {
+function assertWorkerOwnsCard(
+	state: BoardState,
+	card: KanbanCard,
+	callerSessionId: SessionId,
+	dispatchId: string,
+): void {
+	if (card.activeDispatchId === undefined || card.activeDispatchId !== dispatchId) {
+		failDomain("workerForbidden", "Worker report does not match the active dispatch");
+	}
 	const projectBinding = card.projectId ? state.bindings[card.projectId] : undefined;
-	if (projectBinding === undefined || !projectBinding.authorized || projectBinding.sessionId !== callerSessionId) {
+	if (
+		projectBinding === undefined ||
+		!projectBinding.authorized ||
+		projectBinding.sessionId !== callerSessionId ||
+		projectBinding.bindingGen === undefined
+	) {
 		failDomain("workerForbidden", "Worker session is not the active authorized binding for this card");
+	}
+	const dispatch = state.dispatches[dispatchId];
+	if (
+		dispatch === undefined ||
+		dispatch.cardId !== card.id ||
+		dispatch.projectId !== projectBinding.projectId ||
+		dispatch.sessionId !== callerSessionId ||
+		dispatch.bindingGen !== projectBinding.bindingGen ||
+		dispatch.status === "cancelled" ||
+		dispatch.status === "escalated"
+	) {
+		failDomain("workerForbidden", "Worker report does not match an active authorized dispatch");
 	}
 	if (card.binding !== undefined) {
 		if (
 			card.binding.status !== "active" ||
 			card.binding.sessionId !== callerSessionId ||
+			card.binding.dispatchId !== dispatchId ||
 			card.activeDispatchId !== card.binding.dispatchId ||
-			(card.binding.bindingGen !== undefined && card.binding.bindingGen !== projectBinding.bindingGen)
+			card.binding.bindingGen !== projectBinding.bindingGen
 		) {
 			failDomain("workerForbidden", "Card binding is detached or belongs to an older generation");
 		}
@@ -161,6 +187,7 @@ export function applyWorkerSubmitEvidence(
 	state: BoardState,
 	input: {
 		readonly cardId: string;
+		readonly dispatchId: string;
 		readonly callerSessionId: SessionId;
 		readonly label: string;
 		readonly sourceVersion?: string;
@@ -169,7 +196,7 @@ export function applyWorkerSubmitEvidence(
 ): { readonly state: BoardState; readonly card: KanbanCard } {
 	const card = requireCard(state, input.cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
-	assertWorkerOwnsCard(state, card, input.callerSessionId);
+	assertWorkerOwnsCard(state, card, input.callerSessionId, input.dispatchId);
 	const label = input.label.trim().slice(0, 500);
 	if (!label) failDomain("evidenceRequired");
 	const item = {
@@ -198,12 +225,17 @@ export function applyWorkerSubmitEvidence(
 /** Records a blocker reported by the card's bound Worker session. */
 export function applyWorkerReportBlocker(
 	state: BoardState,
-	input: { readonly cardId: string; readonly callerSessionId: SessionId; readonly reason: string },
+	input: {
+		readonly cardId: string;
+		readonly dispatchId: string;
+		readonly callerSessionId: SessionId;
+		readonly reason: string;
+	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly card: KanbanCard } {
 	const card = requireCard(state, input.cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
-	assertWorkerOwnsCard(state, card, input.callerSessionId);
+	assertWorkerOwnsCard(state, card, input.callerSessionId, input.dispatchId);
 	const reason = input.reason.trim().slice(0, 300);
 	const updated = addActivity(
 		{

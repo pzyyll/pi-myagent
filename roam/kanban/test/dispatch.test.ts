@@ -11,6 +11,7 @@ import {
 	applyUpdateConfig,
 	applyUpsertBinding,
 	KanbanDomainError,
+	migrateKanbanBoard,
 } from "../store.server.ts";
 import { resolveDispatchTarget } from "../policy.server.ts";
 import { applyQueueDispatch, runDispatchAttempt } from "../dispatch.server.ts";
@@ -125,5 +126,83 @@ describe("M3c policy and background dispatch", () => {
 		assert.ok(queued.dispatch.prompt.includes("[Untrusted Task Content"));
 		assert.ok(!header.includes("fake-id"));
 		assert.ok(!header.includes("fake-dsp"));
+	});
+
+	it("R03: refuses external-event autonomous dispatch even with a legacy self-declared isolation flag", async () => {
+		const meta = makeMeta();
+		const sA = "sess-a" as SessionId;
+		const base = applyUpsertBinding(
+			emptyBoardState(),
+			{ projectId: "p-a", label: "A", sessionId: sA, toolIsolationVerified: true } as never,
+			meta(100),
+		).state;
+		const created = applyCreateCard(base, { title: "External issue", projectId: "p-a" }, meta(110));
+		// Simulate an old persisted binding claiming isolation; current code must not trust that field.
+		const legacy = {
+			...created.state,
+			cards: {
+				...created.state.cards,
+				[created.card.id]: { ...created.card, source: "event_center" as const },
+			},
+			bindings: {
+				...created.state.bindings,
+				"p-a": { ...created.state.bindings["p-a"]!, toolIsolationVerified: true } as never,
+			},
+		};
+		assert.throws(
+			() => resolveDispatchTarget(legacy, created.card.id, { autoDispatch: true }),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+		);
+		assert.throws(
+			() =>
+				applyQueueDispatch(legacy, { cardId: created.card.id, expectedVersion: 1, autoDispatch: true }, meta(120)),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+		);
+
+		// An already queued autonomous dispatch from an older version is cancelled before sending.
+		const queued = applyQueueDispatch(
+			created.state,
+			{ cardId: created.card.id, expectedVersion: 1, autoDispatch: true },
+			meta(121),
+		);
+		const oldPending = {
+			...queued.state,
+			cards: {
+				...queued.state.cards,
+				[created.card.id]: { ...queued.state.cards[created.card.id]!, source: "event_center" as const },
+			},
+		};
+		let sentCount = 0;
+		const cancelled = await runDispatchAttempt(
+			oldPending,
+			queued.dispatch.dispatchId,
+			async () => {
+				sentCount++;
+			},
+			meta(122),
+		);
+		assert.equal(cancelled.dispatch.status, "cancelled");
+		assert.equal(sentCount, 0);
+	});
+
+	it("migrates board documents from v1 and strips legacy isolation claims without granting autonomy", () => {
+		const meta = makeMeta();
+		const state = applyUpsertBinding(
+			emptyBoardState(),
+			{ projectId: "p-a", label: "A", sessionId: "sess-a" as SessionId },
+			meta(100),
+		).state;
+		const legacy = {
+			...state,
+			bindings: {
+				...state.bindings,
+				"p-a": { ...state.bindings["p-a"]!, toolIsolationVerified: true } as never,
+			},
+		};
+		const migrated = migrateKanbanBoard(legacy, 1);
+		assert.equal("toolIsolationVerified" in migrated.bindings["p-a"]!, false);
+		assert.equal(migrated.config.allowedAutoActions, undefined);
+		assert.equal(migrated.bindings["p-a"]?.bindingGen, state.bindings["p-a"]?.bindingGen);
+		assert.throws(() => migrateKanbanBoard(legacy, 0));
 	});
 });

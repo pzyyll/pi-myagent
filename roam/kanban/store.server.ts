@@ -2,6 +2,7 @@
 // across cards, tombstones, event dedup keys, dispatches, bindings, approvals, decisions and audit entries.
 
 import {
+	type AutonomousAction,
 	type BoardConfig,
 	type BoardState,
 	CARD_LIMITS,
@@ -18,12 +19,27 @@ import {
 import type { KanbanErrorKey } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 
+/** Version 2 adds explicit AI action grants and discards legacy self-declared tool-isolation flags. */
+export function migrateKanbanBoard(old: unknown, from: number): BoardState {
+	if (from !== 1) throw new Error(`myroam.kanban: unsupported board version ${from}`);
+	const previous = old as BoardState;
+	const bindings: Record<string, ProjectBinding> = {};
+	for (const [projectId, raw] of Object.entries(previous.bindings)) {
+		const { toolIsolationVerified: _legacyIgnored, ...binding } = raw as ProjectBinding & {
+			toolIsolationVerified?: boolean;
+		};
+		bindings[projectId] = binding;
+	}
+	return { ...previous, bindings };
+}
+
 /** Persisted single-document store providing atomic updates and restart recovery. */
 export const KanbanBoardDoc = kanbanPlugin.document("board", {
 	schema: BoardStateSchema,
-	version: 1,
+	version: 2,
 	persist: true,
 	initial: () => emptyBoardState(),
+	migrate: (old, from) => migrateKanbanBoard(old, from),
 	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 64,
 });
 
@@ -649,6 +665,7 @@ export function applyUpdateConfig(
 		readonly autoArchiveDays?: number;
 		readonly orchestratorSessionId?: BoardConfig["orchestratorSessionId"] | null;
 		readonly approverPersonId?: string | null;
+		readonly allowedAutoActions?: readonly AutonomousAction[];
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly config: BoardConfig } {
@@ -664,6 +681,9 @@ export function applyUpdateConfig(
 		delete (nextConfig as { orchestratorSessionId?: BoardConfig["orchestratorSessionId"] }).orchestratorSessionId;
 	} else if (patch.orchestratorSessionId !== undefined) {
 		nextConfig.orchestratorSessionId = patch.orchestratorSessionId;
+	}
+	if (patch.allowedAutoActions !== undefined) {
+		nextConfig.allowedAutoActions = [...new Set(patch.allowedAutoActions)];
 	}
 	if (patch.approverPersonId === null) {
 		delete (nextConfig as { approverPersonId?: string }).approverPersonId;
@@ -739,7 +759,6 @@ export function applyUpsertBinding(
 		readonly sessionId: ProjectBinding["sessionId"];
 		readonly readOnly?: boolean;
 		readonly authorized?: boolean;
-		readonly toolIsolationVerified?: boolean;
 		readonly maxConcurrent?: number;
 	},
 	meta: TransitionMeta,
@@ -758,7 +777,6 @@ export function applyUpsertBinding(
 		authorized,
 		bindingGen: nextGen,
 		...(authorized ? { authorizedBy: meta.actor, authorizedAt: meta.now as EpochMs } : {}),
-		toolIsolationVerified: input.toolIsolationVerified ?? false,
 		maxConcurrent: Math.max(1, Math.min(10, input.maxConcurrent ?? 1)),
 	};
 	let working: BoardState = {

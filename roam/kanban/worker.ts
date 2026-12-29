@@ -48,11 +48,16 @@ export type KanbanWorkerDeps = {
 			ctx: Context,
 		) => Promise<unknown>;
 		readonly reportEvidence: (
-			args: { readonly cardId: string; readonly label: string; readonly sourceVersion?: string },
+			args: {
+				readonly cardId: string;
+				readonly dispatchId: string;
+				readonly label: string;
+				readonly sourceVersion?: string;
+			},
 			ctx: Context,
 		) => Promise<unknown>;
 		readonly reportBlocker: (
-			args: { readonly cardId: string; readonly reason: string },
+			args: { readonly cardId: string; readonly dispatchId: string; readonly reason: string },
 			ctx: Context,
 		) => Promise<unknown>;
 		readonly listCards: (
@@ -109,9 +114,11 @@ export function createKanbanExtensions(deps: KanbanWorkerDeps): {
 			name: "kanban_report_evidence",
 			direct: true,
 			scope: "main",
-			description: "Attach verifiable execution evidence to a Kanban card bound to this session.",
+			description:
+				"Attach verifiable execution evidence to this session's active Kanban dispatch. Use the exact cardId and dispatchId from the trusted [Kanban Dispatch] header.",
 			parameters: obj({
 				cardId: str({ min: 1, max: 120 }),
+				dispatchId: str({ min: 1, max: 160 }),
 				label: str({ min: 1, max: 500 }),
 				sourceVersion: opt(str({ max: 120 })),
 			}),
@@ -121,9 +128,11 @@ export function createKanbanExtensions(deps: KanbanWorkerDeps): {
 			name: "kanban_report_blocker",
 			direct: true,
 			scope: "main",
-			description: "Report a blocker on a Kanban card bound to this session.",
+			description:
+				"Report a blocker on this session's active Kanban dispatch. Use the exact cardId and dispatchId from the trusted [Kanban Dispatch] header.",
 			parameters: obj({
 				cardId: str({ min: 1, max: 120 }),
+				dispatchId: str({ min: 1, max: 160 }),
 				reason: str({ min: 1, max: 300 }),
 			}),
 			execute: (args, api, ctx) => withBridge(api.conversationId, ctx, (b) => b.reportBlocker(args, ctx)),

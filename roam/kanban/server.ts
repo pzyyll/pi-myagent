@@ -32,6 +32,8 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerKey,
+	Gives,
+	OwnerAccess,
 	People,
 	ServerRuntime,
 	serveRequestTypes,
@@ -205,6 +207,34 @@ async function assertSessionBindingAccess(
 	}
 }
 
+/** Approval and automation policy belong to the Pi owner or an administrator of the board workspace. */
+async function assertGovernanceAdmin(ctx: Ctx<PiRoamPrincipal>, workspace: WorkspaceId): Promise<void> {
+	if (ctx.principal?.kind === "server") return;
+	if (ctx.principal?.kind !== "person") {
+		throw forbidden("Only an authorized administrator can change approval or orchestration governance");
+	}
+	const key = callerKey(ctx.principal);
+	const owner = await ctx.get(OwnerAccess, { callerKey: key });
+	let isOwner = false;
+	try {
+		isOwner = owner.owner.value === true;
+	} finally {
+		owner.release();
+	}
+	if (isOwner) return;
+	const gives = await ctx.get(Gives, { workspace, callerKey: key });
+	try {
+		const isAdmin = Object.values(gives.answers.value).some(
+			(answer) => answer.kind === "pi.things.workspace" && answer.ticks.includes("share"),
+		);
+		if (!isAdmin) {
+			throw forbidden("Only an authorized administrator can change approval or orchestration governance");
+		}
+	} finally {
+		gives.release();
+	}
+}
+
 async function verifyPersonExists(ctx: Ctx<PiRoamPrincipal>, personId: string): Promise<PersonId> {
 	const people = await ctx.get(People, {});
 	try {
@@ -362,8 +392,11 @@ async function evaluateDispatchGuard(
 	if (dispatch.auto === true && state.config.runMode !== "limited") {
 		return { kind: "cancel", reason: "Run mode downgraded; automatic dispatch refused" };
 	}
-	if (dispatch.auto === true && card?.source === "event_center" && !binding.toolIsolationVerified) {
-		return { kind: "cancel", reason: "Worker lacks verified tool isolation for external event dispatch" };
+	if (dispatch.auto === true && card?.source === "event_center") {
+		return {
+			kind: "cancel",
+			reason: "External event auto-dispatch is disabled until Worker tool isolation can be verified",
+		};
 	}
 	if (dispatch.authorizedBy.startsWith("person:")) {
 		const authorizerId = dispatch.authorizedBy.slice("person:".length) as PersonId;
@@ -987,7 +1020,7 @@ export default defineFacet((host, self) => {
 					const current = clonePlain(store.board.value as BoardState);
 					try {
 						assertOrchestrator(current, true);
-						assertRunModeAllows(current.config.runMode, args.kind);
+						assertRunModeAllows(current.config.runMode, args.kind, current.config.allowedAutoActions);
 					} catch (error) {
 						throw toChordError(error);
 					}
@@ -1021,7 +1054,7 @@ export default defineFacet((host, self) => {
 						const queued = await serialize(async () => {
 							const latest = clonePlain(store.board.value as BoardState);
 							assertOrchestrator(latest, true);
-							assertRunModeAllows(latest.config.runMode, "dispatch");
+							assertRunModeAllows(latest.config.runMode, "dispatch", latest.config.allowedAutoActions);
 							let res: ReturnType<typeof applyQueueDispatch>;
 							try {
 								res = applyQueueDispatch(
@@ -1059,11 +1092,19 @@ export default defineFacet((host, self) => {
 						};
 					}
 					return serialize(async () => {
+						if (args.kind === "accept") {
+							// Already inside the board mutation queue: re-read live Tasks and reject before any write.
+							await runtime.value.host.root(
+								(root) =>
+									assertLiveTasksReadyForDone(root, store, (work) => work(), args.cardId, orchestratorMeta()),
+								ctx,
+							);
+						}
 						const latest = clonePlain(store.board.value as BoardState);
 						let res: ReturnType<typeof runOrchestratorAction>;
 						try {
 							assertOrchestrator(latest, true);
-							assertRunModeAllows(latest.config.runMode, args.kind);
+							assertRunModeAllows(latest.config.runMode, args.kind, latest.config.allowedAutoActions);
 							res = runOrchestratorAction(latest, args, meta);
 						} catch (error) {
 							throw toChordError(error);
@@ -1342,6 +1383,14 @@ export default defineFacet((host, self) => {
 					return redactForCaller(ctx, card);
 				},
 				updateConfig: async (args, ctx) => {
+					if (
+						args.approverPersonId !== undefined ||
+						args.orchestratorSessionId !== undefined ||
+						args.runMode !== undefined ||
+						args.allowedAutoActions !== undefined
+					) {
+						await assertGovernanceAdmin(ctx, workspace);
+					}
 					if (args.orchestratorSessionId !== undefined && args.orchestratorSessionId !== null) {
 						await assertSessionBindingAccess(ctx, ctx.principal, args.orchestratorSessionId, false);
 					}

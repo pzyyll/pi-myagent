@@ -1,6 +1,6 @@
 // Settings face for `KanbanBoardKind`: uses exclusively Pi Roam base-kit settings rows (`RowHeading`, `RowList`,
 // `RowNote`, `InputRow`, `SwitchRow`, `PickRow`, `ActionRow`, `ValueRow`) per `roam/AGENTS.md`.
-// Supports configuring `runMode`, `paused`, `autoArchiveDays`, `orchestratorSessionId`, and full add/edit/revoke/
+// Supports configuring `runMode`, explicit autonomous action grants, `paused`, `autoArchiveDays`, governance IDs, and full add/edit/revoke/
 // authorize/remove management for project-to-Worker bindings.
 
 import { Stack } from "@earendil-works/elanor-react";
@@ -20,6 +20,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import {
+	type AutonomousAction,
 	type BoardState,
 	type KanbanBoardKind,
 	type ProjectBinding,
@@ -90,6 +91,7 @@ export type KanbanSettingsSurfaceProps = {
 		readonly autoArchiveDays?: number;
 		readonly orchestratorSessionId?: SessionId | null;
 		readonly approverPersonId?: string | null;
+		readonly allowedAutoActions?: AutonomousAction[];
 	}) => Promise<unknown>;
 	readonly onUpsertBinding?: (binding: {
 		readonly projectId: string;
@@ -137,6 +139,15 @@ export function KanbanSettingsSurface({
 		{ value: "suggest", label: t("modeSuggest") },
 		{ value: "limited", label: t("modeLimited") },
 	];
+	const autoActions: readonly { readonly value: AutonomousAction; readonly label: string }[] = [
+		{ value: "prioritize", label: t("autoPrioritize") },
+		{ value: "return", label: t("autoReturn") },
+		{ value: "dispatch", label: t("autoDispatch") },
+		{ value: "request_approval", label: t("autoRequestApproval") },
+		{ value: "accept", label: t("autoAccept") },
+		{ value: "archive_duplicate", label: t("autoArchiveDuplicate") },
+	];
+	const allowedAutoActions = board.config.allowedAutoActions ?? [];
 
 	const daysValue = daysDraft ?? String(board.config.autoArchiveDays);
 	const orchValue = orchDraft ?? board.config.orchestratorSessionId ?? "";
@@ -210,6 +221,30 @@ export function KanbanSettingsSurface({
 						presentation="dropdown"
 						value={board.config.runMode}
 					/>
+					{board.config.runMode === "limited"
+						? autoActions.map((option) => (
+								<SwitchRow
+									key={option.value}
+									checked={allowedAutoActions.includes(option.value)}
+									data={{ [`data-kanban-auto-${option.value}`]: "" }}
+									description={t("autoActionsHint")}
+									disabled={!canEdit || pending}
+									label={option.label}
+									onChange={
+										canEdit
+											? (checked) =>
+													void run(() =>
+														onUpdateConfig({
+															allowedAutoActions: checked
+																? [...allowedAutoActions, option.value]
+																: allowedAutoActions.filter((action) => action !== option.value),
+														}),
+													)
+											: undefined
+									}
+								/>
+							))
+						: null}
 					<SwitchRow
 						checked={board.config.paused}
 						data={{ "data-kanban-setting-paused": "" }}

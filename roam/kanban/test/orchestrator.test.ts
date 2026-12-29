@@ -1,5 +1,5 @@
-// M5: Orchestrator & Worker tool boundaries: orchestrator triages, dispatches, follows up blockers, accepts low-risk or
-// returns insufficient evidence; Workers cannot accept cards, modify other cards, clear requiresReview, or delete cards.
+// M5: Orchestrator & Worker tool boundaries: orchestrator triages, follows up blockers or returns insufficient evidence;
+// acceptance and archiving need a human decision. Workers report only against their active dispatch.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -67,24 +67,74 @@ describe("M5 orchestrator and worker boundaries", () => {
 		// Worker A can submit evidence and block reason on its own card.
 		const evi = applyWorkerSubmitEvidence(
 			bA.state,
-			{ cardId: cA.card.id, callerSessionId: sA, label: "tests passed" },
+			{
+				cardId: cA.card.id,
+				dispatchId: qA.dispatch.dispatchId,
+				callerSessionId: sA,
+				label: "tests passed",
+			},
 			meta(200),
 		);
 		assert.equal(evi.card.evidence.length, 1);
 
 		const blk = applyWorkerReportBlocker(
 			evi.state,
-			{ cardId: cA.card.id, callerSessionId: sA, reason: "Missing log" },
+			{
+				cardId: cA.card.id,
+				dispatchId: qA.dispatch.dispatchId,
+				callerSessionId: sA,
+				reason: "Missing log",
+			},
 			meta(210),
 		);
 		assert.equal(blk.card.flags.blockedReason, "Missing log");
+		assert.throws(
+			() =>
+				applyWorkerSubmitEvidence(
+					blk.state,
+					{ cardId: cA.card.id, dispatchId: "old-dispatch", callerSessionId: sA, label: "stale" },
+					meta(215),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "workerForbidden",
+		);
+		assert.throws(
+			() =>
+				applyWorkerReportBlocker(
+					blk.state,
+					{ cardId: cA.card.id, dispatchId: "old-dispatch", callerSessionId: sA, reason: "stale" },
+					meta(216),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "workerForbidden",
+		);
+
+		const cancelled = {
+			...blk.state,
+			dispatches: {
+				...blk.state.dispatches,
+				[qA.dispatch.dispatchId]: { ...qA.dispatch, status: "cancelled" as const },
+			},
+		};
+		assert.throws(
+			() =>
+				applyWorkerSubmitEvidence(
+					cancelled,
+					{ cardId: cA.card.id, dispatchId: qA.dispatch.dispatchId, callerSessionId: sA, label: "late" },
+					meta(217),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "workerForbidden",
+		);
 
 		// Worker B cannot touch Worker A's card.
 		assert.throws(
 			() =>
 				applyWorkerSubmitEvidence(
 					blk.state,
-					{ cardId: cA.card.id, callerSessionId: sB, label: "forged" },
+					{
+						cardId: cA.card.id,
+						dispatchId: qA.dispatch.dispatchId,
+						callerSessionId: sB,
+						label: "forged",
+					},
 					meta(220),
 				),
 			(err: unknown) => err instanceof KanbanDomainError && err.code === "workerForbidden",
@@ -107,7 +157,7 @@ describe("M5 orchestrator and worker boundaries", () => {
 		);
 	});
 
-	it("lets orchestrator triage, return insufficient evidence, accept low-risk with evidence, and refuses clearing review or deleting", () => {
+	it("lets orchestrator triage and return evidence, but refuses acceptance, archiving, deleting and clearing review", () => {
 		const meta = makeMeta();
 		const sA = "sess-a" as SessionId;
 		let s = applyUpsertBinding(
@@ -117,7 +167,7 @@ describe("M5 orchestrator and worker boundaries", () => {
 		).state;
 		s = applyUpdateConfig(
 			s,
-			{ runMode: "limited" },
+			{ runMode: "limited", allowedAutoActions: ["prioritize", "return"] },
 			{ ...meta(105), actor: "person:owner", actorKind: "person" },
 		).state;
 		const c = applyCreateCard(
@@ -162,7 +212,7 @@ describe("M5 orchestrator and worker boundaries", () => {
 			(err: unknown) => err instanceof KanbanDomainError && err.code === "orchestratorCannotClearReview",
 		);
 
-		// Add evidence and accept low-risk review.
+		// Acceptance and duplicate archiving need a human decision even with evidence present.
 		const withEvi = {
 			...returned.state,
 			cards: {
@@ -175,10 +225,24 @@ describe("M5 orchestrator and worker boundaries", () => {
 				},
 			},
 		};
-		const accepted = runOrchestratorAction(
-			withEvi,
+		for (const action of [
 			{ kind: "accept", cardId: c.card.id, expectedVersion: 6 },
-			meta(190),
+			{ kind: "archive_duplicate", cardId: c.card.id, reason: "dup" },
+		] as const) {
+			assert.throws(
+				() => runOrchestratorAction(withEvi, action, meta(190)),
+				(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+			);
+		}
+		// An administrator can explicitly grant acceptance; archiving remains denied unless also granted.
+		const acceptGranted = {
+			...withEvi,
+			config: { ...withEvi.config, allowedAutoActions: ["accept" as const] },
+		};
+		const accepted = runOrchestratorAction(
+			acceptGranted,
+			{ kind: "accept", cardId: c.card.id, expectedVersion: 6 },
+			meta(191),
 		);
 		assert.equal(accepted.state.cards[c.card.id]!.stage, "done");
 	});
@@ -238,5 +302,29 @@ describe("M5 orchestrator and worker boundaries", () => {
 				),
 			(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
 		);
+
+		// limited: triage is allowed, but acceptance and duplicate archiving still require a human decision.
+		const limitedState = applyUpdateConfig(
+			created.state,
+			{ runMode: "limited", allowedAutoActions: ["prioritize"] },
+			{ ...meta(145), actor: "person:owner", actorKind: "person" },
+		).state;
+		assert.equal(
+			runOrchestratorAction(
+				limitedState,
+				{ kind: "prioritize", cardId: created.card.id, expectedVersion: 1, priority: "high" },
+				meta(146),
+			).state.cards[created.card.id]!.priority,
+			"high",
+		);
+		for (const action of [
+			{ kind: "accept", cardId: created.card.id, expectedVersion: 1 },
+			{ kind: "archive_duplicate", cardId: created.card.id, reason: "dup" },
+		] as const) {
+			assert.throws(
+				() => runOrchestratorAction(limitedState, action, meta(147)),
+				(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+			);
+		}
 	});
 });
