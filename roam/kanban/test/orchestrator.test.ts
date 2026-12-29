@@ -5,7 +5,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { type EpochMs, emptyBoardState } from "../contract.ts";
-import { applyCreateCard, applyMoveCard, applyUpsertBinding, KanbanDomainError } from "../store.server.ts";
+import {
+	applyCreateCard,
+	applyMoveCard,
+	applyUpdateConfig,
+	applyUpsertBinding,
+	KanbanDomainError,
+} from "../store.server.ts";
 import { applyQueueDispatch } from "../dispatch.server.ts";
 import { applyBindGoal } from "../integrations/tasks.server.ts";
 import { applyWorkerReportBlocker, applyWorkerSubmitEvidence, runOrchestratorAction } from "../tools.ts";
@@ -104,10 +110,15 @@ describe("M5 orchestrator and worker boundaries", () => {
 	it("lets orchestrator triage, return insufficient evidence, accept low-risk with evidence, and refuses clearing review or deleting", () => {
 		const meta = makeMeta();
 		const sA = "sess-a" as SessionId;
-		const s = applyUpsertBinding(
+		let s = applyUpsertBinding(
 			emptyBoardState(),
 			{ projectId: "p-a", label: "A", sessionId: sA },
 			{ ...meta(100), actor: "person:owner", actorKind: "person" },
+		).state;
+		s = applyUpdateConfig(
+			s,
+			{ runMode: "limited" },
+			{ ...meta(105), actor: "person:owner", actorKind: "person" },
 		).state;
 		const c = applyCreateCard(
 			s,
@@ -170,5 +181,62 @@ describe("M5 orchestrator and worker boundaries", () => {
 			meta(190),
 		);
 		assert.equal(accepted.state.cards[c.card.id]!.stage, "done");
+	});
+
+	it("R07: strictly distinguishes manual, suggest, and limited run modes", () => {
+		const meta = makeMeta();
+		const sA = "sess-a" as SessionId;
+		const base = applyUpsertBinding(
+			emptyBoardState(),
+			{ projectId: "p-a", label: "A", sessionId: sA },
+			{ ...meta(100), actor: "person:owner", actorKind: "person" },
+		).state;
+		const created = applyCreateCard(
+			base,
+			{ title: "Mode test card", projectId: "p-a" },
+			{ ...meta(110), actor: "person:owner", actorKind: "person" },
+		);
+
+		// manual: denies all AI actions (even followup_blocked).
+		assert.throws(
+			() =>
+				runOrchestratorAction(
+					created.state,
+					{ kind: "followup_blocked", cardId: created.card.id, note: "check" },
+					meta(120),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "paused",
+		);
+
+		// suggest: allows followup_blocked note, refuses prioritize/archive/accept/return.
+		const suggestState = applyUpdateConfig(
+			created.state,
+			{ runMode: "suggest" },
+			{ ...meta(125), actor: "person:owner", actorKind: "person" },
+		).state;
+		const note = runOrchestratorAction(
+			suggestState,
+			{ kind: "followup_blocked", cardId: created.card.id, note: "Suggestion only" },
+			meta(130),
+		);
+		assert.ok(note.state.cards[created.card.id]!.activities[0]!.text.includes("Suggestion only"));
+		assert.throws(
+			() =>
+				runOrchestratorAction(
+					suggestState,
+					{ kind: "prioritize", cardId: created.card.id, expectedVersion: 1, priority: "high" },
+					meta(135),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+		);
+		assert.throws(
+			() =>
+				runOrchestratorAction(
+					suggestState,
+					{ kind: "archive_duplicate", cardId: created.card.id, reason: "dup" },
+					meta(140),
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "forbidden",
+		);
 	});
 });

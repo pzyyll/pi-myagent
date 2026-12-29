@@ -78,6 +78,7 @@ import {
 } from "./integrations/tasks.server.ts";
 import { errorMessage } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
+import { assertRunModeAllows } from "./policy.server.ts";
 import { type ApprovalValidationOutcome, reconcileBoard } from "./recovery.server.ts";
 import {
 	KanbanBoardDoc,
@@ -356,6 +357,9 @@ async function evaluateDispatchGuard(
 		binding.authorizedBy !== dispatch.authorizedBy
 	) {
 		return { kind: "cancel", reason: "Binding revoked or changed" };
+	}
+	if (dispatch.auto === true && state.config.runMode !== "limited") {
+		return { kind: "cancel", reason: "Run mode downgraded; automatic dispatch refused" };
 	}
 	if (dispatch.auto === true && card?.source === "event_center" && !binding.toolIsolationVerified) {
 		return { kind: "cancel", reason: "Worker lacks verified tool isolation for external event dispatch" };
@@ -980,6 +984,7 @@ export default defineFacet((host, self) => {
 					const current = clonePlain(store.board.value as BoardState);
 					try {
 						assertOrchestrator(current, true);
+						assertRunModeAllows(current.config.runMode, args.kind);
 					} catch (error) {
 						throw toChordError(error);
 					}
@@ -1013,6 +1018,7 @@ export default defineFacet((host, self) => {
 						const queued = await serialize(async () => {
 							const latest = clonePlain(store.board.value as BoardState);
 							assertOrchestrator(latest, true);
+							assertRunModeAllows(latest.config.runMode, "dispatch");
 							let res: ReturnType<typeof applyQueueDispatch>;
 							try {
 								res = applyQueueDispatch(
@@ -1054,6 +1060,7 @@ export default defineFacet((host, self) => {
 						let res: ReturnType<typeof runOrchestratorAction>;
 						try {
 							assertOrchestrator(latest, true);
+							assertRunModeAllows(latest.config.runMode, args.kind);
 							res = runOrchestratorAction(latest, args, meta);
 						} catch (error) {
 							throw toChordError(error);

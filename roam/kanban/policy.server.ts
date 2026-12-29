@@ -1,8 +1,29 @@
 // Authorization and concurrency policy: resolves dispatch targets strictly from server-side project bindings
 // (never trusting model-supplied session IDs), checks pause state, archived state, authorization, and per-project caps.
 
-import { type BoardState, type KanbanCard, type ProjectBinding } from "./contract.ts";
+import { type BoardState, type KanbanCard, type ProjectBinding, type RunMode } from "./contract.ts";
 import { failDomain, requireCard } from "./store.server.ts";
+
+export type OrchestratorActionKind =
+	| "list_cards"
+	| "followup_blocked"
+	| "prioritize"
+	| "return"
+	| "accept"
+	| "archive_duplicate"
+	| "dispatch"
+	| "request_approval";
+
+/** Enforces the three run modes (`manual`, `suggest`, `limited`) strictly for AI/Orchestrator actions. */
+export function assertRunModeAllows(runMode: RunMode, action: OrchestratorActionKind): void {
+	if (runMode === "manual") {
+		failDomain("paused", "Orchestrator actions are disabled in manual mode");
+	}
+	if (runMode === "suggest") {
+		if (action === "list_cards" || action === "followup_blocked") return;
+		failDomain("forbidden", `Run mode 'suggest' forbids '${action}'; only reading and suggestion notes are allowed`);
+	}
+}
 
 /** Returns the count of active (non-archived `in_progress`) cards currently owned by `projectId`. */
 export function activeCardCountForProject(state: BoardState, projectId: string, excludeCardId?: string): number {

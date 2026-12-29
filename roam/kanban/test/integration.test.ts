@@ -552,11 +552,55 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 					const listed = await ref.listCards({}, ctx);
 					assert.ok(listed.cards.length >= 1);
 					const target = listed.cards[0]!;
+					// In suggest mode, mutations like prioritize must be rejected while followup_blocked notes are allowed.
+					await assert.rejects(() =>
+						ref.orchestratorAction(
+							{ kind: "prioritize", cardId: target.id, expectedVersion: target.version, priority: "high" },
+							ctx,
+						),
+					);
+					const suggested = await ref.orchestratorAction(
+						{ kind: "followup_blocked", cardId: target.id, note: "R07 suggestion note" },
+						ctx,
+					);
+					assert.equal(suggested.ok, true);
+				} finally {
+					ref.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+
+		// Switching to limited mode permits prioritize; downgrading back to manual denies listCards again.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!({ runMode: "limited" } as never, ctx as never);
+		});
+		await inst.server.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					const target = (await ref.listCards({}, ctx)).cards[0]!;
 					const res = await ref.orchestratorAction(
 						{ kind: "prioritize", cardId: target.id, expectedVersion: target.version, priority: "high" },
 						ctx,
 					);
 					assert.equal(res.ok, true);
+				} finally {
+					ref.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!({ runMode: "manual" } as never, ctx as never);
+		});
+		await inst.server.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					await assert.rejects(() => ref.listCards({}, ctx));
 				} finally {
 					ref.release();
 				}

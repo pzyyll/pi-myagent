@@ -12,6 +12,7 @@ import {
 	type KanbanPriority,
 	formatCardNumber,
 } from "./contract.ts";
+import { assertRunModeAllows } from "./policy.server.ts";
 import {
 	addActivity,
 	addAudit,
@@ -50,6 +51,10 @@ export function runOrchestratorAction(
 	}
 	if (action.kind === "delete") {
 		failDomain("orchestratorCannotDelete");
+	}
+	if (meta.actorKind === "worker") failDomain("workerForbidden");
+	if (meta.actorKind === "ai" || meta.actorKind === undefined) {
+		assertRunModeAllows(state.config.runMode, action.kind);
 	}
 	if (action.kind === "accept") {
 		if (meta.actorKind === "worker") failDomain("workerForbidden");
