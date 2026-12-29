@@ -2,7 +2,7 @@
 // The provider owns global connection settings, Vault and the plugin consumer. Kanban only receives authorized
 // events and acknowledges after its own durable board commit.
 
-import { type Ctx, type PiRoamPrincipal, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import { type Context, type Ctx, type PiRoamPrincipal, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { EventCenterProvider } from "@pzyyll/event-center-pi-roam-provider/contract.server";
 import { kanbanPlugin } from "../plugin.ts";
 import type { IngestResult } from "../ingest.server.ts";
@@ -132,14 +132,11 @@ export type AvailabilitySubscription = {
  * shared SSE reader stays alive across drains and source updates until explicitly closed or cancelled.
  */
 export async function openKanbanEventCenterAvailability(
-	host: { root<T>(work: (root: Ctx<PiRoamPrincipal>) => Promise<T>, ctx: Ctx<PiRoamPrincipal>): Promise<T> },
-	baseCtx: Ctx<PiRoamPrincipal>,
+	host: { root<T>(work: (root: Ctx<PiRoamPrincipal>) => Promise<T>, context: Context): Promise<T> },
+	baseCtx: Context,
 ): Promise<AvailabilitySubscription | undefined> {
 	type AvailabilityRef = {
-		waitForChange(
-			input: { readonly after: string },
-			ctx: Ctx<PiRoamPrincipal>,
-		): Promise<{ readonly revision: string }>;
+		waitForChange(input: { readonly after: string }, ctx: Context): Promise<{ readonly revision: string }>;
 		release(): void;
 	};
 	let ref: AvailabilityRef | undefined;
