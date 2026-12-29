@@ -96,7 +96,7 @@ describe("M3c policy and background dispatch", () => {
 			legacyState,
 			queued.dispatch.dispatchId,
 			async () => {
-				sent.push({ sessionId: "SHOULD_NOT_SEND", requestId: "bad" });
+				sent.push({ sessionId: "SHOULD_NOT_SEND" as SessionId, requestId: "bad" });
 			},
 			meta(230),
 		);

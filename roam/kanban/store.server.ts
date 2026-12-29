@@ -52,7 +52,7 @@ function capList<T>(items: readonly T[], max: number): T[] {
 }
 
 /** Persists a coalesced Orchestrator wakeup request atomically alongside the state mutation. */
-export function markPendingWake(state: BoardState, reason: string, now: number): BoardState {
+export function markPendingWake(state: BoardState, reason: string, _now: number): BoardState {
 	const prev = state.lease;
 	const nextVersion = (prev?.wakeVersion ?? 0) + 1;
 	return {

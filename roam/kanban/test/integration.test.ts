@@ -981,7 +981,6 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			{
 				workspace: sessionR02,
 				party: { kind: "person", person: approverR02.person },
-				caller: { kind: "person", person: inst.owner.person },
 			},
 			context,
 		);

@@ -58,7 +58,6 @@ export function runOrchestratorAction(
 		assertRunModeAllows(state.config.runMode, action.kind);
 	}
 	if (action.kind === "accept") {
-		if (meta.actorKind === "worker") failDomain("workerForbidden");
 		const res = applyAcceptCard(
 			state,
 			{ cardId: action.cardId, expectedVersion: action.expectedVersion, reason: action.reason },
@@ -76,7 +75,6 @@ export function runOrchestratorAction(
 		};
 	}
 	if (action.kind === "return") {
-		if (meta.actorKind === "worker") failDomain("workerForbidden");
 		const res = applyReturnCard(
 			state,
 			{ cardId: action.cardId, expectedVersion: action.expectedVersion, reason: action.reason },
@@ -94,7 +92,6 @@ export function runOrchestratorAction(
 		};
 	}
 	if (action.kind === "prioritize") {
-		if (meta.actorKind === "worker") failDomain("workerForbidden");
 		const res = applyUpdateCard(
 			state,
 			{ cardId: action.cardId, expectedVersion: action.expectedVersion, priority: action.priority },
@@ -112,12 +109,10 @@ export function runOrchestratorAction(
 		};
 	}
 	if (action.kind === "archive_duplicate") {
-		if (meta.actorKind === "worker") failDomain("workerForbidden");
 		const res = applyArchiveCard(state, { cardId: action.cardId, reason: action.reason }, meta);
 		return { state: res.state };
 	}
 	// followup_blocked
-	if (meta.actorKind === "worker") failDomain("workerForbidden");
 	const card = requireCard(state, action.cardId);
 	const updated = addActivity(
 		{ ...card, updatedAt: meta.now as EpochMs },
