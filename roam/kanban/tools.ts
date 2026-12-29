@@ -130,10 +130,28 @@ export function runOrchestratorAction(
 	};
 }
 
-function assertWorkerOwnsCard(card: KanbanCard, callerSessionId: SessionId): void {
-	const ownerSession = card.binding?.sessionId ?? card.workerSessionId;
-	if (ownerSession === undefined || ownerSession !== callerSessionId) {
-		failDomain("workerForbidden", "Worker session does not own this card");
+function assertWorkerOwnsCard(state: BoardState, card: KanbanCard, callerSessionId: SessionId): void {
+	const projectBinding = card.projectId ? state.bindings[card.projectId] : undefined;
+	if (projectBinding === undefined || !projectBinding.authorized || projectBinding.sessionId !== callerSessionId) {
+		failDomain("workerForbidden", "Worker session is not the active authorized binding for this card");
+	}
+	if (card.binding !== undefined) {
+		if (
+			card.binding.status !== "active" ||
+			card.binding.sessionId !== callerSessionId ||
+			card.activeDispatchId !== card.binding.dispatchId ||
+			(card.binding.bindingGen !== undefined && card.binding.bindingGen !== projectBinding.bindingGen)
+		) {
+			failDomain("workerForbidden", "Card binding is detached or belongs to an older generation");
+		}
+		return;
+	}
+	if (
+		card.workerSessionId === undefined ||
+		card.workerSessionId !== callerSessionId ||
+		card.activeDispatchId === undefined
+	) {
+		failDomain("workerForbidden", "Worker session does not own this active dispatch");
 	}
 }
 
@@ -150,7 +168,7 @@ export function applyWorkerSubmitEvidence(
 ): { readonly state: BoardState; readonly card: KanbanCard } {
 	const card = requireCard(state, input.cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
-	assertWorkerOwnsCard(card, input.callerSessionId);
+	assertWorkerOwnsCard(state, card, input.callerSessionId);
 	const label = input.label.trim().slice(0, 500);
 	if (!label) failDomain("evidenceRequired");
 	const item = {
@@ -183,7 +201,7 @@ export function applyWorkerReportBlocker(
 ): { readonly state: BoardState; readonly card: KanbanCard } {
 	const card = requireCard(state, input.cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
-	assertWorkerOwnsCard(card, input.callerSessionId);
+	assertWorkerOwnsCard(state, card, input.callerSessionId);
 	const reason = input.reason.trim().slice(0, 300);
 	const updated = addActivity(
 		{

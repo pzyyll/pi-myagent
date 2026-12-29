@@ -659,6 +659,52 @@ export function applyUpdateConfig(
 	return { state: next, config: nextConfig };
 }
 
+function detachProjectExecutions(
+	state: BoardState,
+	projectId: string,
+	status: "detached" | "revoked",
+	reason: string,
+	meta: TransitionMeta,
+): BoardState {
+	const now = meta.now as EpochMs;
+	let current = state;
+	const nextCards = { ...current.cards };
+	const affectedCardIds: string[] = [];
+	for (const [id, card] of Object.entries(current.cards)) {
+		if (card.projectId !== projectId) continue;
+		const hasActiveBinding = card.binding?.status === "active";
+		const hasDispatch = card.activeDispatchId !== undefined || card.flags.queued;
+		const hasWorker = card.workerSessionId !== undefined;
+		if (!hasActiveBinding && !hasDispatch && !hasWorker) continue;
+		const updated: KanbanCard = {
+			...card,
+			version: card.version + 1,
+			owner: "Orchestrator",
+			flags: { ...card.flags, queued: false },
+			...(card.binding === undefined
+				? {}
+				: { binding: { ...card.binding, status: hasActiveBinding ? status : card.binding.status } }),
+			updatedAt: now,
+		};
+		delete (updated as { activeDispatchId?: string }).activeDispatchId;
+		delete (updated as { workerSessionId?: KanbanCard["workerSessionId"] }).workerSessionId;
+		nextCards[id] = addActivity(updated, meta, `Detached prior execution (${status}): ${reason}`);
+		affectedCardIds.push(id);
+	}
+	const nextDispatches = { ...current.dispatches };
+	for (const [dispatchId, dispatch] of Object.entries(current.dispatches)) {
+		if (dispatch.projectId !== projectId) continue;
+		if (dispatch.status === "pending" || dispatch.status === "failed") {
+			nextDispatches[dispatchId] = { ...dispatch, status: "cancelled", lastError: reason, updatedAt: now };
+		}
+	}
+	current = { ...current, cards: nextCards, dispatches: nextDispatches };
+	for (const cardId of affectedCardIds) {
+		current = invalidatePendingForCard(current, cardId, reason, meta);
+	}
+	return current;
+}
+
 /** Upserts an authorized project/repo -> Worker session binding. */
 export function applyUpsertBinding(
 	state: BoardState,
@@ -692,15 +738,28 @@ export function applyUpsertBinding(
 		toolIsolationVerified: input.toolIsolationVerified ?? false,
 		maxConcurrent: Math.max(1, Math.min(10, input.maxConcurrent ?? 1)),
 	};
+	let working: BoardState = {
+		...state,
+		revision: state.revision + 1,
+		bindings: { ...state.bindings, [binding.projectId]: binding },
+	};
+	if (
+		prev !== undefined &&
+		(prev.sessionId !== binding.sessionId || prev.authorized !== binding.authorized || !authorized)
+	) {
+		working = detachProjectExecutions(
+			working,
+			projectId,
+			authorized ? "detached" : "revoked",
+			authorized ? `Binding changed to gen ${nextGen}` : "Binding revoked",
+			meta,
+		);
+	}
 	const next = addAudit(
-		{
-			...state,
-			revision: state.revision + 1,
-			bindings: { ...state.bindings, [binding.projectId]: binding },
-		},
+		working,
 		meta,
 		"binding.upsert",
-		`Bound project ${binding.projectId} -> ${binding.sessionId}`,
+		`Bound project ${binding.projectId} -> ${binding.sessionId} (gen ${nextGen})`,
 		"ok",
 	);
 	return { state: next, binding };
@@ -714,12 +773,13 @@ export function applyRemoveBinding(
 	if (!Object.hasOwn(state.bindings, projectId)) return { state, removed: false };
 	const bindings = { ...state.bindings };
 	delete bindings[projectId];
-	const next = addAudit(
+	const detached = detachProjectExecutions(
 		{ ...state, revision: state.revision + 1, bindings },
+		projectId,
+		"revoked",
+		"Binding removed",
 		meta,
-		"binding.remove",
-		`Removed binding for ${projectId}`,
-		"ok",
 	);
+	const next = addAudit(detached, meta, "binding.remove", `Removed binding for ${projectId}`, "ok");
 	return { state: next, removed: true };
 }

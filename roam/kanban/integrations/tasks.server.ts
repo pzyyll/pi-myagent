@@ -104,6 +104,7 @@ export function applyBindGoal(
 		sessionId: input.sessionId,
 		goalId: input.goalId,
 		dispatchId: input.dispatchId,
+		...(projectBinding.bindingGen === undefined ? {} : { bindingGen: projectBinding.bindingGen }),
 		role: input.role ?? "primary",
 		weight: input.weight ?? 1,
 		lastSyncVersion: 0,
@@ -173,8 +174,20 @@ export function applySyncGoalTree(
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly card: KanbanCard } {
 	const card = requireCard(state, cardId);
-	if (card.binding === undefined) failDomain("goalMismatch");
+	if (card.binding === undefined || card.binding.status !== "active") failDomain("goalMismatch");
 	if (card.binding.goalId !== tree.id) failDomain("goalMismatch");
+	const projectBinding = card.projectId ? state.bindings[card.projectId] : undefined;
+	if (
+		projectBinding !== undefined &&
+		(!projectBinding.authorized ||
+			projectBinding.sessionId !== card.binding.sessionId ||
+			(card.binding.bindingGen !== undefined && projectBinding.bindingGen !== card.binding.bindingGen))
+	) {
+		failDomain("sessionRevoked", "Binding changed or revoked since goal was bound");
+	}
+	if (card.activeDispatchId !== undefined && card.activeDispatchId !== card.binding.dispatchId) {
+		failDomain("goalMismatch", "Dispatch superseded since goal was bound");
+	}
 
 	const measure = measureTree(tree);
 	const waitingReview = pendingReviewCount(tree.tasks);

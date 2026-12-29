@@ -500,8 +500,14 @@ export default defineFacet((host, self) => {
 					if (signal.aborted) break;
 					if (card.archived !== undefined || card.binding?.status !== "active") continue;
 					const binding = card.projectId ? snapshotState.bindings[card.projectId] : undefined;
-					if (binding === undefined || !binding.authorized) {
-						working = applySyncGoalError(working, card.id, "Binding revoked", meta).state;
+					if (
+						binding === undefined ||
+						!binding.authorized ||
+						binding.sessionId !== card.binding.sessionId ||
+						(card.binding.bindingGen !== undefined && binding.bindingGen !== card.binding.bindingGen) ||
+						(card.activeDispatchId !== undefined && card.activeDispatchId !== card.binding.dispatchId)
+					) {
+						working = applySyncGoalError(working, card.id, "Binding revoked or superseded", meta).state;
 						continue;
 					}
 					try {

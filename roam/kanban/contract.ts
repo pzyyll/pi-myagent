@@ -135,6 +135,7 @@ export const GoalBinding = obj({
 	sessionId: SessionIdSchema,
 	goalId: str({ min: 1, max: 120 }),
 	dispatchId: str({ min: 1, max: 160 }),
+	bindingGen: opt(int({ min: 0 })),
 	role: oneOf("primary", "collaborator"),
 	weight: num({ min: 0.01, max: 100 }),
 	lastSyncVersion: int({ min: 0 }),

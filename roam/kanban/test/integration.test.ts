@@ -1278,4 +1278,118 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			{ principal: { kind: "worker", session: sessionR06 } },
 		);
 	});
+
+	it("R09: isolates old Worker progress, evidence, blockers, and dispatch after A -> B -> A rebind", async () => {
+		const sessionA9 = await inst.makeSession("Worker R09 A");
+		const sessionB9 = await inst.makeSession("Worker R09 B");
+
+		const card = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r09",
+					label: "Project R09",
+					sessionId: sessionA9,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			return (await b.createCard!(
+				{ title: "R09 Rebind Card", projectId: "proj-r09" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+
+		const dsp1 = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.dispatchCard!({ cardId: card.id, expectedVersion: card.version } as never, ctx as never)) as {
+				readonly dispatchId: string;
+			};
+		});
+
+		// Create real Goal on A9 and bind it to dsp1.
+		const goalA9 = await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionA9 });
+			try {
+				await tasks.execute(
+					{
+						command: {
+							kind: "create",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: 0,
+							tasks: [{ title: "A9 step", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+				return tasks.snapshot.value.active;
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionA9 });
+				try {
+					await bridge.bindGoal({ cardId: card.id, goalId: goalA9, dispatchId: dsp1.dispatchId }, ctx);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionA9 } },
+		);
+
+		// Rebind A -> B, then B -> A.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r09",
+					label: "Project R09",
+					sessionId: sessionB9,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r09",
+					label: "Project R09",
+					sessionId: sessionA9,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+		});
+
+		const afterRebind = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.equal(afterRebind.bindings["proj-r09"]?.bindingGen, 3);
+		assert.notEqual(afterRebind.cards[card.id]?.binding?.status, "active");
+
+		// Old Worker A9 MUST be rejected on reportEvidence, reportBlocker, and bindGoal with old dsp1.
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionA9 });
+				try {
+					await assert.rejects(() => bridge.reportEvidence({ cardId: card.id, label: "stale-from-old-A9" }, ctx));
+					await assert.rejects(() =>
+						bridge.reportBlocker({ cardId: card.id, reason: "stale-blocker-from-old-A9" }, ctx),
+					);
+					await assert.rejects(() =>
+						bridge.bindGoal({ cardId: card.id, goalId: goalA9, dispatchId: dsp1.dispatchId }, ctx),
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionA9 } },
+		);
+	});
 });
