@@ -70,9 +70,9 @@ import {
 import { applyIngest } from "./ingest.server.ts";
 import {
 	type EventCenterDeliveryEvent,
+	openKanbanEventCenterAvailability,
 	runEventCenterPoller,
 	toKanbanEventEnvelope,
-	waitKanbanEventCenterChange,
 	withKanbanEventCenterProvider,
 } from "./integrations/event-center.server.ts";
 import {
@@ -503,7 +503,7 @@ export default defineFacet((host, self) => {
 	const sourceWaiters = new Set<() => void>();
 
 	const notifySourcesChanged = () => {
-		for (const wake of [...sourceWaiters]) {
+		for (const wake of sourceWaiters) {
 			sourceWaiters.delete(wake);
 			wake();
 		}
@@ -533,13 +533,13 @@ export default defineFacet((host, self) => {
 		const writeState = (state: BoardState, ctx: Context) => {
 			const nextKey = JSON.stringify(state.config.eventCenterSourceIds ?? []);
 			const changedSources = lastSourceIdsKey !== undefined && lastSourceIdsKey !== nextKey;
-			lastSourceIdsKey = nextKey;
 			return doc
 				.change((draft) => {
 					writeDraftState(draft as BoardState, state);
 					return { revision: state.revision };
 				}, ctx)
 				.then((res) => {
+					lastSourceIdsKey = nextKey;
 					if (changedSources) notifySourcesChanged();
 					return res;
 				});
@@ -736,10 +736,10 @@ export default defineFacet((host, self) => {
 					signal: controller.signal,
 					getSources: eventCenterSources,
 					waitForSourcesChange,
-					waitForChange: (after, signal) =>
-						runtime.value.host.root(
-							(root) => waitKanbanEventCenterChange(root, after),
-							withAbortSignal(signal, BACKGROUND_CONTEXT),
+					openAvailability: () =>
+						openKanbanEventCenterAvailability(
+							runtime.value.host,
+							withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
 						),
 					withProvider: (work) =>
 						runtime.value.host.root(

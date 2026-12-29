@@ -419,4 +419,211 @@ describe("Event Center provider integration", () => {
 		controller.abort();
 		await runP;
 	});
+
+	it("retains pending drain after first or mid-batch claim failure without needing a new hint", async () => {
+		const controller = new AbortController();
+		let claimCalls = 0;
+		let waitCalls = 0;
+		const acked: string[] = [];
+		const runP = runEventCenterPoller({
+			signal: controller.signal,
+			retryMs: 5,
+			maxRetryMs: 10,
+			limit: 1,
+			getSources: async () => ["source-a"],
+			waitForChange: (after, signal) => {
+				waitCalls++;
+				if (waitCalls === 1 && after === "") {
+					return Promise.resolve({ revision: "r1" });
+				}
+				return new Promise<{ revision: string } | undefined>((resolve) => {
+					signal.addEventListener("abort", () => resolve(undefined), { once: true });
+				});
+			},
+			withProvider: async (work) =>
+				work({
+					async subscribe() {
+						return { subscriptionId: "sub-a" };
+					},
+					async claim() {
+						claimCalls++;
+						if (claimCalls === 1) throw new Error("transient first claim failure");
+						if (claimCalls === 2) return { items: [item("d1", event({ id: "e1" }))] };
+						if (claimCalls === 3) throw new Error("transient mid-batch failure");
+						if (claimCalls === 4) return { items: [item("d2", event({ id: "e2" }))] };
+						controller.abort();
+						return { items: [] };
+					},
+					async ack(input) {
+						acked.push(input.deliveryId);
+						return { status: "acknowledged" as const };
+					},
+					async nack() {
+						return { status: "retry" as const };
+					},
+				}),
+			commit: async () => ({ acked: true }),
+		});
+		await runP;
+		assert.deepEqual(acked, ["d1", "d2"]);
+		assert.equal(claimCalls, 5);
+		assert.equal(waitCalls, 1);
+	});
+
+	it("observes sources added during subscribe without waiting forever", async () => {
+		const controller = new AbortController();
+		let sources = ["source-a"];
+		const subscribed: string[] = [];
+		const sourceWaiters = new Set<() => void>();
+		const notifySources = () => {
+			for (const wake of sourceWaiters) {
+				sourceWaiters.delete(wake);
+				wake();
+			}
+		};
+		let addedDuringSubscribe = false;
+		let reachedWaitAfterBoth = false;
+		const runP = runEventCenterPoller({
+			signal: controller.signal,
+			retryMs: 5,
+			getSources: async () => [...sources],
+			waitForSourcesChange: (signal) =>
+				new Promise<void>((resolve) => {
+					if (signal.aborted) return resolve();
+					const done = () => {
+						sourceWaiters.delete(done);
+						signal.removeEventListener("abort", done);
+						resolve();
+					};
+					sourceWaiters.add(done);
+					signal.addEventListener("abort", done, { once: true });
+				}),
+			waitForChange: (_after, signal) => {
+				if (subscribed.includes("source-b")) {
+					reachedWaitAfterBoth = true;
+					controller.abort();
+					return Promise.resolve(undefined);
+				}
+				return new Promise<{ revision: string } | undefined>((resolve) => {
+					signal.addEventListener("abort", () => resolve(undefined), { once: true });
+				});
+			},
+			withProvider: async (work) =>
+				work({
+					async subscribe(input) {
+						subscribed.push(input.sourceId);
+						if (input.sourceId === "source-a" && !addedDuringSubscribe) {
+							addedDuringSubscribe = true;
+							sources = ["source-a", "source-b"];
+							notifySources();
+						}
+						return { subscriptionId: `sub-${input.sourceId}` };
+					},
+					async claim() {
+						return { items: [] };
+					},
+					async ack() {
+						return { status: "acknowledged" as const };
+					},
+					async nack() {
+						return { status: "retry" as const };
+					},
+				}),
+			commit: async () => ({ acked: true }),
+		});
+		const status = await Promise.race([
+			runP.then(() => "done"),
+			new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 1000)),
+		]);
+		if (status === "timeout") {
+			controller.abort();
+			await runP;
+		}
+		assert.equal(status, "done");
+		assert.equal(reachedWaitAfterBoth, true);
+		assert.ok(subscribed.includes("source-b"));
+	});
+
+	it("keeps openAvailability handle alive across drains and source edits, releases on empty sources and stop", async () => {
+		const controller = new AbortController();
+		let opens = 0;
+		let closes = 0;
+		let sources = ["source-a"];
+		let wakeSources: (() => void) | undefined;
+		let emitHint: ((rev: string) => void) | undefined;
+		let claimCount = 0;
+		const runP = runEventCenterPoller({
+			signal: controller.signal,
+			retryMs: 5,
+			getSources: async () => [...sources],
+			waitForSourcesChange: (signal) =>
+				new Promise<void>((resolve) => {
+					if (signal.aborted) return resolve();
+					const done = () => {
+						signal.removeEventListener("abort", done);
+						resolve();
+					};
+					wakeSources = done;
+					signal.addEventListener("abort", done, { once: true });
+				}),
+			openAvailability: async () => {
+				opens++;
+				let closed = false;
+				return {
+					waitForChange: (_after, signal) =>
+						new Promise<{ revision: string }>((resolve, reject) => {
+							const onAbort = () => reject(new Error("aborted"));
+							emitHint = (rev) => {
+								signal.removeEventListener("abort", onAbort);
+								resolve({ revision: rev });
+							};
+							signal.addEventListener("abort", onAbort, { once: true });
+						}),
+					close: async () => {
+						if (!closed) {
+							closed = true;
+							closes++;
+						}
+					},
+				};
+			},
+			withProvider: async (work) =>
+				work({
+					async subscribe() {
+						return { subscriptionId: "sub" };
+					},
+					async claim() {
+						claimCount++;
+						return { items: claimCount === 1 ? [item("d1", event({ id: "e1" }))] : [] };
+					},
+					async ack() {
+						return { status: "acknowledged" as const };
+					},
+					async nack() {
+						return { status: "retry" as const };
+					},
+				}),
+			commit: async () => ({ acked: true }),
+		});
+		await new Promise((r) => setTimeout(r, 40));
+		assert.equal(opens, 1);
+		assert.equal(closes, 0);
+		emitHint?.("r1");
+		await new Promise((r) => setTimeout(r, 40));
+		assert.equal(claimCount, 1);
+		assert.equal(opens, 1);
+		assert.equal(closes, 0);
+		sources = ["source-a", "source-b"];
+		wakeSources?.();
+		await new Promise((r) => setTimeout(r, 40));
+		assert.equal(opens, 1);
+		assert.equal(closes, 0);
+		sources = [];
+		wakeSources?.();
+		await new Promise((r) => setTimeout(r, 40));
+		assert.equal(closes, 1);
+		controller.abort();
+		await runP;
+		assert.equal(closes, 1);
+	});
 });

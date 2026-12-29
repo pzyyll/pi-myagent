@@ -2,7 +2,7 @@
 // The provider owns global connection settings, Vault and the plugin consumer. Kanban only receives authorized
 // events and acknowledges after its own durable board commit.
 
-import type { Ctx, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type Ctx, type PiRoamPrincipal, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import { EventCenterProvider } from "@pzyyll/event-center-pi-roam-provider/contract.server";
 import { kanbanPlugin } from "../plugin.ts";
 import type { IngestResult } from "../ingest.server.ts";
@@ -122,6 +122,79 @@ export async function withKanbanEventCenterProvider<T>(
 	}
 }
 
+export type AvailabilitySubscription = {
+	waitForChange(after: string, signal: AbortSignal): Promise<{ readonly revision: string }>;
+	close(): Promise<void>;
+};
+
+/**
+ * Opens and holds a subscription-scoped EventCenterAvailability reference on a server root context so the
+ * shared SSE reader stays alive across drains and source updates until explicitly closed or cancelled.
+ */
+export async function openKanbanEventCenterAvailability(
+	host: { root<T>(work: (root: Ctx<PiRoamPrincipal>) => Promise<T>, ctx: Ctx<PiRoamPrincipal>): Promise<T> },
+	baseCtx: Ctx<PiRoamPrincipal>,
+): Promise<AvailabilitySubscription | undefined> {
+	type AvailabilityRef = {
+		waitForChange(
+			input: { readonly after: string },
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<{ readonly revision: string }>;
+		release(): void;
+	};
+	let ref: AvailabilityRef | undefined;
+	let heldRoot: Ctx<PiRoamPrincipal> | undefined;
+	let resolveReady!: (ok: boolean) => void;
+	const ready = new Promise<boolean>((resolve) => {
+		resolveReady = resolve;
+	});
+	let closeHold!: () => void;
+	const holdDone = new Promise<void>((resolve) => {
+		closeHold = resolve;
+	});
+	const rootPromise = host
+		.root(async (root) => {
+			try {
+				const got = await root.get(EventCenterAvailability, { plugin: kanbanPlugin.name }, { readyTimeout: 500 });
+				ref = got as unknown as AvailabilityRef;
+				heldRoot = root;
+				resolveReady(true);
+				await holdDone;
+			} catch {
+				resolveReady(false);
+			} finally {
+				const current = ref;
+				ref = undefined;
+				heldRoot = undefined;
+				current?.release();
+			}
+		}, baseCtx)
+		.catch(() => {
+			resolveReady(false);
+		});
+
+	if (!(await ready) || ref === undefined || heldRoot === undefined) {
+		closeHold();
+		await rootPromise;
+		return undefined;
+	}
+	const activeRef = ref;
+	const activeRoot = heldRoot;
+	let closed = false;
+	return {
+		waitForChange: async (after, signal) => {
+			if (closed) throw new Error("Event Center availability closed");
+			return activeRef.waitForChange({ after }, withAbortSignal(signal, activeRoot));
+		},
+		close: async () => {
+			if (closed) return;
+			closed = true;
+			closeHold();
+			await rootPromise;
+		},
+	};
+}
+
 /** Resolves the optional local availability signal on the server root. Returns undefined when unavailable. */
 export async function waitKanbanEventCenterChange(
 	root: Ctx<PiRoamPrincipal>,
@@ -186,6 +259,7 @@ export type EventCenterPollerOptions = {
 	readonly signal: AbortSignal;
 	readonly getSources: () => Promise<readonly string[]>;
 	readonly waitForSourcesChange?: (signal: AbortSignal) => Promise<void>;
+	readonly openAvailability?: () => Promise<AvailabilitySubscription | undefined>;
 	readonly waitForChange?: (
 		after: string,
 		signal: AbortSignal,
@@ -233,176 +307,247 @@ export async function runEventCenterPoller(options: EventCenterPollerOptions): P
 	const maxRetryMs = options.maxRetryMs ?? 30_000;
 	const idleMs = options.idleMs ?? 2000;
 	const limit = options.limit ?? 10;
+	const usesAvailability = options.openAvailability !== undefined || options.waitForChange !== undefined;
 	const subscribed = new Set<string>();
 	let failures = 0;
 	let lastRevision = "";
+	let pendingDrain = false;
+	let availability: AvailabilitySubscription | undefined;
 	const nextDelay = () => Math.min(maxRetryMs, retryMs * 2 ** Math.min(failures, 5));
+	const closeAvailability = async () => {
+		if (availability === undefined) return;
+		const current = availability;
+		availability = undefined;
+		await current.close().catch(() => undefined);
+	};
 
-	while (!options.signal.aborted) {
-		let sources: readonly string[];
-		try {
-			sources = await options.getSources();
-		} catch {
-			failures++;
-			await wait(nextDelay(), options.signal);
-			continue;
-		}
-		if (sources.length === 0) {
-			subscribed.clear();
-			lastRevision = "";
-			failures = 0;
-			await waitForSources(options.waitForSourcesChange, idleMs, options.signal);
-			continue;
-		}
-		const sourceSet = new Set(sources);
-		for (const id of [...subscribed]) {
-			if (!sourceSet.has(id)) subscribed.delete(id);
-		}
-		let retry = false;
-		for (const sourceId of sources) {
-			if (subscribed.has(sourceId)) continue;
-			try {
-				const result = await options.withProvider((provider) =>
-					provider.subscribe({ sourceId, filter: { types: [...EVENT_CENTER_EVENT_TYPES] } }),
-				);
-				if (result === undefined) {
-					subscribed.clear();
-					failures++;
-					options.onError?.("provider_unavailable");
-					retry = true;
-					break;
-				}
-				subscribed.add(sourceId);
-				failures = 0;
-			} catch {
-				subscribed.clear();
-				failures++;
-				options.onError?.("subscribe_failed");
-				retry = true;
-				break;
-			}
-		}
-		if (retry) {
-			await wait(nextDelay(), options.signal);
-			continue;
-		}
+	try {
+		while (!options.signal.aborted) {
+			// Register source-change watcher BEFORE reading sources so edits during getSources/subscribe/switch cannot be lost.
+			const iterAc = new AbortController();
+			const onIterAbort = () => iterAc.abort();
+			options.signal.addEventListener("abort", onIterAbort, { once: true });
+			let iterSourcesDirty = false;
+			let onSourcesWake: (() => void) | undefined;
+			const sourcesChangedP = options.waitForSourcesChange
+				? options.waitForSourcesChange(iterAc.signal).then(
+						() => {
+							if (!iterAc.signal.aborted && !options.signal.aborted) {
+								iterSourcesDirty = true;
+								onSourcesWake?.();
+							}
+						},
+						() => undefined,
+					)
+				: undefined;
 
-		// Wait for an availability revision before claiming. Source-config changes abort this wait to refresh subscriptions.
-		if (options.waitForChange) {
-			const waitAc = new AbortController();
-			const onStop = () => waitAc.abort();
-			if (options.signal.aborted) break;
-			options.signal.addEventListener("abort", onStop, { once: true });
-			let sourcesChanged = false;
-			if (options.waitForSourcesChange) {
-				void options.waitForSourcesChange(waitAc.signal).then(() => {
-					if (!waitAc.signal.aborted && !options.signal.aborted) {
-						sourcesChanged = true;
-						waitAc.abort();
-					}
-				}, () => undefined);
-			}
-			let next: { readonly revision: string } | undefined;
 			try {
-				next = await options.waitForChange(lastRevision, waitAc.signal);
-			} catch {
-				if (options.signal.aborted) {
-					options.signal.removeEventListener("abort", onStop);
-					break;
-				}
-				if (sourcesChanged) {
-					options.signal.removeEventListener("abort", onStop);
-					continue;
-				}
-				subscribed.clear();
-				failures++;
-				options.onError?.("provider_unavailable");
-				options.signal.removeEventListener("abort", onStop);
-				await wait(nextDelay(), options.signal);
-				continue;
-			} finally {
-				options.signal.removeEventListener("abort", onStop);
-				waitAc.abort();
-			}
-			if (options.signal.aborted) break;
-			if (sourcesChanged) continue;
-			if (next === undefined) {
-				subscribed.clear();
-				failures++;
-				options.onError?.("provider_unavailable");
-				await wait(nextDelay(), options.signal);
-				continue;
-			}
-			lastRevision = next.revision;
-		}
-
-		// Drain immediately using waitSeconds: 0 while batches are full.
-		let ackNeedsRetry = false;
-		let drainFailed = false;
-		for (;;) {
-			if (options.signal.aborted) break;
-			let batch: { readonly items: readonly EventCenterClaimedItem[] } | undefined;
-			try {
-				batch = await options.withProvider((provider) =>
-					provider.claim({ limit, waitSeconds: options.waitForChange ? 0 : (options.claimWaitSeconds ?? 0) }),
-				);
-			} catch {
-				subscribed.clear();
-				failures++;
-				options.onError?.("claim_failed");
-				drainFailed = true;
-				break;
-			}
-			if (batch === undefined) {
-				subscribed.clear();
-				failures++;
-				options.onError?.("provider_unavailable");
-				drainFailed = true;
-				break;
-			}
-			failures = 0;
-			for (const item of batch.items) {
-				if (options.signal.aborted) break;
-				const lease = { deliveryId: item.deliveryId, leaseToken: item.leaseToken };
-				let outcome: EventCenterCommitOutcome;
+				let sources: readonly string[];
 				try {
-					outcome = await options.commit(item.event);
+					sources = await options.getSources();
 				} catch {
-					outcome = { acked: false, reason: "kanban_persist_failed" };
-				}
-				if (!outcome.acked) {
-					if (options.signal.aborted) break;
-					const reason =
-						outcome.reason === "source_not_authorized" ? "source_not_authorized" : "kanban_persist_failed";
-					try {
-						const result = await options.withProvider((provider) => provider.nack({ ...lease, error: reason }));
-						if (result === undefined) options.onError?.("nack_failed");
-					} catch {
-						options.onError?.("nack_failed");
-					}
+					failures++;
+					await wait(nextDelay(), options.signal);
 					continue;
 				}
-				try {
-					const result = await options.withProvider((provider) => provider.ack(lease));
-					if (result === undefined) {
-						ackNeedsRetry = true;
-						options.onError?.("ack_failed");
+				if (sources.length === 0) {
+					subscribed.clear();
+					lastRevision = "";
+					pendingDrain = false;
+					failures = 0;
+					await closeAvailability();
+					if (iterSourcesDirty) continue;
+					if (sourcesChangedP !== undefined) await sourcesChangedP;
+					else await waitForSources(undefined, idleMs, options.signal);
+					continue;
+				}
+				const sourceSet = new Set(sources);
+				for (const id of subscribed) {
+					if (!sourceSet.has(id)) subscribed.delete(id);
+				}
+				let retry = false;
+				for (const sourceId of sources) {
+					if (iterSourcesDirty || options.signal.aborted) break;
+					if (subscribed.has(sourceId)) continue;
+					try {
+						const result = await options.withProvider((provider) =>
+							provider.subscribe({ sourceId, filter: { types: [...EVENT_CENTER_EVENT_TYPES] } }),
+						);
+						if (result === undefined) {
+							subscribed.clear();
+							await closeAvailability();
+							failures++;
+							options.onError?.("provider_unavailable");
+							retry = true;
+							break;
+						}
+						subscribed.add(sourceId);
+						failures = 0;
+					} catch {
+						subscribed.clear();
+						await closeAvailability();
+						failures++;
+						options.onError?.("subscribe_failed");
+						retry = true;
 						break;
 					}
-				} catch {
-					ackNeedsRetry = true;
-					options.onError?.("ack_failed");
-					break;
 				}
+				if (options.signal.aborted) break;
+				if (retry) {
+					await wait(nextDelay(), options.signal);
+					continue;
+				}
+				if (iterSourcesDirty) continue;
+
+				// Wait for an availability revision unless a prior drain failed and still owes a retry.
+				if (usesAvailability && !pendingDrain) {
+					if (options.openAvailability !== undefined && availability === undefined) {
+						try {
+							availability = await options.openAvailability();
+						} catch {
+							availability = undefined;
+						}
+						if (options.signal.aborted) break;
+						if (availability === undefined) {
+							subscribed.clear();
+							failures++;
+							options.onError?.("provider_unavailable");
+							await wait(nextDelay(), options.signal);
+							continue;
+						}
+					}
+					const waitAc = new AbortController();
+					const onStop = () => waitAc.abort();
+					if (options.signal.aborted) break;
+					options.signal.addEventListener("abort", onStop, { once: true });
+					onSourcesWake = () => waitAc.abort();
+					if (iterSourcesDirty) {
+						onSourcesWake = undefined;
+						options.signal.removeEventListener("abort", onStop);
+						continue;
+					}
+					let next: { readonly revision: string } | undefined;
+					try {
+						next = options.openAvailability !== undefined
+							? await availability!.waitForChange(lastRevision, waitAc.signal)
+							: await options.waitForChange!(lastRevision, waitAc.signal);
+					} catch {
+						if (options.signal.aborted) {
+							options.signal.removeEventListener("abort", onStop);
+							break;
+						}
+						if (iterSourcesDirty) {
+							options.signal.removeEventListener("abort", onStop);
+							continue;
+						}
+						await closeAvailability();
+						subscribed.clear();
+						failures++;
+						options.onError?.("provider_unavailable");
+						options.signal.removeEventListener("abort", onStop);
+						await wait(nextDelay(), options.signal);
+						continue;
+					} finally {
+						onSourcesWake = undefined;
+						options.signal.removeEventListener("abort", onStop);
+						waitAc.abort();
+					}
+					if (options.signal.aborted) break;
+					if (iterSourcesDirty) continue;
+					if (next === undefined) {
+						await closeAvailability();
+						subscribed.clear();
+						failures++;
+						options.onError?.("provider_unavailable");
+						await wait(nextDelay(), options.signal);
+						continue;
+					}
+					lastRevision = next.revision;
+					pendingDrain = true;
+				}
+
+				// Drain immediately using waitSeconds: 0 while batches are full.
+				let ackNeedsRetry = false;
+				let drainFailed = false;
+				let providerLost = false;
+				for (;;) {
+					if (options.signal.aborted) break;
+					let batch: { readonly items: readonly EventCenterClaimedItem[] } | undefined;
+					try {
+						batch = await options.withProvider((provider) =>
+							provider.claim({ limit, waitSeconds: usesAvailability ? 0 : (options.claimWaitSeconds ?? 0) }),
+						);
+					} catch {
+						subscribed.clear();
+						failures++;
+						options.onError?.("claim_failed");
+						drainFailed = true;
+						break;
+					}
+					if (batch === undefined) {
+						subscribed.clear();
+						failures++;
+						options.onError?.("provider_unavailable");
+						drainFailed = true;
+						providerLost = true;
+						break;
+					}
+					failures = 0;
+					for (const item of batch.items) {
+						if (options.signal.aborted) break;
+						const lease = { deliveryId: item.deliveryId, leaseToken: item.leaseToken };
+						let outcome: EventCenterCommitOutcome;
+						try {
+							outcome = await options.commit(item.event);
+						} catch {
+							outcome = { acked: false, reason: "kanban_persist_failed" };
+						}
+						if (!outcome.acked) {
+							if (options.signal.aborted) break;
+							const reason =
+								outcome.reason === "source_not_authorized" ? "source_not_authorized" : "kanban_persist_failed";
+							try {
+								const result = await options.withProvider((provider) => provider.nack({ ...lease, error: reason }));
+								if (result === undefined) options.onError?.("nack_failed");
+							} catch {
+								options.onError?.("nack_failed");
+							}
+							continue;
+						}
+						try {
+							const result = await options.withProvider((provider) => provider.ack(lease));
+							if (result === undefined) {
+								ackNeedsRetry = true;
+								options.onError?.("ack_failed");
+								break;
+							}
+						} catch {
+							ackNeedsRetry = true;
+							options.onError?.("ack_failed");
+							break;
+						}
+					}
+					if (ackNeedsRetry || batch.items.length < limit) break;
+				}
+				if (drainFailed) {
+					if (providerLost) await closeAvailability();
+					pendingDrain = true;
+					await wait(nextDelay(), options.signal);
+				} else if (ackNeedsRetry) {
+					pendingDrain = false;
+					lastRevision = "";
+					failures++;
+					await wait(nextDelay(), options.signal);
+				} else {
+					pendingDrain = false;
+				}
+			} finally {
+				onSourcesWake = undefined;
+				options.signal.removeEventListener("abort", onIterAbort);
+				iterAc.abort();
 			}
-			if (ackNeedsRetry || batch.items.length < limit) break;
 		}
-		if (drainFailed) {
-			await wait(nextDelay(), options.signal);
-		} else if (ackNeedsRetry) {
-			lastRevision = "";
-			failures++;
-			await wait(nextDelay(), options.signal);
-		}
+	} finally {
+		await closeAvailability();
 	}
 }

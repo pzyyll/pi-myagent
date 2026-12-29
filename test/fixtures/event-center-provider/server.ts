@@ -16,6 +16,8 @@ const EventCenterAvailability = plugin("event.center").local("availability", {
 type FixtureControl = {
 	subscribe(input: unknown): void;
 	waitForChange?(input: { readonly after: string }, signal: AbortSignal | undefined): Promise<{ revision: string }>;
+	onAvailabilityOpen?(): void;
+	onAvailabilityRelease?(): void;
 	claim(input: unknown, signal: AbortSignal | undefined): Promise<unknown>;
 	ack(input: unknown): Promise<void>;
 	nack(input: unknown): Promise<void>;
@@ -56,15 +58,26 @@ export default defineFacet((host) => {
 	);
 	host.serve(
 		EventCenterAvailability,
-		() => ({
-			waitForChange: async (input, ctx) => {
-				const ctrl = requireControl();
-				if (!ctrl.waitForChange) {
-					throw new Error("Fixture control does not implement waitForChange");
-				}
-				return ctrl.waitForChange(input, ctx.abortSignal);
-			},
-		}),
+		(_params, self) => {
+			self.open(
+				async () => {
+					control()?.onAvailabilityOpen?.();
+					return {};
+				},
+				async () => {
+					control()?.onAvailabilityRelease?.();
+				},
+			);
+			return {
+				waitForChange: async (input, ctx) => {
+					const ctrl = requireControl();
+					if (!ctrl.waitForChange) {
+						throw new Error("Fixture control does not implement waitForChange");
+					}
+					return ctrl.waitForChange(input, ctx.abortSignal);
+				},
+			};
+		},
 		{ untraced: true },
 	);
 });

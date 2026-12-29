@@ -22,6 +22,8 @@ type BoardRef = { readonly board: { readonly value: BoardState } } & Record<
 type Control = {
 	subscribe(input: Record<string, unknown>): void;
 	waitForChange(input: { readonly after: string }, signal: AbortSignal | undefined): Promise<{ revision: string }>;
+	onAvailabilityOpen(): void;
+	onAvailabilityRelease(): void;
 	claim(input: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ items: EventCenterClaimedItem[] }>;
 	ack(input: { readonly deliveryId: string }): Promise<void>;
 	nack(input: { readonly deliveryId: string; readonly error?: string }): Promise<void>;
@@ -32,6 +34,8 @@ const held: EventCenterClaimedItem[] = [];
 const waiting: Array<{ wake(revision: string): void }> = [];
 let waitCounter = 0;
 let waitAborted = false;
+let availabilityOpens = 0;
+let availabilityReleases = 0;
 let onAck: ((deliveryId: string) => Promise<void>) | undefined;
 let onClaim: ((item: EventCenterClaimedItem) => Promise<void>) | undefined;
 const actions: string[] = [];
@@ -53,6 +57,12 @@ const control: Control = {
 	subscribe(input) {
 		subscriptions.push(structuredClone(input));
 		actions.push(`subscribe:${String(input.sourceId)}`);
+	},
+	onAvailabilityOpen() {
+		availabilityOpens++;
+	},
+	onAvailabilityRelease() {
+		availabilityReleases++;
 	},
 	async waitForChange(input, signal) {
 		waitCalls++;
@@ -251,6 +261,9 @@ test("isolated Kanban subscribes, persists before ACK, deduplicates, quarantines
 		assert.equal(Object.keys(quarantined.cards).length, 1);
 		assert.equal(quarantined.deadLetters[0]?.eventId, "event-r05-unknown");
 		assert.equal(quarantined.deadLetters[0]?.sourceInstance, "source-r05");
+		// One availability reference must remain held across all three deliveries without closing/reopening.
+		assert.equal(availabilityOpens, 1);
+		assert.equal(availabilityReleases, 0);
 
 		// Revoking the source while a claim is already in flight stops ingestion; the event receives a safe NACK code.
 		onClaim = async (claimed) => {
@@ -270,22 +283,26 @@ test("isolated Kanban subscribes, persists before ACK, deduplicates, quarantines
 			1,
 		);
 
-		// While unconfigured, delivering another item issues zero claims until re-authorized.
+		// While unconfigured, the held availability ref is released and delivering another item issues zero claims.
+		await waitFor(() => (availabilityReleases === 1 ? true : undefined), "availability released while disabled", 5000);
 		const claimsWhileDisabled = claimCount;
 		deliver(eventItem("delivery-while-disabled", "event-r05-disabled"));
 		await new Promise((resolve) => setTimeout(resolve, 150));
 		assert.equal(claimCount, claimsWhileDisabled);
 
-		// Re-authorizing resumes availability waiting and drains the pending item; closing the store aborts the pending wait.
+		// Re-authorizing opens a fresh availability handle and drains the pending item; closing cancels and releases it.
 		const waitsBeforeReauth = waitCalls;
 		await withBoard(inst.owner, async (ctx, board) => {
 			await board.updateConfig!({ eventCenterSourceIds: ["source-r05"] } as never, ctx as never);
 		});
 		await waitFor(() => (waitCalls > waitsBeforeReauth ? true : undefined), "availability wait after reauthorization", 8000);
 		await waitFor(() => (actions.includes("ack:delivery-while-disabled") ? true : undefined), "pending item drained after reauth", 8000);
+		assert.equal(availabilityOpens, 2);
+		assert.equal(availabilityReleases, 1);
 		await inst.close();
 		closed = true;
 		assert.equal(waitAborted, true);
+		assert.equal(availabilityReleases, 2);
 	} finally {
 		onAck = undefined;
 		onClaim = undefined;
