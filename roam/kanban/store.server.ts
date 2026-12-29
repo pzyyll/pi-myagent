@@ -51,6 +51,29 @@ function capList<T>(items: readonly T[], max: number): T[] {
 	return items.length <= max ? [...items] : items.slice(0, max);
 }
 
+/** Persists a coalesced Orchestrator wakeup request atomically alongside the state mutation. */
+export function markPendingWake(state: BoardState, reason: string, now: number): BoardState {
+	const prev = state.lease;
+	const nextVersion = (prev?.wakeVersion ?? 0) + 1;
+	return {
+		...state,
+		lease: {
+			holder: prev?.holder ?? "pending",
+			expiresAt: prev?.expiresAt ?? (0 as EpochMs),
+			...(prev?.lastWakeAt === undefined ? {} : { lastWakeAt: prev.lastWakeAt }),
+			pendingWake: true,
+			wakeVersion: nextVersion,
+			ackedWakeVersion: prev?.ackedWakeVersion ?? 0,
+			wakeReason: reason.slice(0, 200),
+			wakeAttempts: prev?.pendingWake ? (prev.wakeAttempts ?? 0) : 0,
+			...(prev?.pendingWake && prev.wakeNextAttemptAt !== undefined
+				? { wakeNextAttemptAt: prev.wakeNextAttemptAt }
+				: {}),
+			...(prev?.wakeLastError === undefined ? {} : { wakeLastError: prev.wakeLastError }),
+		},
+	};
+}
+
 export function addActivity(card: KanbanCard, meta: TransitionMeta, text: string): KanbanCard {
 	const entry = { id: meta.newId(), at: meta.now as EpochMs, actor: meta.actor, text: text.slice(0, 500) };
 	return { ...card, activities: capList([entry, ...card.activities], CARD_LIMITS.activities) };

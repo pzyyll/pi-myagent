@@ -19,6 +19,7 @@ import {
 	addActivity,
 	addAudit,
 	failDomain,
+	markPendingWake,
 	nextOrderInStage,
 	requireCard,
 	type TransitionMeta,
@@ -121,13 +122,17 @@ export function applyInvalidateApprovalById(
 						`Approval ${approvalId} invalidated: ${clean}`,
 					),
 				};
-	return addAudit(
-		{ ...state, revision: state.revision + 1, cards: nextCards, approvals: nextApprovals },
-		meta,
+	return markPendingWake(
+		addAudit(
+			{ ...state, revision: state.revision + 1, cards: nextCards, approvals: nextApprovals },
+			meta,
+			"approval.invalidated",
+			`${approvalId}: ${clean}`,
+			"refused",
+			row.cardId,
+		),
 		"approval.invalidated",
-		`${approvalId}: ${clean}`,
-		"refused",
-		row.cardId,
+		meta.now,
 	);
 }
 
@@ -311,18 +316,22 @@ export function applyConsumeApproval(
 						: `Approval ${existing.id} rejected${cleanReason ? `: ${cleanReason}` : ""}`,
 				);
 
-	const next = addAudit(
-		{
-			...state,
-			revision: state.revision + 1,
-			cards: { ...state.cards, [nextCard.id]: nextCard },
-			approvals: { ...state.approvals, [settled.id]: settled },
-		},
-		meta,
-		input.decision === "approve" ? "approval.consumed" : "approval.rejected",
-		`${existing.id} (${input.decision}) for ${formatCardNumber(nextCard.number)}`,
-		"ok",
-		nextCard.id,
+	const next = markPendingWake(
+		addAudit(
+			{
+				...state,
+				revision: state.revision + 1,
+				cards: { ...state.cards, [nextCard.id]: nextCard },
+				approvals: { ...state.approvals, [settled.id]: settled },
+			},
+			meta,
+			input.decision === "approve" ? "approval.consumed" : "approval.rejected",
+			`${existing.id} (${input.decision}) for ${formatCardNumber(nextCard.number)}`,
+			"ok",
+			nextCard.id,
+		),
+		"approval.settled",
+		meta.now,
 	);
 	return { state: next, approval: settled };
 }

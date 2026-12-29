@@ -21,6 +21,7 @@ import {
 	addActivity,
 	addAudit,
 	failDomain,
+	markPendingWake,
 	nextOrderInStage,
 	requireCard,
 	type TransitionMeta,
@@ -303,6 +304,18 @@ export function applySyncGoalTree(
 					? `Tasks Goal regressed to ${measure.percent}%`
 					: "Card evidence changed";
 		nextState = applyInvalidateCardApprovals(nextState, card.id, invReason, meta).state;
+	}
+	const meaningfulChange =
+		stage !== card.stage ||
+		card.goalSummary?.completed !== goalSummary.completed ||
+		card.goalSummary?.waitingReview !== goalSummary.waitingReview ||
+		card.goalSummary?.blockedReason !== goalSummary.blockedReason;
+	if (meaningfulChange) {
+		nextState = markPendingWake(
+			nextState,
+			stage === "review" ? "goal.review" : isComplete ? "goal.complete" : "goal.progress",
+			meta.now,
+		);
 	}
 	return { state: nextState, card: nextState.cards[finalCard.id]! };
 }

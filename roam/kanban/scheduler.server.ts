@@ -29,6 +29,47 @@ export function acquireBoardLease(
 	};
 }
 
+const WAKE_BASE_BACKOFF_MS = 2_000;
+const WAKE_MAX_BACKOFF_MS = 60_000;
+
+/** Acknowledges only `sentVersion`; if a newer event bumped `wakeVersion` during send, `pendingWake` stays true. */
+export function applyAcknowledgeWake(state: BoardState, sentVersion: number, now: number): BoardState {
+	const lease = state.lease;
+	if (lease === undefined) return state;
+	const latestVersion = lease.wakeVersion ?? 0;
+	const ackedWakeVersion = Math.max(lease.ackedWakeVersion ?? 0, sentVersion);
+	const stillPending = latestVersion > ackedWakeVersion;
+	const nextLease = {
+		...lease,
+		lastWakeAt: now as EpochMs,
+		ackedWakeVersion,
+		pendingWake: stillPending,
+		wakeAttempts: 0,
+	};
+	delete (nextLease as { wakeNextAttemptAt?: EpochMs }).wakeNextAttemptAt;
+	delete (nextLease as { wakeLastError?: string }).wakeLastError;
+	return { ...state, revision: state.revision + 1, lease: nextLease };
+}
+
+/** Retains `pendingWake: true` with exponential backoff when an Orchestrator wakeup send fails. */
+export function applyFailWake(state: BoardState, error: string, now: number): BoardState {
+	const lease = state.lease;
+	if (lease === undefined) return state;
+	const attempts = (lease.wakeAttempts ?? 0) + 1;
+	const delayMs = Math.min(WAKE_MAX_BACKOFF_MS, WAKE_BASE_BACKOFF_MS * 2 ** (attempts - 1));
+	return {
+		...state,
+		revision: state.revision + 1,
+		lease: {
+			...lease,
+			pendingWake: true,
+			wakeAttempts: attempts,
+			wakeNextAttemptAt: (now + delayMs) as EpochMs,
+			wakeLastError: error.slice(0, 300),
+		},
+	};
+}
+
 /** Auto-archives eligible Done cards past `config.autoArchiveDays` without calling any model. */
 export function runAutoArchiveSweep(
 	state: BoardState,

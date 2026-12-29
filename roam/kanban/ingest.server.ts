@@ -12,7 +12,7 @@ import {
 	eventDedupKey,
 	formatCardNumber,
 } from "./contract.ts";
-import { addActivity, addAudit, nextOrderInStage, type TransitionMeta } from "./store.server.ts";
+import { addActivity, addAudit, markPendingWake, nextOrderInStage, type TransitionMeta } from "./store.server.ts";
 
 export type IngestStatus = "created" | "updated" | "reopened" | "duplicate" | "ignored_deleted" | "quarantined";
 
@@ -59,16 +59,6 @@ function resolveTrustedProject(state: BoardState, envelope: EventEnvelope): stri
 function recordSeen(seenEvents: readonly string[], key: string): string[] {
 	const next = [...seenEvents, key];
 	return next.length <= CARD_LIMITS.events ? next : next.slice(next.length - CARD_LIMITS.events);
-}
-
-function markPendingWake(state: BoardState, now: number): BoardState {
-	if (state.lease === undefined) {
-		return {
-			...state,
-			lease: { holder: "pending", expiresAt: 0 as EpochMs, pendingWake: true, lastWakeAt: now as EpochMs },
-		};
-	}
-	return { ...state, lease: { ...state.lease, pendingWake: true } };
 }
 
 function quarantine(state: BoardState, raw: unknown, meta: TransitionMeta, reason: string): IngestResult {
@@ -178,7 +168,7 @@ export function applyIngest(state: BoardState, raw: unknown, meta: TransitionMet
 			updated.id,
 		);
 		const wake = status === "reopened" || versionChanged;
-		if (wake) nextState = markPendingWake(nextState, meta.now);
+		if (wake) nextState = markPendingWake(nextState, `ingest.${status}`, meta.now);
 		return { state: nextState, status, cardId: updated.id, acked: true, wake };
 	}
 
@@ -236,6 +226,7 @@ export function applyIngest(state: BoardState, raw: unknown, meta: TransitionMet
 			"ok",
 			id,
 		),
+		"ingest.created",
 		meta.now,
 	);
 	return { state: nextState, status: "created", cardId: id, acked: true, wake: true };

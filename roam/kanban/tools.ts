@@ -22,6 +22,7 @@ import {
 	applyReturnCard,
 	applyUpdateCard,
 	failDomain,
+	markPendingWake,
 	requireCard,
 	type TransitionMeta,
 } from "./store.server.ts";
@@ -195,7 +196,8 @@ export function applyWorkerSubmitEvidence(
 	);
 	const baseState = { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } };
 	const invalidated = applyInvalidateCardApprovals(baseState, updated.id, "Evidence changed", meta).state;
-	return { state: invalidated, card: invalidated.cards[updated.id]! };
+	const woken = markPendingWake(invalidated, "worker.evidence", meta.now);
+	return { state: woken, card: woken.cards[updated.id]! };
 }
 
 /** Records a blocker reported by the card's bound Worker session. */
@@ -219,7 +221,11 @@ export function applyWorkerReportBlocker(
 		`Worker reported blocker: ${reason}`,
 	);
 	return {
-		state: { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
+		state: markPendingWake(
+			{ ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
+			"worker.blocker",
+			meta.now,
+		),
 		card: updated,
 	};
 }

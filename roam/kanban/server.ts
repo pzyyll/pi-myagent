@@ -79,6 +79,7 @@ import {
 import { errorMessage } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 import { assertRunModeAllows } from "./policy.server.ts";
+import { applyAcknowledgeWake, applyFailWake } from "./scheduler.server.ts";
 import { type ApprovalValidationOutcome, reconcileBoard } from "./recovery.server.ts";
 import {
 	KanbanBoardDoc,
@@ -549,59 +550,61 @@ export default defineFacet((host, self) => {
 				return outcome;
 			});
 
-		const wakeOrchestratorInternal = (root: Ctx<PiRoamPrincipal>, signal: AbortSignal) =>
-			serialize(async () => {
-				if (signal.aborted) return;
-				const current = readState();
-				const orchestratorId = current.config.orchestratorSessionId;
-				if (
-					current.config.runMode === "manual" ||
-					current.config.paused ||
-					current.config.dailyBudgetExhausted ||
-					orchestratorId === undefined ||
-					current.lease?.pendingWake !== true
-				) {
-					return;
-				}
-				const now = epochNow();
-				const cleared: BoardState = {
-					...current,
-					revision: current.revision + 1,
-					lease: {
-						holder: current.lease.holder,
-						expiresAt: current.lease.expiresAt,
-						lastWakeAt: now,
-						pendingWake: false,
-					},
-				};
-				await writeState(cleared, root);
+		const wakeOrchestratorInternal = async (root: Ctx<PiRoamPrincipal>, signal: AbortSignal) => {
+			if (signal.aborted) return;
+			const current = readState();
+			const orchestratorId = current.config.orchestratorSessionId;
+			const lease = current.lease;
+			const now = epochNow();
+			if (
+				current.config.runMode === "manual" ||
+				current.config.paused ||
+				current.config.dailyBudgetExhausted ||
+				orchestratorId === undefined ||
+				lease?.pendingWake !== true ||
+				(lease.wakeNextAttemptAt !== undefined && lease.wakeNextAttemptAt > now)
+			) {
+				return;
+			}
+			const targetVersion = lease.wakeVersion ?? 0;
+			const ackedVersion = lease.ackedWakeVersion ?? 0;
+			if (targetVersion > 0 && ackedVersion >= targetVersion) return;
+			const reason = lease.wakeReason ?? "board.updated";
+			try {
+				const control = await root.get(SessionControl, { session: orchestratorId });
 				try {
-					const control = await root.get(SessionControl, { session: orchestratorId });
-					try {
-						await control.send(
-							{
-								text: `Kanban board updated (rev ${cleared.revision}). Review backlog/review/blocked items using your Kanban Orchestrator tools.`,
-								author: WAKE_AUTHOR,
-								requestId: `kanban-wake:r${cleared.revision}:${orchestratorId}`,
-								whenBusy: "followUp",
-							},
-							root,
-						);
-					} finally {
-						control.release();
-					}
-				} catch (error) {
-					const reason = error instanceof Error ? error.message : String(error);
-					const recorded = addAudit(
-						readState(),
+					await control.send(
+						{
+							text: `Kanban update (wake v${targetVersion}, reason: ${reason}). Review backlog/review/blocked items using your Kanban Orchestrator tools.`,
+							author: WAKE_AUTHOR,
+							requestId: `kanban-wake:v${targetVersion}:${orchestratorId}`,
+							whenBusy: "followUp",
+						},
+						root,
+					);
+				} finally {
+					control.release();
+				}
+				await serialize(async () => {
+					if (signal.aborted) return;
+					const acked = applyAcknowledgeWake(readState(), targetVersion, epochNow());
+					await writeState(acked, root);
+				});
+			} catch (error) {
+				const msg = error instanceof Error ? error.message : String(error);
+				await serialize(async () => {
+					if (signal.aborted) return;
+					const failed = addAudit(
+						applyFailWake(readState(), msg, epochNow()),
 						{ now: epochNow(), actor: "scheduler", actorKind: "system", newId: () => uuidv7() },
 						"orchestrator.wake_failed",
-						reason,
+						msg,
 						"failed",
 					);
-					if (!signal.aborted) await writeState(recorded, root);
-				}
-			});
+					await writeState(failed, root);
+				});
+			}
+		};
 
 		// Lifecycle-owned background loop: starts when KanbanStore opens and stops cleanly on close/reload.
 		storeSelf.open(

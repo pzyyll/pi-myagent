@@ -312,6 +312,12 @@ export const BoardLease = obj({
 	expiresAt: EpochMsSchema,
 	lastWakeAt: opt(EpochMsSchema),
 	pendingWake: bool(),
+	wakeVersion: opt(int({ min: 0 })),
+	ackedWakeVersion: opt(int({ min: 0 })),
+	wakeReason: opt(str({ max: 200 })),
+	wakeAttempts: opt(int({ min: 0 })),
+	wakeNextAttemptAt: opt(EpochMsSchema),
+	wakeLastError: opt(str({ max: 300 })),
 });
 export type BoardLease = Static<typeof BoardLease>;
 
