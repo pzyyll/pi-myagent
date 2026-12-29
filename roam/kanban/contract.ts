@@ -198,6 +198,10 @@ export const ProjectBinding = obj({
 	sessionId: SessionIdSchema,
 	readOnly: bool(),
 	authorized: bool(),
+	bindingGen: opt(int({ min: 0 })),
+	authorizedBy: opt(str({ max: 120 })),
+	authorizedAt: opt(EpochMsSchema),
+	toolIsolationVerified: opt(bool()),
 	maxConcurrent: int({ min: 1, max: 10 }),
 });
 export type ProjectBinding = Static<typeof ProjectBinding>;
@@ -210,6 +214,11 @@ export const DispatchRecord = obj({
 	projectId: str({ min: 1, max: 120 }),
 	sessionId: SessionIdSchema,
 	gen: int({ min: 1 }),
+	bindingGen: opt(int({ min: 0 })),
+	authorizedBy: opt(str({ max: 120 })),
+	authorizedAt: opt(EpochMsSchema),
+	readOnly: opt(bool()),
+	auto: opt(bool()),
 	prompt: str({ max: 4000 }),
 	status: oneOf("pending", "sending", "sent", "failed", "escalated", "cancelled"),
 	attempts: int({ min: 0 }),
@@ -503,6 +512,7 @@ export const BindingInput = obj({
 	sessionId: SessionIdSchema,
 	readOnly: opt(bool()),
 	authorized: opt(bool()),
+	toolIsolationVerified: opt(bool()),
 	maxConcurrent: opt(int({ min: 1, max: 10 })),
 });
 export const BindGoalInput = obj({

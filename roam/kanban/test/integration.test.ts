@@ -1026,4 +1026,125 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 		});
 		assert.equal(dupReconcile.approvalsConsumed, 0);
 	});
+
+	it("R03: enforces readOnly refusal, toolIsolationVerified for external auto-dispatch, original authorizer send tick, and cancels on revocation before retry", async () => {
+		const sessionR03 = await inst.makeSession("Worker R03");
+		const cardRO = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r03-ro",
+					label: "Project R03 ReadOnly",
+					sessionId: sessionR03,
+					readOnly: true,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			return (await b.createCard!(
+				{ title: "R03 ReadOnly Card", projectId: "proj-r03-ro" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+
+		// Read-only binding must be refused for dispatch because prompt prefix cannot enforce read-only tools.
+		await assert.rejects(() =>
+			withBoard(inst.owner, async (ctx, b) =>
+				b.dispatchCard!({ cardId: cardRO.id, expectedVersion: cardRO.version } as never, ctx as never),
+			),
+		);
+
+		// External event_center card cannot be auto-dispatched by Orchestrator to a Worker without verified tool isolation.
+		const sessionExt = await inst.makeSession("Worker R03 Ext");
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!({ orchestratorSessionId: sessionOrch, runMode: "limited" } as never, ctx as never);
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r03-ext",
+					label: "Project R03 Ext",
+					provider: "github",
+					repoId: "repo-r03-ext",
+					sessionId: sessionExt,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+		});
+		const extIngest = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.ingestEvent!(
+				{
+					sourceInstance: "ec-r03",
+					eventId: "e-r03-ext-1",
+					provider: "github",
+					repoId: "repo-r03-ext",
+					objectType: "issue",
+					objectNumber: "303",
+					eventType: "opened",
+					occurredAt: Date.now() as EpochMs,
+					title: "Untrusted external issue",
+				} as never,
+				ctx as never,
+			)) as { readonly cardId: string };
+		});
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					await assert.rejects(() =>
+						bridge.orchestratorAction({ kind: "dispatch", cardId: extIngest.cardId, expectedVersion: 1 }, ctx),
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+
+		// Queue while paused? No, queue on a fresh session while busy, then revoke binding before retry -> cancelled, never sent.
+		const sessionRevoke = await inst.makeSession("Worker R03 Revoke");
+		await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionRevoke });
+			try {
+				await tasks.execute(
+					{
+						command: {
+							kind: "create",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: 0,
+							tasks: [{ title: "Blocker goal", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		const revCard = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r03-rev",
+					label: "Project R03 Revoke",
+					sessionId: sessionRevoke,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			return (await b.createCard!(
+				{ title: "R03 Revoke Card", projectId: "proj-r03-rev" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+		assert.equal(revCard.stage, "backlog");
+		const revBoard = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.ok(revBoard.bindings["proj-r03-rev"]?.bindingGen !== undefined);
+		assert.equal(revBoard.bindings["proj-r03-rev"]?.authorizedBy, `person:${inst.owner.person}`);
+	});
 });

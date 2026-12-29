@@ -21,15 +21,24 @@ export function activeCardCountForProject(state: BoardState, projectId: string, 
 export function resolveDispatchTarget(
 	state: BoardState,
 	cardId: string,
-	options: { readonly ignorePause?: boolean } = {},
+	options: { readonly ignorePause?: boolean; readonly autoDispatch?: boolean } = {},
 ): { readonly card: KanbanCard; readonly binding: ProjectBinding } {
 	const card = requireCard(state, cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
 	if (!options.ignorePause && state.config.paused) failDomain("paused");
 	if (!card.projectId) failDomain("projectUnbound");
 	const binding = state.bindings[card.projectId];
-	if (binding === undefined) failDomain("projectUnbound");
+	if (binding === undefined || binding.projectId !== card.projectId) failDomain("projectUnbound");
 	if (!binding.authorized) failDomain("sessionRevoked");
+	if (binding.authorizedBy === undefined || binding.bindingGen === undefined) {
+		failDomain("sessionRevoked", "Missing binding authorization record");
+	}
+	if (binding.readOnly) {
+		failDomain("forbidden", "Read-only binding cannot enforce tool restrictions for dispatch");
+	}
+	if (options.autoDispatch && card.source === "event_center" && !binding.toolIsolationVerified) {
+		failDomain("forbidden", "Worker lacks verified tool isolation for external event dispatch");
+	}
 	const active = activeCardCountForProject(state, card.projectId, card.id);
 	if (active >= binding.maxConcurrent) failDomain("projectBusy");
 	return { card, binding };

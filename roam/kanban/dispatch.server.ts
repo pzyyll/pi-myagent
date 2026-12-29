@@ -29,23 +29,20 @@ export function applyQueueDispatch(
 		readonly expectedVersion: number;
 		readonly prompt?: string;
 		readonly maxAttempts?: number;
+		readonly autoDispatch?: boolean;
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly dispatch: DispatchRecord } {
-	const { card, binding } = resolveDispatchTarget(state, input.cardId);
+	const { card, binding } = resolveDispatchTarget(state, input.cardId, { autoDispatch: input.autoDispatch });
 	if (card.version !== input.expectedVersion) failDomain("staleVersion");
 
 	const gen = card.dispatchGen + 1;
 	const dispatchId = `dsp-${card.number}-g${gen}`;
 	const requestId = dispatchRequestId(card.id, gen, binding.sessionId);
 	const now = meta.now as EpochMs;
-	const basePrompt =
-		input.prompt?.trim().slice(0, 4000) ||
-		`Kanban ${formatCardNumber(card.number)}: ${card.title}\nAcceptance criteria: ${card.criteria || "Report evidence or blockers."}\nCreate or reuse a Goal in Tasks and report its stable Goal ID.`;
 	const prompt = (
-		binding.readOnly
-			? `[READ-ONLY BINDING] Do not edit files, commit, push, or cause side effects; inspect and report findings only.\n${basePrompt}`
-			: basePrompt
+		input.prompt?.trim().slice(0, 4000) ||
+		`Kanban ${formatCardNumber(card.number)}: ${card.title}\nAcceptance criteria: ${card.criteria || "Report evidence or blockers."}\nCreate or reuse a Goal in Tasks and report its stable Goal ID.`
 	).slice(0, 4000);
 
 	const dispatch: DispatchRecord = {
@@ -56,6 +53,11 @@ export function applyQueueDispatch(
 		projectId: binding.projectId,
 		sessionId: binding.sessionId,
 		gen,
+		bindingGen: binding.bindingGen,
+		authorizedBy: binding.authorizedBy,
+		...(binding.authorizedAt === undefined ? {} : { authorizedAt: binding.authorizedAt }),
+		readOnly: binding.readOnly,
+		auto: input.autoDispatch ?? false,
 		prompt,
 		status: "pending",
 		attempts: 0,
@@ -132,13 +134,25 @@ export async function runDispatchAttempt(
 				? "Card archived"
 				: state.config.paused
 					? "Board paused"
-					: binding === undefined || !binding.authorized || binding.sessionId !== existing.sessionId
-						? "Binding revoked or changed"
-						: card.activeDispatchId !== existing.dispatchId
-							? "Superseded by newer dispatch"
-							: card.projectId !== existing.projectId || card.version !== existing.cardVersion
-								? "Card drifted since dispatch was queued"
-								: undefined;
+					: existing.authorizedBy === undefined || existing.bindingGen === undefined
+						? "Missing historical authorization record"
+						: existing.readOnly === true
+							? "Read-only binding cannot enforce tool restrictions"
+							: binding === undefined ||
+								  !binding.authorized ||
+								  binding.readOnly ||
+								  binding.projectId !== existing.projectId ||
+								  binding.sessionId !== existing.sessionId ||
+								  binding.bindingGen !== existing.bindingGen ||
+								  binding.authorizedBy !== existing.authorizedBy
+								? "Binding revoked or changed"
+								: existing.auto === true && card.source === "event_center" && !binding.toolIsolationVerified
+									? "Worker lacks verified tool isolation for external event dispatch"
+									: card.activeDispatchId !== existing.dispatchId
+										? "Superseded by newer dispatch"
+										: card.projectId !== existing.projectId || card.version !== existing.cardVersion
+											? "Card drifted since dispatch was queued"
+											: undefined;
 	if (staticCancelReason !== undefined) {
 		const cancelled: DispatchRecord = {
 			...existing,

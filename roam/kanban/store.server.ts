@@ -670,18 +670,26 @@ export function applyUpsertBinding(
 		readonly sessionId: ProjectBinding["sessionId"];
 		readonly readOnly?: boolean;
 		readonly authorized?: boolean;
+		readonly toolIsolationVerified?: boolean;
 		readonly maxConcurrent?: number;
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly binding: ProjectBinding } {
+	const projectId = input.projectId.trim();
+	const prev = state.bindings[projectId];
+	const nextGen = (prev?.bindingGen ?? 0) + 1;
+	const authorized = input.authorized ?? true;
 	const binding: ProjectBinding = {
-		projectId: input.projectId.trim(),
+		projectId,
 		label: input.label.trim(),
 		...(input.provider === undefined ? {} : { provider: input.provider.trim() }),
 		...(input.repoId === undefined ? {} : { repoId: input.repoId.trim() }),
 		sessionId: input.sessionId,
 		readOnly: input.readOnly ?? false,
-		authorized: input.authorized ?? true,
+		authorized,
+		bindingGen: nextGen,
+		...(authorized ? { authorizedBy: meta.actor, authorizedAt: meta.now as EpochMs } : {}),
+		toolIsolationVerified: input.toolIsolationVerified ?? false,
 		maxConcurrent: Math.max(1, Math.min(10, input.maxConcurrent ?? 1)),
 	};
 	const next = addAudit(

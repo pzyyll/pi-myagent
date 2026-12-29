@@ -326,6 +326,59 @@ async function assertLiveTasksReadyForDone(
 	}
 }
 
+async function evaluateDispatchGuard(
+	root: Ctx<PiRoamPrincipal>,
+	state: BoardState,
+	dispatch: {
+		readonly sessionId: SessionId;
+		readonly projectId: string;
+		readonly cardId: string;
+		readonly bindingGen?: number;
+		readonly authorizedBy?: string;
+		readonly readOnly?: boolean;
+		readonly auto?: boolean;
+	},
+): Promise<DispatchGuardResult> {
+	const binding = state.bindings[dispatch.projectId];
+	const card = state.cards[dispatch.cardId];
+	if (dispatch.authorizedBy === undefined || dispatch.bindingGen === undefined) {
+		return { kind: "cancel", reason: "Missing historical authorization record" };
+	}
+	if (
+		binding === undefined ||
+		!binding.authorized ||
+		binding.readOnly ||
+		dispatch.readOnly === true ||
+		binding.projectId !== dispatch.projectId ||
+		binding.sessionId !== dispatch.sessionId ||
+		binding.bindingGen !== dispatch.bindingGen ||
+		binding.authorizedBy !== dispatch.authorizedBy
+	) {
+		return { kind: "cancel", reason: "Binding revoked or changed" };
+	}
+	if (dispatch.auto === true && card?.source === "event_center" && !binding.toolIsolationVerified) {
+		return { kind: "cancel", reason: "Worker lacks verified tool isolation for external event dispatch" };
+	}
+	if (dispatch.authorizedBy.startsWith("person:")) {
+		const authorizerId = dispatch.authorizedBy.slice("person:".length) as PersonId;
+		const access = await resolveSessionTicks(
+			root,
+			{ kind: "person", person: authorizerId, name: "" },
+			dispatch.sessionId,
+		);
+		if (!access.allowed || !access.ticks.includes("send")) {
+			return { kind: "cancel", reason: "Original authorizer lost send access" };
+		}
+	}
+	try {
+		const busy = await readSessionBusyState(root, dispatch.sessionId, card?.binding?.goalId);
+		if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
+		return undefined;
+	} catch {
+		return { kind: "cancel", reason: "Target session unavailable" };
+	}
+}
+
 async function resolvePiWorkspace(ctx: Ctx<PiRoamPrincipal>, fallback?: WorkspaceId): Promise<WorkspaceId> {
 	if (fallback !== undefined) return fallback;
 	const things = await ctx.get(Things, {});
@@ -416,24 +469,19 @@ export default defineFacet((host, self) => {
 				return { revision: state.revision };
 			}, ctx);
 
-		const dispatchGuard = async (
+		const dispatchGuard = (
 			root: Ctx<PiRoamPrincipal>,
 			state: BoardState,
-			dispatch: { readonly sessionId: SessionId; readonly projectId: string; readonly cardId: string },
-		): Promise<DispatchGuardResult> => {
-			const binding = state.bindings[dispatch.projectId];
-			if (binding === undefined || !binding.authorized || binding.sessionId !== dispatch.sessionId) {
-				return { kind: "cancel", reason: "Binding revoked or changed" };
-			}
-			const card = state.cards[dispatch.cardId];
-			try {
-				const busy = await readSessionBusyState(root, dispatch.sessionId, card?.binding?.goalId);
-				if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
-				return undefined;
-			} catch (error) {
-				return { kind: "cancel", reason: error instanceof Error ? error.message : String(error) };
-			}
-		};
+			dispatch: {
+				readonly sessionId: SessionId;
+				readonly projectId: string;
+				readonly cardId: string;
+				readonly bindingGen?: number;
+				readonly authorizedBy?: string;
+				readonly readOnly?: boolean;
+				readonly auto?: boolean;
+			},
+		): Promise<DispatchGuardResult> => evaluateDispatchGuard(root, state, dispatch);
 
 		const syncGoalsInternal = (root: Ctx<PiRoamPrincipal>, signal: AbortSignal): Promise<number> =>
 			serialize(async () => {
@@ -624,20 +672,7 @@ export default defineFacet((host, self) => {
 					dispatchId,
 					(dispatch) => deliverDispatchViaSessionControl(root, dispatch),
 					{ now: epochNow(), actor: "scheduler", actorKind: "system", newId: () => uuidv7() },
-					async (state, dispatch) => {
-						const binding = state.bindings[dispatch.projectId];
-						if (binding === undefined || !binding.authorized || binding.sessionId !== dispatch.sessionId) {
-							return { kind: "cancel", reason: "Binding revoked or changed" };
-						}
-						const card = state.cards[dispatch.cardId];
-						try {
-							const busy = await readSessionBusyState(root, dispatch.sessionId, card?.binding?.goalId);
-							if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
-							return undefined;
-						} catch (error) {
-							return { kind: "cancel", reason: error instanceof Error ? error.message : String(error) };
-						}
-					},
+					(state, dispatch) => evaluateDispatchGuard(root, state, dispatch),
 				);
 				if (next.state !== current) {
 					await store.replace({ state: next.state }, root);
@@ -937,12 +972,27 @@ export default defineFacet((host, self) => {
 						const card = current.cards[args.cardId];
 						const binding = card?.projectId ? current.bindings[card.projectId] : undefined;
 						if (binding !== undefined && binding.authorized) {
-							const busy = await readSessionBusyState(ctx, binding.sessionId, card?.binding?.goalId);
-							if (busy.busy) {
-								throw toChordError(
-									new KanbanDomainError("sessionBusy", `Target session busy: ${busy.reason ?? "busy"}`),
-								);
-							}
+							await runtime.value.host.root(async (root) => {
+								if (binding.authorizedBy?.startsWith("person:")) {
+									const authorizerId = binding.authorizedBy.slice("person:".length) as PersonId;
+									const authAccess = await resolveSessionTicks(
+										root,
+										{ kind: "person", person: authorizerId, name: "" },
+										binding.sessionId,
+									);
+									if (!authAccess.allowed || !authAccess.ticks.includes("send")) {
+										throw toChordError(
+											new KanbanDomainError("sessionRevoked", "Original authorizer lost send access"),
+										);
+									}
+								}
+								const busy = await readSessionBusyState(root, binding.sessionId, card?.binding?.goalId);
+								if (busy.busy) {
+									throw toChordError(
+										new KanbanDomainError("sessionBusy", `Target session busy: ${busy.reason ?? "busy"}`),
+									);
+								}
+							}, ctx);
 						}
 						const queued = await serialize(async () => {
 							const latest = clonePlain(store.board.value as BoardState);
@@ -951,7 +1001,12 @@ export default defineFacet((host, self) => {
 							try {
 								res = applyQueueDispatch(
 									latest,
-									{ cardId: args.cardId, expectedVersion: args.expectedVersion, prompt: args.prompt },
+									{
+										cardId: args.cardId,
+										expectedVersion: args.expectedVersion,
+										prompt: args.prompt,
+										autoDispatch: true,
+									},
 									meta,
 								);
 							} catch (error) {
@@ -1321,31 +1376,7 @@ export default defineFacet((host, self) => {
 								snapshotState,
 								{
 									sendDispatch: (dispatch) => deliverDispatchViaSessionControl(root, dispatch),
-									guardDispatch: async (state, dispatch) => {
-										const binding = state.bindings[dispatch.projectId];
-										if (
-											binding === undefined ||
-											!binding.authorized ||
-											binding.sessionId !== dispatch.sessionId
-										) {
-											return { kind: "cancel", reason: "Binding revoked or changed" };
-										}
-										const card = state.cards[dispatch.cardId];
-										try {
-											const busy = await readSessionBusyState(
-												root,
-												dispatch.sessionId,
-												card?.binding?.goalId,
-											);
-											if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
-											return undefined;
-										} catch (error) {
-											return {
-												kind: "cancel",
-												reason: error instanceof Error ? error.message : String(error),
-											};
-										}
-									},
+									guardDispatch: (state, dispatch) => evaluateDispatchGuard(root, state, dispatch),
 									readApprovalOutcome: (requestId) => readNativeApprovalOutcome(root, requestId),
 									validateApproval: (state, approvalId) =>
 										validateLiveTasksForApproval(root, state, approvalId),

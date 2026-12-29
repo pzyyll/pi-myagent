@@ -84,5 +84,23 @@ describe("M3c policy and background dispatch", () => {
 		);
 		assert.deepEqual(sent, [{ sessionId: sA, requestId: queued.dispatch.requestId }]);
 		assert.equal(attempt.dispatch.status, "sent");
+
+		// Missing historical authorization record cancels retry instead of sending.
+		const legacyDispatch = { ...queued.dispatch, status: "pending" as const };
+		delete (legacyDispatch as { authorizedBy?: string }).authorizedBy;
+		const legacyState = {
+			...queued.state,
+			dispatches: { ...queued.state.dispatches, [queued.dispatch.dispatchId]: legacyDispatch },
+		};
+		const cancelledLegacy = await runDispatchAttempt(
+			legacyState,
+			queued.dispatch.dispatchId,
+			async () => {
+				sent.push({ sessionId: "SHOULD_NOT_SEND", requestId: "bad" });
+			},
+			meta(230),
+		);
+		assert.equal(cancelledLegacy.dispatch.status, "cancelled");
+		assert.equal(sent.length, 1);
 	});
 });
