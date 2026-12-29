@@ -21,6 +21,7 @@ it("discovers every Roam plugin from the repository root", async () => {
 			"myroam.ext-prompts",
 			"myroam.ext-status",
 			"myroam.ext-theme",
+			"myroam.kanban",
 			"myroam.my-agent-setting",
 			"myroam.newapi",
 			"myroam.notifications",

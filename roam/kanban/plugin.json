@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "myroam.kanban",
+	"version": "0.1.0",
+	"title": "Kanban",
+	"description": "Global Kanban board and AI orchestrator that coordinates work items, Tasks goals, dispatches and approvals."
+}

@@ -1,0 +1,202 @@
+// Role-guarded Orchestrator and Worker command handlers.
+// Workers may submit evidence or report blockers ONLY on cards bound to their own authenticated session.
+// Neither Workers nor the Orchestrator may delete cards or clear Tasks `requiresReview`; Workers cannot accept cards.
+
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	type BoardState,
+	CARD_LIMITS,
+	type EpochMs,
+	type KanbanCard,
+	type KanbanPriority,
+	formatCardNumber,
+} from "./contract.ts";
+import {
+	addActivity,
+	addAudit,
+	addDecision,
+	applyAcceptCard,
+	applyArchiveCard,
+	applyReturnCard,
+	applyUpdateCard,
+	failDomain,
+	requireCard,
+	type TransitionMeta,
+} from "./store.server.ts";
+
+export type OrchestratorAction =
+	| {
+			readonly kind: "prioritize";
+			readonly cardId: string;
+			readonly expectedVersion: number;
+			readonly priority: KanbanPriority;
+	  }
+	| { readonly kind: "accept"; readonly cardId: string; readonly expectedVersion: number; readonly reason?: string }
+	| { readonly kind: "return"; readonly cardId: string; readonly expectedVersion: number; readonly reason: string }
+	| { readonly kind: "followup_blocked"; readonly cardId: string; readonly note: string }
+	| { readonly kind: "archive_duplicate"; readonly cardId: string; readonly reason: string }
+	| { readonly kind: "delete"; readonly cardId: string }
+	| { readonly kind: "clear_review"; readonly cardId: string };
+
+/** Runs one policy-checked Orchestrator decision, refusing forbidden actions regardless of caller wording. */
+export function runOrchestratorAction(
+	state: BoardState,
+	action: OrchestratorAction,
+	meta: TransitionMeta,
+): { readonly state: BoardState } {
+	if (action.kind === "clear_review") {
+		failDomain("orchestratorCannotClearReview");
+	}
+	if (action.kind === "delete") {
+		failDomain("orchestratorCannotDelete");
+	}
+	if (action.kind === "accept") {
+		if (meta.actorKind === "worker") failDomain("workerForbidden");
+		const res = applyAcceptCard(
+			state,
+			{ cardId: action.cardId, expectedVersion: action.expectedVersion, reason: action.reason },
+			meta,
+		);
+		return {
+			state: addDecision(
+				res.state,
+				meta,
+				action.cardId,
+				action.expectedVersion,
+				"Accepted low-risk Review card",
+				"applied",
+			),
+		};
+	}
+	if (action.kind === "return") {
+		if (meta.actorKind === "worker") failDomain("workerForbidden");
+		const res = applyReturnCard(
+			state,
+			{ cardId: action.cardId, expectedVersion: action.expectedVersion, reason: action.reason },
+			meta,
+		);
+		return {
+			state: addDecision(
+				res.state,
+				meta,
+				action.cardId,
+				action.expectedVersion,
+				`Returned: ${action.reason}`,
+				"applied",
+			),
+		};
+	}
+	if (action.kind === "prioritize") {
+		if (meta.actorKind === "worker") failDomain("workerForbidden");
+		const res = applyUpdateCard(
+			state,
+			{ cardId: action.cardId, expectedVersion: action.expectedVersion, priority: action.priority },
+			{ ...meta, actorKind: meta.actorKind ?? "ai" },
+		);
+		return {
+			state: addDecision(
+				res.state,
+				meta,
+				action.cardId,
+				action.expectedVersion,
+				`Set priority to ${action.priority}`,
+				"applied",
+			),
+		};
+	}
+	if (action.kind === "archive_duplicate") {
+		if (meta.actorKind === "worker") failDomain("workerForbidden");
+		const res = applyArchiveCard(state, { cardId: action.cardId, reason: action.reason }, meta);
+		return { state: res.state };
+	}
+	// followup_blocked
+	if (meta.actorKind === "worker") failDomain("workerForbidden");
+	const card = requireCard(state, action.cardId);
+	const updated = addActivity(
+		{ ...card, updatedAt: meta.now as EpochMs },
+		meta,
+		`Follow-up on blocker: ${action.note.trim().slice(0, 300)}`,
+	);
+	return {
+		state: addAudit(
+			{ ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
+			meta,
+			"orchestrator.followup",
+			`Follow-up on ${formatCardNumber(updated.number)}`,
+			"ok",
+			updated.id,
+		),
+	};
+}
+
+function assertWorkerOwnsCard(card: KanbanCard, callerSessionId: SessionId): void {
+	const ownerSession = card.binding?.sessionId ?? card.workerSessionId;
+	if (ownerSession === undefined || ownerSession !== callerSessionId) {
+		failDomain("workerForbidden", "Worker session does not own this card");
+	}
+}
+
+/** Records verifiable evidence submitted by the card's bound Worker session. */
+export function applyWorkerSubmitEvidence(
+	state: BoardState,
+	input: {
+		readonly cardId: string;
+		readonly callerSessionId: SessionId;
+		readonly label: string;
+		readonly sourceVersion?: string;
+	},
+	meta: TransitionMeta,
+): { readonly state: BoardState; readonly card: KanbanCard } {
+	const card = requireCard(state, input.cardId);
+	if (card.archived !== undefined) failDomain("cardArchived");
+	assertWorkerOwnsCard(card, input.callerSessionId);
+	const label = input.label.trim().slice(0, 500);
+	if (!label) failDomain("evidenceRequired");
+	const item = {
+		id: meta.newId(),
+		label,
+		...(input.sourceVersion === undefined ? {} : { sourceVersion: input.sourceVersion }),
+		stale: false,
+		at: meta.now as EpochMs,
+	};
+	const updated = addActivity(
+		{
+			...card,
+			version: card.version + 1,
+			evidence: [item, ...card.evidence].slice(0, CARD_LIMITS.evidence),
+			updatedAt: meta.now as EpochMs,
+		},
+		meta,
+		`Worker evidence submitted: ${label}`,
+	);
+	return {
+		state: { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
+		card: updated,
+	};
+}
+
+/** Records a blocker reported by the card's bound Worker session. */
+export function applyWorkerReportBlocker(
+	state: BoardState,
+	input: { readonly cardId: string; readonly callerSessionId: SessionId; readonly reason: string },
+	meta: TransitionMeta,
+): { readonly state: BoardState; readonly card: KanbanCard } {
+	const card = requireCard(state, input.cardId);
+	if (card.archived !== undefined) failDomain("cardArchived");
+	assertWorkerOwnsCard(card, input.callerSessionId);
+	const reason = input.reason.trim().slice(0, 300);
+	const updated = addActivity(
+		{
+			...card,
+			version: card.version + 1,
+			flags: { ...card.flags, blockedReason: reason },
+			updatedAt: meta.now as EpochMs,
+		},
+		meta,
+		`Worker reported blocker: ${reason}`,
+	);
+	return {
+		state: { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
+		card: updated,
+	};
+}
