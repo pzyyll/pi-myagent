@@ -21,3 +21,7 @@
 ## Persistent analysis
 
 Save larger analyses in the repository or subproject `docs/` directory under `plans/`, `analysis/`, `specs/`, or `contexts/`. Use lowercase kebab-case `.md` filenames. Add a type prefix when useful.
+
+## UX/UI prototypes
+
+- Ground Pi Roam UX/UI prototypes in capabilities verified in `@earendil-works/pi-roam` types and existing plugins; do not assume unsupported host chrome, rail slots, or navigation flows.
