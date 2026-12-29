@@ -905,8 +905,16 @@ export default defineFacet((host, self) => {
 
 			return {
 				isOrchestrator,
-				bindGoal: (args, ctx) =>
-					serialize(async () => {
+				bindGoal: async (args, ctx) => {
+					// Verify the Goal actually exists in this Worker session's TasksBoard before binding.
+					try {
+						await runtime.value.host.root((root) => readTasksGoal(root, session, args.goalId), ctx);
+					} catch {
+						throw toChordError(
+							new KanbanDomainError("goalMismatch", "Reported Goal does not exist in this session's TasksBoard"),
+						);
+					}
+					return serialize(async () => {
 						const current = clonePlain(store.board.value as BoardState);
 						let res: ReturnType<typeof applyBindGoal>;
 						try {
@@ -921,7 +929,8 @@ export default defineFacet((host, self) => {
 						if (res.state !== current) await store.replace({ state: res.state }, ctx);
 						triggerBackground();
 						return { card: res.card, duplicate: res.duplicate };
-					}),
+					});
+				},
 				reportEvidence: (args, ctx) =>
 					serialize(async () => {
 						const current = clonePlain(store.board.value as BoardState);
