@@ -2,10 +2,15 @@
 // with stable requestIds (never re-sending already sent dispatches), and runs the model-free auto-archive sweep.
 
 import type { BoardState, DispatchRecord } from "./contract.ts";
-import { applyConsumeApproval } from "./approvals.server.ts";
+import { applyConsumeApproval, applyInvalidateApprovalById } from "./approvals.server.ts";
 import { type DispatchGuardResult, runDispatchAttempt } from "./dispatch.server.ts";
 import { runAutoArchiveSweep } from "./scheduler.server.ts";
 import type { TransitionMeta } from "./store.server.ts";
+
+export type ApprovalValidationOutcome =
+	| { readonly kind: "ok" }
+	| { readonly kind: "defer"; readonly reason: string }
+	| { readonly kind: "invalidate"; readonly reason: string };
 
 export type RecoveryPorts = {
 	readonly sendDispatch: (dispatch: DispatchRecord) => Promise<void>;
@@ -15,6 +20,11 @@ export type RecoveryPorts = {
 	) => Promise<
 		{ readonly kind: "approved" | "rejected"; readonly actor: string; readonly reason?: string } | undefined
 	>;
+	readonly validateApproval?: (
+		state: BoardState,
+		approvalId: string,
+		outcome: { readonly kind: "approved" | "rejected"; readonly actor: string; readonly reason?: string },
+	) => Promise<ApprovalValidationOutcome>;
 };
 
 export async function reconcileBoard(
@@ -36,6 +46,14 @@ export async function reconcileBoard(
 		if (approval.status !== "pending") continue;
 		const outcome = await ports.readApprovalOutcome(approval.requestId);
 		if (outcome === undefined) continue;
+		if (outcome.kind === "approved" && ports.validateApproval !== undefined) {
+			const check = await ports.validateApproval(current, approval.id, outcome);
+			if (check.kind === "defer") continue;
+			if (check.kind === "invalidate") {
+				current = applyInvalidateApprovalById(current, approval.id, check.reason, meta);
+				continue;
+			}
+		}
 		try {
 			const settled = applyConsumeApproval(
 				current,
@@ -51,8 +69,9 @@ export async function reconcileBoard(
 			);
 			current = settled.state;
 			approvalsConsumed++;
-		} catch {
-			// Leave approval pending/audit untouched if version drifted, expired, or approver mismatched.
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			current = applyInvalidateApprovalById(current, approval.id, reason, meta);
 		}
 	}
 

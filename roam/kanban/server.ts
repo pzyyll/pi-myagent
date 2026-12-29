@@ -38,8 +38,12 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { measureTree } from "../tasks/domain/progress.ts";
+import { pendingReviewCount } from "../tasks/domain/task.ts";
 import {
 	applyCreateApproval,
+	applyInvalidateCardApprovals,
+	computeEvidenceDigest,
 	computeParamDigest,
 	raiseNativeApproval,
 	readNativeApprovalOutcome,
@@ -71,7 +75,7 @@ import {
 } from "./integrations/tasks.server.ts";
 import { errorMessage } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
-import { reconcileBoard } from "./recovery.server.ts";
+import { type ApprovalValidationOutcome, reconcileBoard } from "./recovery.server.ts";
 import {
 	KanbanBoardDoc,
 	KanbanDomainError,
@@ -193,6 +197,93 @@ async function assertSessionBindingAccess(
 	}
 	if (!readOnly && !access.ticks.includes("send")) {
 		throw toChordError(new KanbanDomainError("forbidden", "Send access is required for a writable binding"));
+	}
+}
+
+async function validateLiveTasksForApproval(
+	root: Ctx<PiRoamPrincipal>,
+	state: BoardState,
+	approvalId: string,
+): Promise<ApprovalValidationOutcome> {
+	const approval = state.approvals[approvalId];
+	if (approval === undefined) return { kind: "invalidate", reason: "Approval record missing" };
+	const card = state.cards[approval.cardId];
+	if (card === undefined || card.archived !== undefined) {
+		return { kind: "invalidate", reason: "Card removed or archived" };
+	}
+	if (approval.dispatchId !== undefined && card.activeDispatchId !== approval.dispatchId) {
+		return { kind: "invalidate", reason: "Dispatch changed since approval request" };
+	}
+	if (approval.goalId !== undefined && card.binding?.goalId !== approval.goalId) {
+		return { kind: "invalidate", reason: "Bound Goal changed since approval request" };
+	}
+	if (approval.evidenceDigest !== undefined && computeEvidenceDigest(card.evidence) !== approval.evidenceDigest) {
+		return { kind: "invalidate", reason: "Card evidence changed since approval request" };
+	}
+	const needsTasksCheck =
+		approval.goalId !== undefined ||
+		(card.binding?.status === "active" && (approval.action === "accept" || approval.action === "transition_done"));
+	if (!needsTasksCheck) return { kind: "ok" };
+	if (card.binding === undefined || card.binding.status !== "active") {
+		return { kind: "invalidate", reason: "Tasks Goal binding is no longer active" };
+	}
+	try {
+		const { tree } = await readTasksGoal(root, card.binding.sessionId, card.binding.goalId);
+		const measure = measureTree(tree);
+		const waiting = pendingReviewCount(tree.tasks);
+		if (waiting > 0) {
+			return { kind: "invalidate", reason: "Tasks human sign-off (requiresReview) is pending" };
+		}
+		if (measure.total === 0 || measure.completed !== measure.total) {
+			return { kind: "invalidate", reason: `Tasks Goal is incomplete (${measure.percent}%)` };
+		}
+		if (approval.goalRevision !== undefined && tree.revision !== approval.goalRevision) {
+			return { kind: "invalidate", reason: "Tasks Goal revision changed since approval request" };
+		}
+		return { kind: "ok" };
+	} catch {
+		return { kind: "defer", reason: "Tasks Goal could not be re-read" };
+	}
+}
+
+async function assertLiveTasksReadyForDone(
+	ctx: Ctx<PiRoamPrincipal>,
+	store: {
+		readonly board: { readonly value: unknown };
+		readonly replace: (args: { readonly state: BoardState }, ctx: Context) => Promise<unknown>;
+	},
+	serialize: <T>(work: () => Promise<T>) => Promise<T>,
+	cardId: string,
+	meta: TransitionMeta,
+): Promise<void> {
+	const current = clonePlain(store.board.value as BoardState);
+	const card = current.cards[cardId];
+	if (card === undefined || card.binding?.status !== "active") return;
+	let tree: Awaited<ReturnType<typeof readTasksGoal>>["tree"];
+	try {
+		({ tree } = await readTasksGoal(ctx, card.binding.sessionId, card.binding.goalId));
+	} catch (error) {
+		throw toChordError(
+			new KanbanDomainError(
+				"syncErrorBlocksAccept",
+				error instanceof Error ? error.message : "Tasks Goal could not be read",
+			),
+		);
+	}
+	const measure = measureTree(tree);
+	const waiting = pendingReviewCount(tree.tasks);
+	if (waiting > 0 || measure.total === 0 || measure.completed !== measure.total) {
+		const reason =
+			waiting > 0
+				? "Tasks human sign-off (requiresReview) is still pending"
+				: `Tasks Goal is not 100% complete (${measure.percent}%)`;
+		await serialize(async () => {
+			const latest = clonePlain(store.board.value as BoardState);
+			const synced = applySyncGoalTree(latest, cardId, tree, meta).state;
+			const inv = applyInvalidateCardApprovals(synced, cardId, reason, meta).state;
+			await store.replace({ state: inv }, ctx);
+		});
+		throw toChordError(new KanbanDomainError("approvalInvalid", reason));
 	}
 }
 
@@ -350,6 +441,7 @@ export default defineFacet((host, self) => {
 						sendDispatch: (dispatch) => deliverDispatchViaSessionControl(root, dispatch),
 						guardDispatch: (state, dispatch) => dispatchGuard(root, state, dispatch),
 						readApprovalOutcome: (requestId) => readNativeApprovalOutcome(root, requestId),
+						validateApproval: (state, approvalId) => validateLiveTasksForApproval(root, state, approvalId),
 					},
 					{ now: epochNow(), actor: "recovery", actorKind: "system", newId: () => uuidv7() },
 				);
@@ -539,10 +631,42 @@ export default defineFacet((host, self) => {
 		const approver =
 			input.approver?.trim() ||
 			(snapshot.config.approverPersonId ? `person:${snapshot.config.approverPersonId}` : meta.actor);
+		let goalRevision = card.goalSummary?.syncVersion;
+		if (card.binding?.status === "active") {
+			try {
+				const { tree } = await readTasksGoal(ctx, card.binding.sessionId, card.binding.goalId);
+				const measure = measureTree(tree);
+				const waiting = pendingReviewCount(tree.tasks);
+				goalRevision = tree.revision;
+				if (
+					(input.action === "accept" || input.action === "transition_done") &&
+					(waiting > 0 || measure.total === 0 || measure.completed !== measure.total)
+				) {
+					throw toChordError(
+						new KanbanDomainError(
+							"approvalInvalid",
+							waiting > 0
+								? "Tasks human sign-off (requiresReview) is pending"
+								: `Tasks Goal is not 100% complete (${measure.percent}%)`,
+						),
+					);
+				}
+			} catch (error) {
+				if (error instanceof KanbanDomainError || (error && typeof error === "object" && "code" in error)) {
+					throw error;
+				}
+				throw toChordError(new KanbanDomainError("syncErrorBlocksAccept", "Tasks Goal could not be read"));
+			}
+		}
+		const evidenceDigest = computeEvidenceDigest(card.evidence);
 		const paramDigest = computeParamDigest({
 			action: input.action,
 			cardId: card.id,
 			cardVersion: card.version,
+			dispatchId: card.activeDispatchId ?? null,
+			goalId: card.binding?.goalId ?? null,
+			goalRevision: goalRevision ?? null,
+			evidenceDigest,
 			target,
 			plan: input.plan,
 		});
@@ -596,6 +720,10 @@ export default defineFacet((host, self) => {
 						id: approvalId,
 						cardId: card.id,
 						expectedCardVersion: card.version,
+						dispatchId: card.activeDispatchId,
+						goalId: card.binding?.goalId,
+						goalRevision,
+						evidenceDigest,
 						action: input.action,
 						paramDigest,
 						target,
@@ -957,11 +1085,15 @@ export default defineFacet((host, self) => {
 						const res = applyUpdateCard(s, args, meta);
 						return { state: res.state, result: res.card };
 					}),
-				moveCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				moveCard: async (args, ctx) => {
+					if (args.stage === "done") {
+						await assertLiveTasksReadyForDone(ctx, store, serialize, args.cardId, makeMeta());
+					}
+					return mutate(ctx, (s, meta) => {
 						const res = applyMoveCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+				},
 				archiveCard: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyArchiveCard(s, args, meta);
@@ -982,11 +1114,13 @@ export default defineFacet((host, self) => {
 						const res = applyDeleteCard(s, args, meta);
 						return { state: res.state, result: { deleted: res.deleted, cardId: res.cardId } };
 					}),
-				acceptCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				acceptCard: async (args, ctx) => {
+					await assertLiveTasksReadyForDone(ctx, store, serialize, args.cardId, makeMeta());
+					return mutate(ctx, (s, meta) => {
 						const res = applyAcceptCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+				},
 				returnCard: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyReturnCard(s, args, meta);
@@ -1128,6 +1262,8 @@ export default defineFacet((host, self) => {
 										}
 									},
 									readApprovalOutcome: (requestId) => readNativeApprovalOutcome(root, requestId),
+									validateApproval: (state, approvalId) =>
+										validateLiveTasksForApproval(root, state, approvalId),
 								},
 								{ now: epochNow(), actor: "recovery", actorKind: "system", newId: () => uuidv7() },
 							);

@@ -10,6 +10,7 @@ import {
 	type BoardState,
 	DEFAULT_APPROVAL_TTL_MS,
 	type EpochMs,
+	type EvidenceItem,
 	KanbanApprovalRequest,
 	formatCardNumber,
 } from "./contract.ts";
@@ -38,6 +39,98 @@ export function computeParamDigest(params: Record<string, unknown>): string {
 	return `sha256:${createHash("sha256").update(canonical).digest("hex").slice(0, 24)}`;
 }
 
+/** Computes a deterministic SHA-256 digest of non-stale evidence entries for invalidating stale approvals. */
+export function computeEvidenceDigest(evidence: readonly EvidenceItem[]): string {
+	const items = evidence
+		.filter((item) => !item.stale)
+		.map((item) => ({ label: item.label, sourceVersion: item.sourceVersion ?? null }))
+		.sort((a, b) => a.label.localeCompare(b.label) || String(a.sourceVersion).localeCompare(String(b.sourceVersion)));
+	return computeParamDigest({ evidence: items });
+}
+
+/** Marks all pending approvals on `cardId` as invalidated and clears `flags.awaitingApproval`. */
+export function applyInvalidateCardApprovals(
+	state: BoardState,
+	cardId: string,
+	reason: string,
+	meta: TransitionMeta,
+): { readonly state: BoardState; readonly invalidated: number } {
+	const now = meta.now as EpochMs;
+	const clean = reason.trim().slice(0, 400) || "Card state changed";
+	let changed = 0;
+	const nextApprovals = { ...state.approvals };
+	for (const [id, row] of Object.entries(state.approvals)) {
+		if (row.cardId === cardId && row.status === "pending") {
+			nextApprovals[id] = { ...row, status: "invalidated", reason: clean };
+			changed++;
+		}
+	}
+	if (changed === 0) return { state, invalidated: 0 };
+	const card = state.cards[cardId];
+	const nextCards =
+		card === undefined
+			? state.cards
+			: {
+					...state.cards,
+					[cardId]: addActivity(
+						{ ...card, flags: { ...card.flags, awaitingApproval: false }, updatedAt: now },
+						meta,
+						`Invalidated ${changed} pending approval(s): ${clean}`,
+					),
+				};
+	return {
+		state: addAudit(
+			{ ...state, revision: state.revision + 1, cards: nextCards, approvals: nextApprovals },
+			meta,
+			"approval.invalidated",
+			`Invalidated ${changed} pending approval(s): ${clean}`,
+			"ok",
+			cardId,
+		),
+		invalidated: changed,
+	};
+}
+
+/** Marks a single pending approval as invalidated and refreshes the card's `awaitingApproval` flag. */
+export function applyInvalidateApprovalById(
+	state: BoardState,
+	approvalId: string,
+	reason: string,
+	meta: TransitionMeta,
+): BoardState {
+	const row = state.approvals[approvalId];
+	if (row === undefined || row.status !== "pending") return state;
+	const now = meta.now as EpochMs;
+	const clean = reason.trim().slice(0, 400) || "Approval invalidated";
+	const nextApprovals = {
+		...state.approvals,
+		[approvalId]: { ...row, status: "invalidated" as const, reason: clean },
+	};
+	const stillPending = Object.values(nextApprovals).some(
+		(item) => item.cardId === row.cardId && item.status === "pending",
+	);
+	const card = state.cards[row.cardId];
+	const nextCards =
+		card === undefined
+			? state.cards
+			: {
+					...state.cards,
+					[row.cardId]: addActivity(
+						{ ...card, flags: { ...card.flags, awaitingApproval: stillPending }, updatedAt: now },
+						meta,
+						`Approval ${approvalId} invalidated: ${clean}`,
+					),
+				};
+	return addAudit(
+		{ ...state, revision: state.revision + 1, cards: nextCards, approvals: nextApprovals },
+		meta,
+		"approval.invalidated",
+		`${approvalId}: ${clean}`,
+		"refused",
+		row.cardId,
+	);
+}
+
 /** Creates a pending approval record on the board, refusing re-requests identical to an already-rejected decision. */
 export function applyCreateApproval(
 	state: BoardState,
@@ -53,6 +146,10 @@ export function applyCreateApproval(
 		readonly alternative: string;
 		readonly recommendation: string;
 		readonly requestId: string;
+		readonly dispatchId?: string;
+		readonly goalId?: string;
+		readonly goalRevision?: number;
+		readonly evidenceDigest?: string;
 		readonly expectedCardVersion?: number;
 		readonly ttlMs?: number;
 	},
@@ -84,6 +181,10 @@ export function applyCreateApproval(
 		requestId: input.requestId,
 		cardId: card.id,
 		cardVersion: card.version,
+		...(input.dispatchId === undefined ? {} : { dispatchId: input.dispatchId }),
+		...(input.goalId === undefined ? {} : { goalId: input.goalId }),
+		...(input.goalRevision === undefined ? {} : { goalRevision: input.goalRevision }),
+		...(input.evidenceDigest === undefined ? {} : { evidenceDigest: input.evidenceDigest }),
 		action: input.action,
 		paramDigest: input.paramDigest,
 		target: input.target,
@@ -149,8 +250,27 @@ export function applyConsumeApproval(
 
 	const card = requireCard(state, existing.cardId);
 	if (card.version !== existing.cardVersion) failDomain("approvalInvalid", "Card version drifted since request");
+	if (existing.dispatchId !== undefined && card.activeDispatchId !== existing.dispatchId) {
+		failDomain("approvalInvalid", "Dispatch changed since approval request");
+	}
+	if (existing.goalId !== undefined && card.binding?.goalId !== existing.goalId) {
+		failDomain("approvalInvalid", "Bound Goal changed since approval request");
+	}
+	if (existing.goalRevision !== undefined && card.goalSummary?.syncVersion !== existing.goalRevision) {
+		failDomain("approvalInvalid", "Tasks Goal revision drifted since approval request");
+	}
+	if (existing.evidenceDigest !== undefined && computeEvidenceDigest(card.evidence) !== existing.evidenceDigest) {
+		failDomain("approvalInvalid", "Card evidence changed since approval request");
+	}
 	if (input.decision === "approve" && (card.flags.syncError || card.goalSummary?.syncError)) {
 		failDomain("syncErrorBlocksAccept");
+	}
+	if (
+		input.decision === "approve" &&
+		(existing.action === "accept" || existing.action === "transition_done") &&
+		(card.goalSummary?.waitingReview ?? 0) > 0
+	) {
+		failDomain("approvalInvalid", "Tasks human sign-off (requiresReview) is still pending");
 	}
 
 	const now = meta.now as EpochMs;

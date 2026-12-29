@@ -565,4 +565,215 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			{ principal: { kind: "worker", session: sessionOrch } },
 		);
 	});
+
+	it("R01: invalidates stale Inbox approvals and blocks direct Done when Tasks Goal reopens with requiresReview", async () => {
+		const sessionR01 = await inst.makeSession("Worker R01");
+		const card = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r01",
+					label: "Project R01",
+					provider: "github",
+					repoId: "repo-r01",
+					sessionId: sessionR01,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			return (await b.createCard!(
+				{ title: "R01 Approval Card", projectId: "proj-r01" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+
+		const dispatch = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.dispatchCard!({ cardId: card.id, expectedVersion: card.version } as never, ctx as never)) as {
+				readonly dispatchId: string;
+			};
+		});
+
+		const goal = await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionR01 });
+			try {
+				const res = await tasks.execute(
+					{
+						command: {
+							kind: "create",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: 0,
+							tasks: [{ title: "R01 task", weight: 1, key: "r1" }],
+						},
+					},
+					ctx,
+				);
+				const taskId = (res.result as { readonly tasks: readonly { readonly task: string }[] }).tasks[0]!.task;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: res.revision,
+							task: taskId as never,
+							stage: "done",
+							evidence: ["r01-initial.log"],
+						},
+					},
+					ctx,
+				);
+				return { goalId: tasks.snapshot.value.active, taskId };
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionR01 });
+				try {
+					await bridge.bindGoal({ cardId: card.id, goalId: goal.goalId, dispatchId: dispatch.dispatchId }, ctx);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionR01 } },
+		);
+
+		await waitForBoard((b) => b.cards[card.id]?.stage === "review", "R01 card promoted to review");
+
+		// Request Inbox approval while Goal is 100%.
+		const oldApproval = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.requestApproval!(
+				{
+					cardId: card.id,
+					action: "accept",
+					plan: "Accept R01 v1",
+					risk: "Reopen risk",
+					alternative: "Return",
+					recommendation: "Approve if still 100%",
+				} as never,
+				ctx as never,
+			)) as ApprovalRecord;
+		});
+
+		// Reopen the Tasks Goal to 0% with requiresReview: true, then IMMEDIATELY approve old request BEFORE sync!
+		await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionR01 });
+			try {
+				const rev = tasks.snapshot.value.tree.revision;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: rev,
+							task: goal.taskId as never,
+							stage: "review",
+							requiresReview: true,
+						},
+					},
+					ctx,
+				);
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		// Direct acceptCard and moveCard to Done must also refuse while live Tasks Goal has pending sign-off.
+		await assert.rejects(() =>
+			withBoard(inst.owner, async (ctx, b) => {
+				const cur = b.board.value.cards[card.id]!;
+				return b.acceptCard!({ cardId: card.id, expectedVersion: cur.version } as never, ctx as never);
+			}),
+		);
+		await assert.rejects(() =>
+			withBoard(inst.owner, async (ctx, b) => {
+				const cur = b.board.value.cards[card.id]!;
+				return b.moveCard!({ cardId: card.id, expectedVersion: cur.version, stage: "done" } as never, ctx as never);
+			}),
+		);
+
+		const ownerClient = await inst.server.client(
+			{ kind: "person", person: inst.owner.person, name: inst.owner.name },
+			context,
+		);
+		await ownerClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: oldApproval.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.reconcile!({} as never, ctx as never);
+		});
+
+		const afterReopenApprove = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.notEqual(afterReopenApprove.cards[card.id]?.stage, "done");
+		assert.equal(afterReopenApprove.approvals[oldApproval.id]?.status, "invalidated");
+
+		// Re-complete the Goal with fresh evidence -> card returns to review; old approval stays invalidated!
+		await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionR01 });
+			try {
+				const rev = tasks.snapshot.value.tree.revision;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: rev,
+							task: goal.taskId as never,
+							stage: "done",
+							evidence: ["r01-final-signed.log"],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		await waitForBoard((b) => b.cards[card.id]?.stage === "review", "R01 card back to review");
+		const afterRecomplete = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.equal(afterRecomplete.approvals[oldApproval.id]?.status, "invalidated");
+		assert.notEqual(afterRecomplete.cards[card.id]?.stage, "done");
+
+		// New approval for the updated state succeeds once.
+		const newApproval = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.requestApproval!(
+				{
+					cardId: card.id,
+					action: "accept",
+					plan: "Accept R01 v2",
+					risk: "Low risk after re-sign-off",
+					alternative: "Return",
+					recommendation: "Approve once",
+				} as never,
+				ctx as never,
+			)) as ApprovalRecord;
+		});
+		await ownerClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: newApproval.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+		const finalBoard = await waitForBoard(
+			(b) => b.cards[card.id]?.stage === "done" && b.approvals[newApproval.id]?.status === "consumed",
+			"R01 new approval consumed once",
+		);
+		assert.equal(finalBoard.approvals[oldApproval.id]?.status, "invalidated");
+	});
 });

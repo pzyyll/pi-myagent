@@ -7,6 +7,7 @@ import type { Ctx, PiRoamPrincipal, SessionId } from "@earendil-works/pi-roam/v1
 import { TasksBoard, type TaskTree, type TasksSnapshot, type TreeId } from "../../tasks/contract.ts";
 import { measureTree } from "../../tasks/domain/progress.ts";
 import { pendingReviewCount } from "../../tasks/domain/task.ts";
+import { applyInvalidateCardApprovals, computeEvidenceDigest } from "../approvals.server.ts";
 import {
 	type BoardState,
 	CARD_LIMITS,
@@ -122,7 +123,7 @@ export function applyBindGoal(
 		meta,
 		`Bound Goal ${input.goalId} on ${input.sessionId}`,
 	);
-	const next = addAudit(
+	let next = addAudit(
 		{
 			...state,
 			revision: state.revision + 1,
@@ -134,7 +135,8 @@ export function applyBindGoal(
 		"ok",
 		updated.id,
 	);
-	return { state: next, card: updated, duplicate: false };
+	next = applyInvalidateCardApprovals(next, updated.id, "Goal binding changed", meta).state;
+	return { state: next, card: next.cards[updated.id]!, duplicate: false };
 }
 
 function currentStepOf(tree: TaskTree): string {
@@ -242,7 +244,7 @@ export function applySyncGoalTree(
 		acceptedAt = undefined;
 		doneAt = undefined;
 		activityText = `Goal ${tree.id} reopened (${measure.percent}%); prior acceptance invalidated`;
-	} else if (!isComplete && card.stage === "review" && card.archived === undefined && !card.flags.awaitingApproval) {
+	} else if (!isComplete && card.stage === "review" && card.archived === undefined) {
 		stage = "in_progress";
 		order = nextOrderInStage(state, "in_progress");
 		activityText = `Goal ${tree.id} is no longer 100% (${measure.percent}%); returned to In Progress`;
@@ -265,12 +267,31 @@ export function applySyncGoalTree(
 	if (doneAt === undefined) delete (nextCard as { doneAt?: EpochMs }).doneAt;
 
 	const finalCard = activityText === undefined ? nextCard : addActivity(nextCard, meta, activityText);
-	const nextState: BoardState = {
+	const prevEvidenceDigest = computeEvidenceDigest(card.evidence);
+	const nextEvidenceDigest = computeEvidenceDigest(evidence);
+	const shouldInvalidate =
+		!isComplete ||
+		waitingReview > 0 ||
+		prevEvidenceDigest !== nextEvidenceDigest ||
+		(card.stage === "done" && !isComplete);
+	let nextState: BoardState = {
 		...state,
 		revision: state.revision + 1,
 		cards: { ...state.cards, [finalCard.id]: finalCard },
 	};
-	return { state: nextState, card: finalCard };
+	if (
+		shouldInvalidate &&
+		Object.values(nextState.approvals).some((row) => row.cardId === card.id && row.status === "pending")
+	) {
+		const invReason =
+			waitingReview > 0
+				? "Tasks human sign-off (requiresReview) is pending"
+				: !isComplete
+					? `Tasks Goal regressed to ${measure.percent}%`
+					: "Card evidence changed";
+		nextState = applyInvalidateCardApprovals(nextState, card.id, invReason, meta).state;
+	}
+	return { state: nextState, card: nextState.cards[finalCard.id]! };
 }
 
 /** Records a Tasks sync failure while preserving `lastSyncAt` so stale progress cannot authorize acceptance. */

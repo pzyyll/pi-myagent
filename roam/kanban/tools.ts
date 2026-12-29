@@ -3,6 +3,7 @@
 // Neither Workers nor the Orchestrator may delete cards or clear Tasks `requiresReview`; Workers cannot accept cards.
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { applyInvalidateCardApprovals } from "./approvals.server.ts";
 import {
 	type BoardState,
 	CARD_LIMITS,
@@ -169,10 +170,9 @@ export function applyWorkerSubmitEvidence(
 		meta,
 		`Worker evidence submitted: ${label}`,
 	);
-	return {
-		state: { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } },
-		card: updated,
-	};
+	const baseState = { ...state, revision: state.revision + 1, cards: { ...state.cards, [updated.id]: updated } };
+	const invalidated = applyInvalidateCardApprovals(baseState, updated.id, "Evidence changed", meta).state;
+	return { state: invalidated, card: invalidated.cards[updated.id]! };
 }
 
 /** Records a blocker reported by the card's bound Worker session. */

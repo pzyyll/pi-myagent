@@ -115,6 +115,31 @@ export function hasPendingApproval(state: BoardState, cardId: string): boolean {
 	return Object.values(state.approvals).some((row) => row.cardId === cardId && row.status === "pending");
 }
 
+function invalidatePendingForCard(state: BoardState, cardId: string, reason: string, meta: TransitionMeta): BoardState {
+	let changed = 0;
+	const nextApprovals = { ...state.approvals };
+	for (const [id, row] of Object.entries(state.approvals)) {
+		if (row.cardId === cardId && row.status === "pending") {
+			nextApprovals[id] = { ...row, status: "invalidated", reason };
+			changed++;
+		}
+	}
+	if (changed === 0) return state;
+	const card = state.cards[cardId];
+	const nextCards =
+		card === undefined
+			? state.cards
+			: {
+					...state.cards,
+					[cardId]: addActivity(
+						{ ...card, flags: { ...card.flags, awaitingApproval: false }, updatedAt: meta.now as EpochMs },
+						meta,
+						`Invalidated ${changed} pending approval(s): ${reason}`,
+					),
+				};
+	return { ...state, cards: nextCards, approvals: nextApprovals };
+}
+
 export function hasValidEvidence(card: KanbanCard): boolean {
 	return card.evidence.some((item) => !item.stale);
 }
@@ -263,7 +288,7 @@ export function applyUpdateCard(
 			? `Updated manually (v${nextVersion}); older AI decisions locked`
 			: `Updated card (v${nextVersion})`,
 	);
-	const next = addAudit(
+	let next = addAudit(
 		{
 			...state,
 			revision: state.revision + 1,
@@ -275,7 +300,10 @@ export function applyUpdateCard(
 		"ok",
 		updated.id,
 	);
-	return { state: next, card: updated };
+	if (nextProjectId !== existing.projectId) {
+		next = invalidatePendingForCard(next, updated.id, "Project assignment changed", meta);
+	}
+	return { state: next, card: next.cards[updated.id]! };
 }
 
 /** Moves or reorders a card with optimistic version locking and unified Review/Done guards. */
@@ -341,7 +369,7 @@ export function applyMoveCard(
 	const updated = stageChanged
 		? addActivity(moved, meta, `Moved ${existing.stage} -> ${targetStage} (v${nextVersion})`)
 		: moved;
-	const next = addAudit(
+	let next = addAudit(
 		{
 			...state,
 			revision: state.revision + 1,
@@ -355,7 +383,10 @@ export function applyMoveCard(
 		"ok",
 		updated.id,
 	);
-	return { state: next, card: updated };
+	if (stageChanged && existing.stage === "review" && targetStage !== "done") {
+		next = invalidatePendingForCard(next, updated.id, `Moved from review to ${targetStage}`, meta);
+	}
+	return { state: next, card: next.cards[updated.id]! };
 }
 
 /** Archives one card while refusing active, queued, or pending-approval cards. */
@@ -570,7 +601,7 @@ export function applyReturnCard(
 		meta,
 		`Returned to In Progress: ${input.reason.trim()}`,
 	);
-	const next = addAudit(
+	let next = addAudit(
 		{
 			...state,
 			revision: state.revision + 1,
@@ -582,7 +613,8 @@ export function applyReturnCard(
 		"ok",
 		updated.id,
 	);
-	return { state: next, card: updated };
+	next = invalidatePendingForCard(next, updated.id, "Card returned to In Progress", meta);
+	return { state: next, card: next.cards[updated.id]! };
 }
 
 /** Updates board-level configuration (`runMode`, `paused`, `autoArchiveDays`, `orchestratorSessionId`). */
