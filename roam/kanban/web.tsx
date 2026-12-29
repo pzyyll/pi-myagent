@@ -22,9 +22,6 @@ import { messages } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 import styles from "./board.module.css";
 
-const KANBAN_ICON_PATH =
-	"M19.5 2h-15A2.5 2.5 0 0 0 2 4.5v15A2.5 2.5 0 0 0 4.5 22h15a2.5 2.5 0 0 0 2.5-2.5v-15A2.5 2.5 0 0 0 19.5 2m-8.8 15.2a1.2 1.2 0 0 1-1.2 1.2H5.8c-.66 0-1.2-.54-1.2-1.2V5.8a1.2 1.2 0 0 1 1.2-1.2h3.7c.66 0 1.2.54 1.2 1.2zm8.7-5c0 .66-.54 1.2-1.2 1.2h-3.7c-.66 0-1.2-.54-1.2-1.2V5.8c0-.66.54-1.2 1.2-1.2h3.7c.66 0 1.2.54 1.2 1.2z";
-
 function KanbanIcon() {
 	return (
 		<svg
@@ -36,7 +33,10 @@ function KanbanIcon() {
 			xmlns="http://www.w3.org/2000/svg"
 		>
 			<path d="M0 0h24v24H0z" fill="none" />
-			<path d={KANBAN_ICON_PATH} fill="currentColor" />
+			<g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5">
+				<path d="M6 22H6.5C8.39 22 9.33 22 9.91 21.41C10.5 20.83 10.5 19.89 10.5 18V6C10.5 4.11 10.5 3.17 9.91 2.59C9.33 2 8.39 2 6.5 2H6C4.11 2 3.17 2 2.59 2.59C2 3.17 2 4.11 2 6V18C2 19.89 2 20.83 2.59 21.41C3.17 22 4.11 22 6 22Z" />
+				<path d="M17.5 16H18C19.89 16 20.83 16 21.41 15.41C22 14.83 22 13.89 22 12V6C22 4.11 22 3.17 21.41 2.59C20.83 2 19.89 2 18 2H17.5C15.61 2 14.67 2 14.09 2.59C13.5 3.17 13.5 4.11 13.5 6V12C13.5 13.89 13.5 14.83 14.09 15.41C14.67 16 15.61 16 17.5 16Z" />
+			</g>
 		</svg>
 	);
 }
