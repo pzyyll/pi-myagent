@@ -3,12 +3,13 @@
 
 import type { BoardState, DispatchRecord } from "./contract.ts";
 import { applyConsumeApproval } from "./approvals.server.ts";
-import { runDispatchAttempt } from "./dispatch.server.ts";
+import { type DispatchGuardResult, runDispatchAttempt } from "./dispatch.server.ts";
 import { runAutoArchiveSweep } from "./scheduler.server.ts";
 import type { TransitionMeta } from "./store.server.ts";
 
 export type RecoveryPorts = {
 	readonly sendDispatch: (dispatch: DispatchRecord) => Promise<void>;
+	readonly guardDispatch?: (state: BoardState, dispatch: DispatchRecord) => Promise<DispatchGuardResult>;
 	readonly readApprovalOutcome: (
 		requestId: string,
 	) => Promise<
@@ -60,7 +61,13 @@ export async function reconcileBoard(
 		for (const dispatch of Object.values(current.dispatches)) {
 			if (dispatch.status !== "pending" && dispatch.status !== "failed") continue;
 			if (dispatch.nextAttemptAt > meta.now) continue;
-			const attempted = await runDispatchAttempt(current, dispatch.dispatchId, ports.sendDispatch, meta);
+			const attempted = await runDispatchAttempt(
+				current,
+				dispatch.dispatchId,
+				ports.sendDispatch,
+				meta,
+				ports.guardDispatch,
+			);
 			current = attempted.state;
 			if (attempted.dispatch.status === "sent") dispatchesRetried++;
 		}

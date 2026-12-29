@@ -59,6 +59,40 @@ describe("M1 board domain", () => {
 		);
 	});
 
+	it("rejects moving an empty card directly from backlog or in_progress into done without evidence or explicit reason", () => {
+		const { state: s1, card } = applyCreateCard(
+			emptyBoardState(),
+			{ title: "Empty card" },
+			{ now: 1000, actor: "person:owner", newId: () => "c-1" },
+		);
+		assert.throws(
+			() =>
+				applyMoveCard(
+					s1,
+					{ cardId: card.id, expectedVersion: 1, stage: "done" },
+					{ now: 1100, actor: "person:owner", newId: () => "act-1" },
+				),
+			(err: unknown) => err instanceof KanbanDomainError && err.code === "invalidTransition",
+		);
+		const inProg = applyMoveCard(
+			s1,
+			{ cardId: card.id, expectedVersion: 1, stage: "in_progress" },
+			{ now: 1150, actor: "person:owner", newId: () => "act-2" },
+		);
+		assert.throws(
+			() =>
+				applyMoveCard(
+					inProg.state,
+					{ cardId: card.id, expectedVersion: 2, stage: "done" },
+					{ now: 1200, actor: "person:owner", newId: () => "act-3" },
+				),
+			(err: unknown) =>
+				err instanceof KanbanDomainError && (err.code === "invalidTransition" || err.code === "evidenceRequired"),
+		);
+		assert.equal(inProg.state.cards[card.id]!.acceptedAt, undefined);
+		assert.equal(inProg.state.cards[card.id]!.doneAt, undefined);
+	});
+
 	it("locks manual overrides so older AI updates cannot overwrite them", () => {
 		const { state: s1, card } = applyCreateCard(
 			emptyBoardState(),

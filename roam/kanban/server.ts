@@ -1,43 +1,82 @@
-// Server facet for `myroam.kanban`: serves the global `KanbanBoardKind` thing, registers the native Inbox
-// `KanbanApprovalRequest` type, persists all board state atomically in `KanbanBoardDoc`, runs background dispatches
-// via `SessionControl` outside page request lifetimes, syncs bound Tasks goals, and reconciles on recovery.
+// Server facet for `myroam.kanban`: serves the global `KanbanBoardKind` thing with live `SessionAccess`-scoped
+// redaction, serves the session-scoped `KanbanAgentBridge` remote for authenticated Worker/Orchestrator tools,
+// registers the native Inbox `KanbanApprovalRequest` type, persists all board state atomically in `KanbanBoardDoc`,
+// and runs an owned background reconciliation/sync/dispatch/wakeup loop tied to the store's lifecycle.
 
 import {
+	type Admission,
+	type AdmitSelf,
+	allow,
 	BACKGROUND_CONTEXT,
+	type Context,
 	type Ctx,
+	constant,
 	defineFacet,
+	deny,
+	type EpochMs,
 	epochNow,
 	forbidden,
+	int,
 	invalid,
+	method,
+	obj,
 	type PiRoamPrincipal,
+	type Reference,
 	type SessionId,
 	until,
 	uuidv7,
-	obj,
-	method,
-	int,
+	type Watchable,
+	withAbortSignal,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerKey,
 	ServerRuntime,
 	serveRequestTypes,
 	SessionAccess,
+	Things,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
-import { readNativeApprovalOutcome } from "./approvals.server.ts";
-import { type BoardState, BoardState as BoardStateSchema, KanbanApprovalRequest, KanbanBoardKind } from "./contract.ts";
-import { applyQueueDispatch, deliverDispatchViaSessionControl, runDispatchAttempt } from "./dispatch.server.ts";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	applyCreateApproval,
+	computeParamDigest,
+	raiseNativeApproval,
+	readNativeApprovalOutcome,
+} from "./approvals.server.ts";
+import {
+	type AgentCardSummary,
+	type BoardState,
+	BoardState as BoardStateSchema,
+	KanbanAgentBridge,
+	KanbanApprovalRequest,
+	KanbanBoardKind,
+	formatCardNumber,
+} from "./contract.ts";
+import {
+	type DispatchGuardResult,
+	applyQueueDispatch,
+	deliverDispatchViaSessionControl,
+	runDispatchAttempt,
+} from "./dispatch.server.ts";
 import { applyIngest } from "./ingest.server.ts";
 import {
+	applyBindGoal,
 	applySyncGoalError,
 	applySyncGoalTree,
+	readSessionBusyState,
 	readTasksGoal,
-	redactCardForReader,
+	redactBoardForReader,
+	referencedSessionIds,
 } from "./integrations/tasks.server.ts";
 import { errorMessage } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 import { reconcileBoard } from "./recovery.server.ts";
 import {
+	KanbanBoardDoc,
+	KanbanDomainError,
+	type TransitionMeta,
+	addAudit,
 	applyAcceptCard,
 	applyArchiveCard,
 	applyBatchArchive,
@@ -50,12 +89,15 @@ import {
 	applyUpdateCard,
 	applyUpdateConfig,
 	applyUpsertBinding,
-	KanbanBoardDoc,
-	KanbanDomainError,
-	type TransitionMeta,
+	failDomain,
+	requireCard,
 } from "./store.server.ts";
+import { applyWorkerReportBlocker, applyWorkerSubmitEvidence, runOrchestratorAction } from "./tools.ts";
 
-/** Internal local store exposing the single persisted `KanbanBoardDoc`. */
+const BACKGROUND_INTERVAL_MS = 2_000;
+const WAKE_AUTHOR = { kind: "plugin" as const, plugin: kanbanPlugin.name, name: "Kanban" };
+
+/** Internal local store exposing the single persisted `KanbanBoardDoc` and owning the background loop. */
 const KanbanStore = kanbanPlugin.local("store", {
 	version: 1,
 	params: {},
@@ -80,14 +122,16 @@ function toChordError(error: unknown): unknown {
 	return invalid("args", error.message, { message: msg });
 }
 
-function actorFrom(caller: { readonly kind: string; readonly person?: string; readonly name?: string }): {
+function actorFrom(caller: { readonly kind: string; readonly person?: string; readonly session?: string }): {
 	readonly actor: string;
 	readonly actorKind: TransitionMeta["actorKind"];
 } {
 	if (caller.kind === "person") {
-		return { actor: caller.name ? caller.name : `person:${caller.person ?? "unknown"}`, actorKind: "person" };
+		return { actor: `person:${caller.person ?? "unknown"}`, actorKind: "person" };
 	}
-	if (caller.kind === "worker") return { actor: "worker", actorKind: "worker" };
+	if (caller.kind === "agent" || caller.kind === "worker") {
+		return { actor: `worker:${caller.session ?? "unknown"}`, actorKind: "worker" };
+	}
 	return { actor: "server", actorKind: "system" };
 }
 
@@ -114,19 +158,99 @@ function writeDraftState(draft: BoardState, next: BoardState): void {
 	else draft.lease = next.lease;
 }
 
-async function canReadSession(
+async function resolveSessionTicks(
 	ctx: Ctx<PiRoamPrincipal>,
 	principal: PiRoamPrincipal | undefined,
 	sessionId: SessionId,
-): Promise<boolean> {
-	if (principal === undefined || principal.kind === "server") return true;
-	if (principal.kind === "worker") return principal.session === sessionId;
+): Promise<{ readonly allowed: boolean; readonly ticks: readonly string[] }> {
+	if (principal === undefined || principal.kind === "server") {
+		return { allowed: true, ticks: ["read", "send", "stop"] };
+	}
+	if (principal.kind === "worker") {
+		return principal.session === sessionId
+			? { allowed: true, ticks: ["read", "send", "stop"] }
+			: { allowed: false, ticks: [] };
+	}
 	const access = await ctx.get(SessionAccess, { session: sessionId, callerKey: callerKey(principal) });
 	try {
 		const answer = await until(access.answer, (now) => now !== undefined, ctx);
-		return answer !== null;
+		if (answer === null || answer === undefined) return { allowed: false, ticks: [] };
+		return { allowed: true, ticks: answer.ticks };
 	} finally {
 		access.release();
+	}
+}
+
+async function assertSessionBindingAccess(
+	ctx: Ctx<PiRoamPrincipal>,
+	principal: PiRoamPrincipal | undefined,
+	sessionId: SessionId,
+	readOnly: boolean,
+): Promise<void> {
+	const access = await resolveSessionTicks(ctx, principal, sessionId);
+	if (!access.allowed || !access.ticks.includes("read")) {
+		throw toChordError(new KanbanDomainError("sessionRevoked", "No access to target session"));
+	}
+	if (!readOnly && !access.ticks.includes("send")) {
+		throw toChordError(new KanbanDomainError("forbidden", "Send access is required for a writable binding"));
+	}
+}
+
+async function resolvePiWorkspace(ctx: Ctx<PiRoamPrincipal>, fallback?: WorkspaceId): Promise<WorkspaceId> {
+	if (fallback !== undefined) return fallback;
+	const things = await ctx.get(Things, {});
+	try {
+		return (await things.pi({}, ctx)) as WorkspaceId;
+	} finally {
+		things.release();
+	}
+}
+
+function summarizeCardForOrchestrator(board: BoardState, cardId: string): AgentCardSummary {
+	const card = board.cards[cardId]!;
+	return {
+		id: card.id,
+		number: card.number,
+		stage: card.stage,
+		version: card.version,
+		title: card.title,
+		...(card.projectId === undefined ? {} : { projectId: card.projectId }),
+		...(card.repoId === undefined ? {} : { repoId: card.repoId }),
+		priority: card.priority,
+		unassigned: card.flags.unassigned,
+		queued: card.flags.queued,
+		paused: card.flags.paused,
+		awaitingApproval: card.flags.awaitingApproval,
+		deliveryFailed: card.flags.deliveryFailed,
+		...(card.flags.blockedReason === undefined ? {} : { blockedReason: card.flags.blockedReason }),
+		...(card.flags.syncError === undefined ? {} : { syncError: card.flags.syncError }),
+		...(card.goalSummary === undefined
+			? {}
+			: {
+					goalId: card.goalSummary.goalId,
+					percent: card.goalSummary.percent,
+					waitingReview: card.goalSummary.waitingReview,
+				}),
+		evidenceCount: card.evidence.filter((item) => !item.stale).length,
+	};
+}
+
+function admitAgentBridge(
+	{ session }: { readonly session: SessionId },
+	principal: PiRoamPrincipal,
+	_self: AdmitSelf,
+): Watchable<Admission<Record<string, never>>> {
+	switch (principal.kind) {
+		case "server":
+			return constant(allow({}));
+		case "worker":
+			return constant(
+				principal.session === session
+					? allow({})
+					: deny("myroam.kanban: a worker reaches only its own session bridge"),
+			);
+		case "person":
+			return constant(deny("myroam.kanban: agent bridge is restricted to worker sessions and server"));
 	}
 }
 
@@ -144,21 +268,527 @@ export default defineFacet((host, self) => {
 		return run;
 	};
 
+	let boardWorkspace: WorkspaceId | undefined;
+	let loopTrigger: (() => void) | undefined;
+
+	const triggerBackground = () => {
+		loopTrigger?.();
+	};
+
 	host.serve(KanbanStore, (_params, storeSelf) => {
 		const doc = storeSelf.document(KanbanBoardDoc);
+		const runtime = storeSelf.registry(ServerRuntime);
+
+		const readState = () => clonePlain(doc.value as BoardState);
+		const writeState = (state: BoardState, ctx: Context) =>
+			doc.change((draft) => {
+				writeDraftState(draft as BoardState, state);
+				return { revision: state.revision };
+			}, ctx);
+
+		const dispatchGuard = async (
+			root: Ctx<PiRoamPrincipal>,
+			state: BoardState,
+			dispatch: { readonly sessionId: SessionId; readonly projectId: string; readonly cardId: string },
+		): Promise<DispatchGuardResult> => {
+			const binding = state.bindings[dispatch.projectId];
+			if (binding === undefined || !binding.authorized || binding.sessionId !== dispatch.sessionId) {
+				return { kind: "cancel", reason: "Binding revoked or changed" };
+			}
+			const card = state.cards[dispatch.cardId];
+			try {
+				const busy = await readSessionBusyState(root, dispatch.sessionId, card?.binding?.goalId);
+				if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
+				return undefined;
+			} catch (error) {
+				return { kind: "cancel", reason: error instanceof Error ? error.message : String(error) };
+			}
+		};
+
+		const syncGoalsInternal = (root: Ctx<PiRoamPrincipal>, signal: AbortSignal): Promise<number> =>
+			serialize(async () => {
+				if (signal.aborted) return 0;
+				const snapshotState = readState();
+				let synced = 0;
+				let working = snapshotState;
+				const meta: TransitionMeta = {
+					now: epochNow(),
+					actor: "tasks-sync",
+					actorKind: "system",
+					newId: () => uuidv7(),
+				};
+				for (const card of Object.values(snapshotState.cards)) {
+					if (signal.aborted) break;
+					if (card.archived !== undefined || card.binding?.status !== "active") continue;
+					const binding = card.projectId ? snapshotState.bindings[card.projectId] : undefined;
+					if (binding === undefined || !binding.authorized) {
+						working = applySyncGoalError(working, card.id, "Binding revoked", meta).state;
+						continue;
+					}
+					try {
+						const { tree } = await readTasksGoal(root, card.binding.sessionId, card.binding.goalId);
+						working = applySyncGoalTree(working, card.id, tree, meta).state;
+						synced++;
+					} catch (error) {
+						const reason = error instanceof Error ? error.message : String(error);
+						working = applySyncGoalError(working, card.id, reason, meta).state;
+					}
+				}
+				if (!signal.aborted && working !== snapshotState) {
+					await writeState(working, root);
+				}
+				return synced;
+			});
+
+		const reconcileInternal = (root: Ctx<PiRoamPrincipal>, signal: AbortSignal) =>
+			serialize(async () => {
+				if (signal.aborted) return { approvalsConsumed: 0, dispatchesRetried: 0, autoArchived: 0 };
+				const snapshotState = readState();
+				const outcome = await reconcileBoard(
+					snapshotState,
+					{
+						sendDispatch: (dispatch) => deliverDispatchViaSessionControl(root, dispatch),
+						guardDispatch: (state, dispatch) => dispatchGuard(root, state, dispatch),
+						readApprovalOutcome: (requestId) => readNativeApprovalOutcome(root, requestId),
+					},
+					{ now: epochNow(), actor: "recovery", actorKind: "system", newId: () => uuidv7() },
+				);
+				if (!signal.aborted && outcome.state !== snapshotState) {
+					await writeState(outcome.state, root);
+				}
+				return outcome;
+			});
+
+		const wakeOrchestratorInternal = (root: Ctx<PiRoamPrincipal>, signal: AbortSignal) =>
+			serialize(async () => {
+				if (signal.aborted) return;
+				const current = readState();
+				const orchestratorId = current.config.orchestratorSessionId;
+				if (
+					current.config.runMode === "manual" ||
+					current.config.paused ||
+					current.config.dailyBudgetExhausted ||
+					orchestratorId === undefined ||
+					current.lease?.pendingWake !== true
+				) {
+					return;
+				}
+				const now = epochNow();
+				const cleared: BoardState = {
+					...current,
+					revision: current.revision + 1,
+					lease: {
+						holder: current.lease.holder,
+						expiresAt: current.lease.expiresAt,
+						lastWakeAt: now,
+						pendingWake: false,
+					},
+				};
+				await writeState(cleared, root);
+				try {
+					const control = await root.get(SessionControl, { session: orchestratorId });
+					try {
+						await control.send(
+							{
+								text: `Kanban board updated (rev ${cleared.revision}). Review backlog/review/blocked items using your Kanban Orchestrator tools.`,
+								author: WAKE_AUTHOR,
+								requestId: `kanban-wake:r${cleared.revision}:${orchestratorId}`,
+								whenBusy: "followUp",
+							},
+							root,
+						);
+					} finally {
+						control.release();
+					}
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					const recorded = addAudit(
+						readState(),
+						{ now: epochNow(), actor: "scheduler", actorKind: "system", newId: () => uuidv7() },
+						"orchestrator.wake_failed",
+						reason,
+						"failed",
+					);
+					if (!signal.aborted) await writeState(recorded, root);
+				}
+			});
+
+		// Lifecycle-owned background loop: starts when KanbanStore opens and stops cleanly on close/reload.
+		storeSelf.open(
+			async () => {
+				const controller = new AbortController();
+				let ticking = false;
+				let dirty = false;
+				let inFlight: Promise<void> | undefined;
+
+				const runOnce = () => {
+					if (controller.signal.aborted) return;
+					if (ticking) {
+						dirty = true;
+						return;
+					}
+					ticking = true;
+					inFlight = (async () => {
+						do {
+							dirty = false;
+							if (controller.signal.aborted) break;
+							try {
+								await runtime.value.host.root(async (root) => {
+									await syncGoalsInternal(root, controller.signal);
+									await reconcileInternal(root, controller.signal);
+									await wakeOrchestratorInternal(root, controller.signal);
+								}, BACKGROUND_CONTEXT);
+							} catch {
+								// Shutdown or transient runtime failure; next tick retries cleanly.
+							}
+						} while (dirty && !controller.signal.aborted);
+						ticking = false;
+					})();
+				};
+
+				const timer = setInterval(runOnce, BACKGROUND_INTERVAL_MS);
+				timer.unref?.();
+				loopTrigger = runOnce;
+				return {
+					stop: async () => {
+						loopTrigger = undefined;
+						clearInterval(timer);
+						controller.abort();
+						if (inFlight !== undefined) {
+							await inFlight.catch(() => undefined);
+						}
+					},
+				};
+			},
+			async (handle) => {
+				await handle.stop();
+			},
+		);
+
 		return {
 			board: doc,
-			replace: async ({ state }, ctx) => {
-				return doc.change((draft) => {
-					writeDraftState(draft as BoardState, state);
-					return { revision: state.revision };
-				}, ctx);
-			},
+			replace: async ({ state }, ctx) => writeState(state, ctx),
 		};
 	});
 
+	/** Shared dispatch helper running on server root with live `SessionAccess` and `TasksBoard` busy guards. */
+	const runBackgroundDispatch = (
+		store: Reference<typeof KanbanStore>,
+		runtime: typeof ServerRuntime extends { readonly "~V"?: infer _ }
+			? never
+			: {
+					readonly value: {
+						readonly host: {
+							root: <T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>, context: Context) => Promise<T>;
+						};
+					};
+				},
+		dispatchId: string,
+	) => {
+		void serialize(() =>
+			runtime.value.host.root(async (root) => {
+				const current = clonePlain(store.board.value as BoardState);
+				const next = await runDispatchAttempt(
+					current,
+					dispatchId,
+					(dispatch) => deliverDispatchViaSessionControl(root, dispatch),
+					{ now: epochNow(), actor: "scheduler", actorKind: "system", newId: () => uuidv7() },
+					async (state, dispatch) => {
+						const binding = state.bindings[dispatch.projectId];
+						if (binding === undefined || !binding.authorized || binding.sessionId !== dispatch.sessionId) {
+							return { kind: "cancel", reason: "Binding revoked or changed" };
+						}
+						const card = state.cards[dispatch.cardId];
+						try {
+							const busy = await readSessionBusyState(root, dispatch.sessionId, card?.binding?.goalId);
+							if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
+							return undefined;
+						} catch (error) {
+							return { kind: "cancel", reason: error instanceof Error ? error.message : String(error) };
+						}
+					},
+				);
+				if (next.state !== current) {
+					await store.replace({ state: next.state }, root);
+				}
+			}, BACKGROUND_CONTEXT),
+		);
+	};
+
+	const raiseAndRecordApproval = async (
+		ctx: Ctx<PiRoamPrincipal>,
+		store: Reference<typeof KanbanStore>,
+		workspace: WorkspaceId,
+		input: {
+			readonly cardId: string;
+			readonly action: "accept" | "transition_done" | "high_risk";
+			readonly target?: string;
+			readonly approver?: string;
+			readonly plan: string;
+			readonly risk: string;
+			readonly alternative: string;
+			readonly recommendation: string;
+			readonly ttlMs?: number;
+		},
+		meta: TransitionMeta,
+	) => {
+		const snapshot = clonePlain(store.board.value as BoardState);
+		const card = requireCard(snapshot, input.cardId);
+		if (card.archived !== undefined) throw toChordError(new KanbanDomainError("cardArchived", "Card is archived"));
+		const target = input.target?.trim() || card.projectId || formatCardNumber(card.number);
+		const approver =
+			input.approver?.trim() ||
+			(snapshot.config.approverPersonId ? `person:${snapshot.config.approverPersonId}` : meta.actor);
+		const paramDigest = computeParamDigest({
+			action: input.action,
+			cardId: card.id,
+			cardVersion: card.version,
+			target,
+			plan: input.plan,
+		});
+		// Check duplicate rejection before raising a native Inbox prompt.
+		for (const existing of Object.values(snapshot.approvals)) {
+			if (
+				existing.cardId === card.id &&
+				existing.paramDigest === paramDigest &&
+				existing.action === input.action &&
+				(existing.status === "pending" || existing.status === "rejected")
+			) {
+				throw toChordError(
+					new KanbanDomainError("approvalInvalid", "Identical approval request already pending or rejected"),
+				);
+			}
+		}
+
+		const approvalId = meta.newId();
+		const now = meta.now as EpochMs;
+		const expiresAt = (meta.now + (input.ttlMs ?? 24 * 60 * 60 * 1000)) as EpochMs;
+		const requestId = await raiseNativeApproval(
+			ctx,
+			workspace,
+			{
+				id: approvalId,
+				requestId: "",
+				cardId: card.id,
+				cardVersion: card.version,
+				action: input.action,
+				paramDigest,
+				target,
+				approver,
+				plan: input.plan,
+				risk: input.risk,
+				alternative: input.alternative,
+				recommendation: input.recommendation,
+				status: "pending",
+				createdAt: now,
+				expiresAt,
+			},
+			card.number,
+			card.title,
+		);
+		return serialize(async () => {
+			const current = clonePlain(store.board.value as BoardState);
+			let res: ReturnType<typeof applyCreateApproval>;
+			try {
+				res = applyCreateApproval(
+					current,
+					{
+						id: approvalId,
+						cardId: card.id,
+						expectedCardVersion: card.version,
+						action: input.action,
+						paramDigest,
+						target,
+						approver,
+						plan: input.plan,
+						risk: input.risk,
+						alternative: input.alternative,
+						recommendation: input.recommendation,
+						requestId,
+						ttlMs: input.ttlMs,
+					},
+					meta,
+				);
+			} catch (error) {
+				throw toChordError(error);
+			}
+			await store.replace({ state: res.state }, ctx);
+			return res.approval;
+		});
+	};
+
+	// Serve session-scoped Worker and Orchestrator bridge (never exposed to people or other sessions' workers).
+	host.serve(
+		KanbanAgentBridge,
+		({ session }, _principal, _admitted, bridgeSelf) => {
+			const store = bridgeSelf.get(KanbanStore, {});
+			const runtime = bridgeSelf.registry(ServerRuntime);
+
+			const isOrchestrator = bridgeSelf.derive(
+				[store.board],
+				([value]) =>
+					(value as BoardState).config.orchestratorSessionId === session &&
+					(value as BoardState).config.runMode !== "manual",
+			);
+
+			const assertOrchestrator = (state: BoardState, requireAutoActive = true): void => {
+				if (state.config.orchestratorSessionId !== session) {
+					failDomain("forbidden", "myroam.kanban: caller is not the configured Orchestrator session");
+				}
+				if (state.config.runMode === "manual") {
+					failDomain("paused", "myroam.kanban: Orchestrator tools are disabled in manual mode");
+				}
+				if (requireAutoActive && (state.config.paused || state.config.dailyBudgetExhausted)) {
+					failDomain("paused", "myroam.kanban: Orchestrator scheduling is paused or over budget");
+				}
+			};
+
+			const workerMeta = (): TransitionMeta => ({
+				now: epochNow(),
+				actor: `worker:${session}`,
+				actorKind: "worker",
+				newId: () => uuidv7(),
+			});
+
+			const orchestratorMeta = (): TransitionMeta => ({
+				now: epochNow(),
+				actor: `orchestrator:${session}`,
+				actorKind: "ai",
+				newId: () => uuidv7(),
+			});
+
+			return {
+				isOrchestrator,
+				bindGoal: (args, ctx) =>
+					serialize(async () => {
+						const current = clonePlain(store.board.value as BoardState);
+						let res: ReturnType<typeof applyBindGoal>;
+						try {
+							res = applyBindGoal(
+								current,
+								{ ...args, sessionId: session, callerSessionId: session },
+								workerMeta(),
+							);
+						} catch (error) {
+							throw toChordError(error);
+						}
+						if (res.state !== current) await store.replace({ state: res.state }, ctx);
+						triggerBackground();
+						return { card: res.card, duplicate: res.duplicate };
+					}),
+				reportEvidence: (args, ctx) =>
+					serialize(async () => {
+						const current = clonePlain(store.board.value as BoardState);
+						let res: ReturnType<typeof applyWorkerSubmitEvidence>;
+						try {
+							res = applyWorkerSubmitEvidence(current, { ...args, callerSessionId: session }, workerMeta());
+						} catch (error) {
+							throw toChordError(error);
+						}
+						await store.replace({ state: res.state }, ctx);
+						return res.card;
+					}),
+				reportBlocker: (args, ctx) =>
+					serialize(async () => {
+						const current = clonePlain(store.board.value as BoardState);
+						let res: ReturnType<typeof applyWorkerReportBlocker>;
+						try {
+							res = applyWorkerReportBlocker(current, { ...args, callerSessionId: session }, workerMeta());
+						} catch (error) {
+							throw toChordError(error);
+						}
+						await store.replace({ state: res.state }, ctx);
+						return res.card;
+					}),
+				listCards: async (args, _ctx) => {
+					const current = clonePlain(store.board.value as BoardState);
+					try {
+						assertOrchestrator(current, false);
+					} catch (error) {
+						throw toChordError(error);
+					}
+					const cards = Object.values(current.cards)
+						.filter(
+							(card) => card.archived === undefined && (args.stage === undefined || card.stage === args.stage),
+						)
+						.sort((a, b) => a.order - b.order || a.number - b.number)
+						.map((card) => summarizeCardForOrchestrator(current, card.id));
+					return { cards };
+				},
+				orchestratorAction: async (args, ctx) => {
+					const current = clonePlain(store.board.value as BoardState);
+					try {
+						assertOrchestrator(current, true);
+					} catch (error) {
+						throw toChordError(error);
+					}
+					const meta = orchestratorMeta();
+					if (args.kind === "dispatch") {
+						const card = current.cards[args.cardId];
+						const binding = card?.projectId ? current.bindings[card.projectId] : undefined;
+						if (binding !== undefined && binding.authorized) {
+							const busy = await readSessionBusyState(ctx, binding.sessionId, card?.binding?.goalId);
+							if (busy.busy) {
+								throw toChordError(
+									new KanbanDomainError("sessionBusy", `Target session busy: ${busy.reason ?? "busy"}`),
+								);
+							}
+						}
+						const queued = await serialize(async () => {
+							const latest = clonePlain(store.board.value as BoardState);
+							assertOrchestrator(latest, true);
+							let res: ReturnType<typeof applyQueueDispatch>;
+							try {
+								res = applyQueueDispatch(
+									latest,
+									{ cardId: args.cardId, expectedVersion: args.expectedVersion, prompt: args.prompt },
+									meta,
+								);
+							} catch (error) {
+								throw toChordError(error);
+							}
+							await store.replace({ state: res.state }, ctx);
+							return res.dispatch;
+						});
+						runBackgroundDispatch(store, runtime, queued.dispatchId);
+						return {
+							ok: true,
+							cardId: args.cardId,
+							summary: `Queued dispatch ${queued.dispatchId}`,
+							dispatchId: queued.dispatchId,
+						};
+					}
+					if (args.kind === "request_approval") {
+						const workspace = await resolvePiWorkspace(ctx, boardWorkspace);
+						const approval = await raiseAndRecordApproval(ctx, store, workspace, args, meta);
+						return {
+							ok: true,
+							cardId: args.cardId,
+							summary: `Raised approval ${approval.id}`,
+							approvalId: approval.id,
+						};
+					}
+					return serialize(async () => {
+						const latest = clonePlain(store.board.value as BoardState);
+						let res: ReturnType<typeof runOrchestratorAction>;
+						try {
+							assertOrchestrator(latest, true);
+							res = runOrchestratorAction(latest, args, meta);
+						} catch (error) {
+							throw toChordError(error);
+						}
+						await store.replace({ state: res.state }, ctx);
+						return { ok: true, cardId: args.cardId, summary: `Applied ${args.kind}` };
+					});
+				},
+			};
+		},
+		{ admit: admitAgentBridge },
+	);
+
 	thingServer(host, KanbanBoardKind, {
-		implement: ({ caller, self: thingSelf }) => {
+		implement: ({ caller, workspace, self: thingSelf }) => {
+			boardWorkspace = workspace;
 			const store = thingSelf.get(KanbanStore, {});
 			const runtime = thingSelf.registry(ServerRuntime);
 			const who = actorFrom(caller);
@@ -187,26 +817,136 @@ export default defineFacet((host, self) => {
 					return out.result;
 				});
 
-			const runBackgroundDispatch = (dispatchId: string) => {
-				// Run on the server host root so closing the browser cannot abort delivery.
-				void serialize(() =>
-					runtime.value.host.root(async (root) => {
-						const current = clonePlain(store.board.value as BoardState);
-						const next = await runDispatchAttempt(
-							current,
-							dispatchId,
-							(dispatch) => deliverDispatchViaSessionControl(root, dispatch),
-							{ now: epochNow(), actor: "scheduler", actorKind: "system", newId: () => uuidv7() },
-						);
-						if (next.state !== current) {
-							await store.replace({ state: next.state }, root);
-						}
-					}, BACKGROUND_CONTEXT),
-				);
-			};
+			// Live per-caller redacted board watchable: watches both `store.board` and every referenced `SessionAccess`
+			// so revocation drops private Worker/Goal/evidence/binding/dispatch fields immediately.
+			const callerPrincipal: PiRoamPrincipal =
+				caller.kind === "person"
+					? { kind: "person", person: caller.person, name: "" }
+					: caller.kind === "agent"
+						? { kind: "worker", session: caller.session }
+						: { kind: "server" };
+
+			const redactedBoard: Watchable<BoardState> =
+				callerPrincipal.kind === "server"
+					? store.board
+					: thingSelf.follow(async (observer, attachCtx) => {
+							const controller = new AbortController();
+							const accessible = new Set<SessionId>();
+							const sessionWatches = new Map<SessionId, AbortController>();
+							let latestBoard = clonePlain(store.board.value as BoardState);
+
+							const publish = () => {
+								if (controller.signal.aborted) return;
+								const redacted = redactBoardForReader(latestBoard, accessible);
+								observer.advance(
+									{ kind: "value", value: redacted, ops: [["r", redacted]], retired: false },
+									BACKGROUND_CONTEXT,
+								);
+							};
+
+							const watchSession = (sid: SessionId, key: ReturnType<typeof callerKey>): Promise<void> =>
+								new Promise<void>((resolveReady) => {
+									const sessionAbort = new AbortController();
+									const sessionCtx = withAbortSignal(sessionAbort.signal, BACKGROUND_CONTEXT);
+									sessionWatches.set(sid, sessionAbort);
+									let settled = false;
+									const finishReady = () => {
+										if (settled) return;
+										settled = true;
+										resolveReady();
+									};
+									void runtime.value.host
+										.root(async (root) => {
+											try {
+												const ref = await root.get(SessionAccess, { session: sid, callerKey: key });
+												try {
+													const initial = await until(ref.answer, (now) => now !== undefined, sessionCtx);
+													if (initial !== null && initial !== undefined) accessible.add(sid);
+													else accessible.delete(sid);
+													const handle = await ref.answer.watch(sessionCtx);
+													handle.start(async (call) => {
+														if (call.kind !== "value" || sessionAbort.signal.aborted) return;
+														const granted = call.value !== null && call.value !== undefined;
+														const had = accessible.has(sid);
+														if (granted) accessible.add(sid);
+														else accessible.delete(sid);
+														if (granted !== had) publish();
+													});
+													finishReady();
+													await new Promise<void>((resolveEnd) => {
+														if (sessionAbort.signal.aborted) resolveEnd();
+														else
+															sessionAbort.signal.addEventListener("abort", () => resolveEnd(), {
+																once: true,
+															});
+													});
+													await handle.stop().catch(() => undefined);
+												} finally {
+													ref.release();
+												}
+											} catch {
+												accessible.delete(sid);
+												finishReady();
+											}
+										}, BACKGROUND_CONTEXT)
+										.catch(() => {
+											accessible.delete(sid);
+											finishReady();
+										});
+								});
+
+							const syncSessionWatches = async (board: BoardState) => {
+								const wanted = new Set(referencedSessionIds(board));
+								if (callerPrincipal.kind === "worker") {
+									accessible.clear();
+									if (wanted.has(callerPrincipal.session)) accessible.add(callerPrincipal.session);
+									return;
+								}
+								const key = callerKey(callerPrincipal);
+								// Detach watches for sessions no longer referenced.
+								for (const [sid, sessionAbort] of sessionWatches) {
+									if (wanted.has(sid)) continue;
+									sessionWatches.delete(sid);
+									accessible.delete(sid);
+									sessionAbort.abort();
+								}
+								// Attach long-lived watches for newly referenced sessions.
+								const pending: Promise<void>[] = [];
+								for (const sid of wanted) {
+									if (sessionWatches.has(sid) || controller.signal.aborted) continue;
+									pending.push(watchSession(sid, key));
+								}
+								if (pending.length > 0) await Promise.all(pending);
+							};
+
+							const boardCtx = withAbortSignal(controller.signal, BACKGROUND_CONTEXT);
+							const boardHandle = await store.board.watch(boardCtx);
+							await syncSessionWatches(latestBoard);
+							boardHandle.start(async (call) => {
+								if (call.kind !== "value" || controller.signal.aborted) return;
+								latestBoard = clonePlain(call.value as BoardState);
+								await syncSessionWatches(latestBoard);
+								publish();
+							});
+
+							// Prevent unused parameter lint warning.
+							void attachCtx;
+
+							return {
+								value: redactBoardForReader(latestBoard, accessible),
+								detach: () => {
+									controller.abort();
+									void boardHandle.stop();
+									for (const sessionAbort of sessionWatches.values()) {
+										sessionAbort.abort();
+									}
+									sessionWatches.clear();
+								},
+							};
+						});
 
 			return {
-				board: () => store.board,
+				board: () => redactedBoard,
 				createCard: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyCreateCard(s, args, meta);
@@ -252,23 +992,35 @@ export default defineFacet((host, self) => {
 						const res = applyReturnCard(s, args, meta);
 						return { state: res.state, result: res.card };
 					}),
-				updateConfig: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				updateConfig: async (args, ctx) => {
+					if (args.orchestratorSessionId !== undefined && args.orchestratorSessionId !== null) {
+						await assertSessionBindingAccess(ctx, ctx.principal, args.orchestratorSessionId, false);
+					}
+					const config = await mutate(ctx, (s, meta) => {
 						const res = applyUpdateConfig(s, args, meta);
 						return { state: res.state, result: res.config };
-					}),
-				upsertBinding: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+					});
+					triggerBackground();
+					return config;
+				},
+				upsertBinding: async (args, ctx) => {
+					// Authorizing a binding requires live session access (plus `send` tick when writable).
+					// Revoking (`authorized: false`) is always permitted so broken bindings can be turned off.
+					if (args.authorized !== false) {
+						await assertSessionBindingAccess(ctx, ctx.principal, args.sessionId, args.readOnly ?? false);
+					}
+					return mutate(ctx, (s, meta) => {
 						const res = applyUpsertBinding(s, args, meta);
 						return { state: res.state, result: res.binding };
-					}),
+					});
+				},
 				removeBinding: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyRemoveBinding(s, args.projectId, meta);
 						return { state: res.state, result: { removed: res.removed } };
 					}),
-				ingestEvent: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				ingestEvent: async (args, ctx) => {
+					const out = await mutate(ctx, (s, meta) => {
 						const res = applyIngest(s, args, meta);
 						return {
 							state: res.state,
@@ -278,15 +1030,41 @@ export default defineFacet((host, self) => {
 								acked: res.acked,
 							},
 						};
-					}),
+					});
+					triggerBackground();
+					return out;
+				},
 				dispatchCard: async (args, ctx) => {
+					const preflight = clonePlain(store.board.value as BoardState);
+					const card = preflight.cards[args.cardId];
+					const binding = card?.projectId ? preflight.bindings[card.projectId] : undefined;
+					if (binding !== undefined && binding.authorized) {
+						await assertSessionBindingAccess(ctx, ctx.principal, binding.sessionId, binding.readOnly);
+						const busy = await readSessionBusyState(ctx, binding.sessionId, card?.binding?.goalId);
+						if (busy.busy) {
+							throw toChordError(
+								new KanbanDomainError("sessionBusy", `Target session busy: ${busy.reason ?? "busy"}`),
+							);
+						}
+					}
 					const dispatch = await mutate(ctx, (s, meta) => {
 						const res = applyQueueDispatch(s, args, meta);
 						return { state: res.state, result: res.dispatch };
 					});
-					runBackgroundDispatch(dispatch.dispatchId);
+					runBackgroundDispatch(store, runtime, dispatch.dispatchId);
 					return dispatch;
 				},
+				bindGoal: async (args, ctx) => {
+					await assertSessionBindingAccess(ctx, ctx.principal, args.sessionId, false);
+					const callerSessionId = ctx.principal?.kind === "worker" ? ctx.principal.session : undefined;
+					const out = await mutate(ctx, (s, meta) => {
+						const res = applyBindGoal(s, { ...args, callerSessionId }, meta);
+						return { state: res.state, result: { card: res.card, duplicate: res.duplicate } };
+					});
+					triggerBackground();
+					return out;
+				},
+				requestApproval: (args, ctx) => raiseAndRecordApproval(ctx, store, workspace, args, makeMeta()),
 				syncGoals: (_args, ctx) =>
 					serialize(async () => {
 						const snapshotState = clonePlain(store.board.value as BoardState);
@@ -300,11 +1078,8 @@ export default defineFacet((host, self) => {
 						};
 						for (const card of Object.values(snapshotState.cards)) {
 							if (card.archived !== undefined || card.binding?.status !== "active") continue;
-							const allowed = await canReadSession(ctx, ctx.principal, card.binding.sessionId);
-							if (!allowed) {
-								void redactCardForReader(card, false);
-								continue;
-							}
+							const access = await resolveSessionTicks(ctx, ctx.principal, card.binding.sessionId);
+							if (!access.allowed || !access.ticks.includes("read")) continue;
 							try {
 								const { tree } = await readTasksGoal(ctx, card.binding.sessionId, card.binding.goalId);
 								working = applySyncGoalTree(working, card.id, tree, meta).state;
@@ -327,6 +1102,31 @@ export default defineFacet((host, self) => {
 								snapshotState,
 								{
 									sendDispatch: (dispatch) => deliverDispatchViaSessionControl(root, dispatch),
+									guardDispatch: async (state, dispatch) => {
+										const binding = state.bindings[dispatch.projectId];
+										if (
+											binding === undefined ||
+											!binding.authorized ||
+											binding.sessionId !== dispatch.sessionId
+										) {
+											return { kind: "cancel", reason: "Binding revoked or changed" };
+										}
+										const card = state.cards[dispatch.cardId];
+										try {
+											const busy = await readSessionBusyState(
+												root,
+												dispatch.sessionId,
+												card?.binding?.goalId,
+											);
+											if (busy.busy) return { kind: "defer", reason: busy.reason ?? "sessionBusy" };
+											return undefined;
+										} catch (error) {
+											return {
+												kind: "cancel",
+												reason: error instanceof Error ? error.message : String(error),
+											};
+										}
+									},
 									readApprovalOutcome: (requestId) => readNativeApprovalOutcome(root, requestId),
 								},
 								{ now: epochNow(), actor: "recovery", actorKind: "system", newId: () => uuidv7() },

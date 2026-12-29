@@ -1,91 +1,381 @@
-// Settings face for `KanbanBoardKind`: auto-archive threshold, run mode, and authorized project-to-Worker bindings.
+// Settings face for `KanbanBoardKind`: uses exclusively Pi Roam base-kit settings rows (`RowHeading`, `RowList`,
+// `RowNote`, `InputRow`, `SwitchRow`, `PickRow`, `ActionRow`, `ValueRow`) per `roam/AGENTS.md`.
+// Supports configuring `runMode`, `paused`, `autoArchiveDays`, `orchestratorSessionId`, and full add/edit/revoke/
+// authorize/remove management for project-to-Worker bindings.
 
-import { Button, Input } from "@earendil-works/elanor-react";
+import { Stack } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
-import { useMessages, type ThingSettingsProps } from "@earendil-works/pi-roam/v1/web";
+import {
+	ActionRow,
+	ErrorLine,
+	InputRow,
+	PickRow,
+	RowHeading,
+	RowList,
+	RowNote,
+	SwitchRow,
+	type ThingSettingsProps,
+	useMessages,
+	ValueRow,
+} from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
-import { type BoardState, type KanbanBoardKind, type RunMode } from "./contract.ts";
+import {
+	type BoardState,
+	type KanbanBoardKind,
+	type ProjectBinding,
+	type RunMode,
+	type SessionId,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
-import styles from "./board.module.css";
 
 export const SETTINGS_READ = ["board"] as const;
 
+type BindingDraft = {
+	readonly projectId: string;
+	readonly label: string;
+	readonly provider: string;
+	readonly repoId: string;
+	readonly sessionId: string;
+	readonly maxConcurrent: string;
+	readonly readOnly: boolean;
+	readonly authorized: boolean;
+};
+
+function emptyDraft(): BindingDraft {
+	return {
+		projectId: "",
+		label: "",
+		provider: "github",
+		repoId: "",
+		sessionId: "",
+		maxConcurrent: "1",
+		readOnly: false,
+		authorized: true,
+	};
+}
+
+function draftFromBinding(binding: ProjectBinding): BindingDraft {
+	return {
+		projectId: binding.projectId,
+		label: binding.label,
+		provider: binding.provider ?? "",
+		repoId: binding.repoId ?? "",
+		sessionId: binding.sessionId,
+		maxConcurrent: String(binding.maxConcurrent),
+		readOnly: binding.readOnly,
+		authorized: binding.authorized,
+	};
+}
+
 export function KanbanSettings({ held, readOnly }: ThingSettingsProps<typeof KanbanBoardKind, typeof SETTINGS_READ>) {
-	const { t } = useMessages(messages);
 	const board = held.data.board as BoardState;
-	const [days, setDays] = useState(String(board.config.autoArchiveDays));
-	const [mode, setMode] = useState<RunMode>(board.config.runMode);
+	const edit = !readOnly ? held.can.edit : undefined;
+	return (
+		<KanbanSettingsSurface
+			board={board}
+			onRemoveBinding={edit ? (projectId) => edit.removeBinding({ projectId }, BACKGROUND_CONTEXT) : undefined}
+			onUpdateConfig={edit ? (patch) => edit.updateConfig(patch, BACKGROUND_CONTEXT) : undefined}
+			onUpsertBinding={edit ? (binding) => edit.upsertBinding(binding, BACKGROUND_CONTEXT) : undefined}
+			readOnly={edit === undefined}
+		/>
+	);
+}
+
+export type KanbanSettingsSurfaceProps = {
+	readonly board: BoardState;
+	readonly readOnly?: boolean;
+	readonly onUpdateConfig?: (patch: {
+		readonly runMode?: RunMode;
+		readonly paused?: boolean;
+		readonly autoArchiveDays?: number;
+		readonly orchestratorSessionId?: SessionId | null;
+	}) => Promise<unknown>;
+	readonly onUpsertBinding?: (binding: {
+		readonly projectId: string;
+		readonly label: string;
+		readonly provider?: string;
+		readonly repoId?: string;
+		readonly sessionId: SessionId;
+		readonly readOnly?: boolean;
+		readonly authorized?: boolean;
+		readonly maxConcurrent?: number;
+	}) => Promise<unknown>;
+	readonly onRemoveBinding?: (projectId: string) => Promise<unknown>;
+};
+
+/** Pure settings surface used by both the live Settings face and Chromium `componentPage` tests. */
+export function KanbanSettingsSurface({
+	board,
+	readOnly = false,
+	onUpdateConfig,
+	onUpsertBinding,
+	onRemoveBinding,
+}: KanbanSettingsSurfaceProps) {
+	const { t } = useMessages(messages);
+	const [daysDraft, setDaysDraft] = useState<string | undefined>(undefined);
+	const [orchDraft, setOrchDraft] = useState<string | undefined>(undefined);
+	const [bindingDraft, setBindingDraft] = useState<BindingDraft | undefined>(undefined);
+	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | undefined>(undefined);
 
-	const canEdit = !readOnly && held.can.edit !== undefined;
-
-	const saveConfig = async () => {
-		if (!held.can.edit) return;
+	const run = async (fn: () => Promise<unknown>) => {
+		setPending(true);
 		setError(undefined);
-		const parsed = Math.max(0, Math.min(365, Math.floor(Number(days) || 0)));
 		try {
-			await held.can.edit.updateConfig({ autoArchiveDays: parsed, runMode: mode }, BACKGROUND_CONTEXT);
+			await fn();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setPending(false);
 		}
 	};
 
+	const modeOptions: { value: RunMode; label: string }[] = [
+		{ value: "manual", label: t("modeManual") },
+		{ value: "suggest", label: t("modeSuggest") },
+		{ value: "limited", label: t("modeLimited") },
+	];
+
+	const daysValue = daysDraft ?? String(board.config.autoArchiveDays);
+	const orchValue = orchDraft ?? board.config.orchestratorSessionId ?? "";
 	const bindings = Object.values(board.bindings);
+	const canEdit = !readOnly && onUpdateConfig !== undefined;
+
+	const saveAutoArchive = () => {
+		if (!onUpdateConfig) return;
+		const parsed = Math.max(0, Math.min(365, Math.floor(Number(daysValue) || 0)));
+		void run(async () => {
+			await onUpdateConfig({ autoArchiveDays: parsed });
+			setDaysDraft(undefined);
+		});
+	};
+
+	const saveOrchestrator = () => {
+		if (!onUpdateConfig) return;
+		const trimmed = orchValue.trim();
+		void run(async () => {
+			await onUpdateConfig({ orchestratorSessionId: trimmed ? (trimmed as SessionId) : null });
+			setOrchDraft(undefined);
+		});
+	};
+
+	const saveBinding = () => {
+		if (!onUpsertBinding || !bindingDraft) return;
+		const projectId = bindingDraft.projectId.trim();
+		const label = bindingDraft.label.trim() || projectId;
+		const sessionId = bindingDraft.sessionId.trim();
+		if (!projectId || !sessionId) return;
+		const maxConcurrent = Math.max(1, Math.min(10, Math.floor(Number(bindingDraft.maxConcurrent) || 1)));
+		void run(async () => {
+			await onUpsertBinding({
+				projectId,
+				label,
+				...(bindingDraft.provider.trim() ? { provider: bindingDraft.provider.trim() } : {}),
+				...(bindingDraft.repoId.trim() ? { repoId: bindingDraft.repoId.trim() } : {}),
+				sessionId: sessionId as SessionId,
+				readOnly: bindingDraft.readOnly,
+				authorized: bindingDraft.authorized,
+				maxConcurrent,
+			});
+			setBindingDraft(undefined);
+		});
+	};
 
 	return (
-		<div className={styles.settingsSection} data-kanban-settings="">
-			<label className={styles.field}>
-				<span>{t("autoArchiveLabel")}</span>
-				<Input
-					disabled={!canEdit}
-					inputMode="numeric"
-					onChange={(event) => setDays(event.currentTarget.value)}
-					type="text"
-					value={days}
-				/>
-			</label>
-			<label className={styles.field}>
-				<span>{t("runModeLabel")}</span>
-				<select
-					className={styles.select}
-					disabled={!canEdit}
-					onChange={(event) => setMode(event.currentTarget.value as RunMode)}
-					value={mode}
-				>
-					<option value="manual">{t("modeManual")}</option>
-					<option value="suggest">{t("modeSuggest")}</option>
-					<option value="limited">{t("modeLimited")}</option>
-				</select>
-			</label>
-			<div>
-				<Button disabled={!canEdit} hierarchy="primary" onClick={() => void saveConfig()} type="button">
-					{t("save")}
-				</Button>
-			</div>
-			{error === undefined ? null : <div className={styles.errorText}>{error}</div>}
+		<Stack align="stretch" data-kanban-settings="" gap="large">
+			{error === undefined ? null : <ErrorLine text={error} />}
 
-			<div>
-				<h3 className={styles.title}>{t("bindingsHeading")}</h3>
-				<div className={styles.archiveList}>
-					{bindings.length === 0 ? (
-						<span className={styles.muted}>{t("unassigned")}</span>
-					) : (
-						bindings.map((binding) => (
-							<div className={styles.bindingRow} key={binding.projectId}>
-								<div>
-									<strong>{binding.label}</strong>
-									<div className={styles.muted}>
-										{`${binding.projectId} -> ${binding.sessionId}${binding.repoId ? ` (${binding.repoId})` : ""}`}
-									</div>
-								</div>
-								<span className={binding.authorized ? styles.badge : `${styles.badge} ${styles.badgeNegative}`}>
-									{binding.authorized ? "authorized" : "revoked"}
-								</span>
-							</div>
-						))
-					)}
-				</div>
-			</div>
-		</div>
+			<Stack align="stretch" gap="small">
+				<RowHeading>{t("configHeading")}</RowHeading>
+				<RowList>
+					<PickRow
+						data={{ "data-kanban-setting-mode": "" }}
+						description={t("runModeHint")}
+						label={t("runModeLabel")}
+						onPick={canEdit ? (runMode) => void run(() => onUpdateConfig({ runMode })) : undefined}
+						options={modeOptions}
+						pending={pending}
+						presentation="dropdown"
+						value={board.config.runMode}
+					/>
+					<SwitchRow
+						checked={board.config.paused}
+						data={{ "data-kanban-setting-paused": "" }}
+						description={t("pausedHint")}
+						disabled={!canEdit || pending}
+						label={t("pausedLabel")}
+						onChange={canEdit ? (paused) => void run(() => onUpdateConfig({ paused })) : undefined}
+					/>
+					<InputRow
+						data={{ "data-kanban-setting-archive-days": "" }}
+						description={t("autoArchiveHint")}
+						label={t("autoArchiveLabel")}
+						onChange={(next) => {
+							if (canEdit) setDaysDraft(next);
+						}}
+						onSubmit={canEdit ? saveAutoArchive : undefined}
+						value={daysValue}
+					/>
+					{canEdit && daysDraft !== undefined ? (
+						<ActionRow
+							data={{ "data-kanban-save-archive-days": "" }}
+							disabled={pending}
+							label={t("save")}
+							onChoose={saveAutoArchive}
+						/>
+					) : null}
+					<InputRow
+						data={{ "data-kanban-setting-orchestrator": "" }}
+						description={t("orchestratorSessionHint")}
+						label={t("orchestratorSessionLabel")}
+						onChange={(next) => {
+							if (canEdit) setOrchDraft(next);
+						}}
+						onSubmit={canEdit ? saveOrchestrator : undefined}
+						placeholder="session-id"
+						value={orchValue}
+					/>
+					{canEdit && orchDraft !== undefined ? (
+						<ActionRow
+							data={{ "data-kanban-save-orchestrator": "" }}
+							disabled={pending}
+							label={t("save")}
+							onChoose={saveOrchestrator}
+						/>
+					) : null}
+					{canEdit && board.config.orchestratorSessionId !== undefined ? (
+						<ActionRow
+							danger
+							data={{ "data-kanban-clear-orchestrator": "" }}
+							disabled={pending}
+							label={t("clearOrchestrator")}
+							onChoose={() => void run(() => onUpdateConfig({ orchestratorSessionId: null }))}
+						/>
+					) : null}
+				</RowList>
+			</Stack>
+
+			<Stack align="stretch" gap="small">
+				<RowHeading>{t("bindingsHeading")}</RowHeading>
+				{bindings.length === 0 ? <RowNote>{t("bindingEmpty")}</RowNote> : null}
+				<RowList>
+					{bindings.map((binding) => {
+						const status = [
+							binding.authorized ? t("bindingStatusAuthorized") : t("bindingStatusRevoked"),
+							binding.readOnly ? t("bindingStatusReadOnly") : undefined,
+						]
+							.filter(Boolean)
+							.join(" · ");
+						const desc = `${binding.projectId} -> ${binding.sessionId}${binding.repoId ? ` (${binding.repoId})` : ""} · ${binding.maxConcurrent}`;
+						return (
+							<ValueRow
+								data={{ "data-kanban-binding-row": binding.projectId }}
+								description={desc}
+								key={binding.projectId}
+								label={binding.label}
+								more={
+									!readOnly && onUpsertBinding
+										? {
+												label: t("bindingEdit"),
+												onChoose: () => setBindingDraft(draftFromBinding(binding)),
+											}
+										: undefined
+								}
+								value={status}
+							/>
+						);
+					})}
+					{!readOnly && onUpsertBinding ? (
+						<ActionRow
+							data={{ "data-kanban-add-binding": "" }}
+							disabled={pending}
+							label={t("bindingAdd")}
+							onChoose={() => setBindingDraft(emptyDraft())}
+						/>
+					) : null}
+				</RowList>
+
+				{!readOnly && bindingDraft !== undefined && onUpsertBinding ? (
+					<RowList data={{ "data-kanban-binding-editor": "" }}>
+						<InputRow
+							data={{ "data-kanban-binding-project-id": "" }}
+							label={t("bindingProjectId")}
+							onChange={(projectId) => setBindingDraft({ ...bindingDraft, projectId })}
+							placeholder="pi-myagent"
+							value={bindingDraft.projectId}
+						/>
+						<InputRow
+							data={{ "data-kanban-binding-label": "" }}
+							label={t("bindingLabel")}
+							onChange={(label) => setBindingDraft({ ...bindingDraft, label })}
+							placeholder="pi-myagent"
+							value={bindingDraft.label}
+						/>
+						<InputRow
+							data={{ "data-kanban-binding-provider": "" }}
+							label={t("bindingProvider")}
+							onChange={(provider) => setBindingDraft({ ...bindingDraft, provider })}
+							placeholder="github"
+							value={bindingDraft.provider}
+						/>
+						<InputRow
+							data={{ "data-kanban-binding-repo-id": "" }}
+							label={t("bindingRepoId")}
+							onChange={(repoId) => setBindingDraft({ ...bindingDraft, repoId })}
+							placeholder="owner/repo"
+							value={bindingDraft.repoId}
+						/>
+						<InputRow
+							data={{ "data-kanban-binding-session-id": "" }}
+							label={t("bindingSessionId")}
+							onChange={(sessionId) => setBindingDraft({ ...bindingDraft, sessionId })}
+							placeholder="session-id"
+							value={bindingDraft.sessionId}
+						/>
+						<InputRow
+							data={{ "data-kanban-binding-concurrency": "" }}
+							label={t("bindingConcurrency")}
+							onChange={(maxConcurrent) => setBindingDraft({ ...bindingDraft, maxConcurrent })}
+							value={bindingDraft.maxConcurrent}
+						/>
+						<SwitchRow
+							checked={bindingDraft.readOnly}
+							data={{ "data-kanban-binding-readonly": "" }}
+							disabled={pending}
+							label={t("bindingReadOnly")}
+							onChange={(ro) => setBindingDraft({ ...bindingDraft, readOnly: ro })}
+						/>
+						<SwitchRow
+							checked={bindingDraft.authorized}
+							data={{ "data-kanban-binding-authorized": "" }}
+							disabled={pending}
+							label={t("bindingAuthorized")}
+							onChange={(authorized) => setBindingDraft({ ...bindingDraft, authorized })}
+						/>
+						<ActionRow
+							data={{ "data-kanban-binding-save": "" }}
+							disabled={pending || !bindingDraft.projectId.trim() || !bindingDraft.sessionId.trim()}
+							label={t("bindingSave")}
+							onChoose={saveBinding}
+						/>
+						{onRemoveBinding && Object.hasOwn(board.bindings, bindingDraft.projectId.trim()) ? (
+							<ActionRow
+								danger
+								data={{ "data-kanban-binding-remove": "" }}
+								disabled={pending}
+								label={t("bindingRemove")}
+								onChoose={() =>
+									void run(async () => {
+										await onRemoveBinding(bindingDraft.projectId.trim());
+										setBindingDraft(undefined);
+									})
+								}
+							/>
+						) : null}
+						<ActionRow disabled={pending} label={t("cancel")} onChoose={() => setBindingDraft(undefined)} plain />
+					</RowList>
+				) : null}
+			</Stack>
+		</Stack>
 	);
 }

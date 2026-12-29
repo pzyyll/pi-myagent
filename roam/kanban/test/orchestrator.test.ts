@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { type EpochMs, emptyBoardState } from "../contract.ts";
 import { applyCreateCard, applyMoveCard, applyUpsertBinding, KanbanDomainError } from "../store.server.ts";
+import { applyQueueDispatch } from "../dispatch.server.ts";
 import { applyBindGoal } from "../integrations/tasks.server.ts";
 import { applyWorkerReportBlocker, applyWorkerSubmitEvidence, runOrchestratorAction } from "../tools.ts";
 
@@ -40,14 +41,20 @@ describe("M5 orchestrator and worker boundaries", () => {
 			{ title: "Card B", projectId: "p-b" },
 			{ ...meta(130), actor: "person:owner", actorKind: "person" },
 		);
-		const pA = applyMoveCard(
+		const qA = applyQueueDispatch(
 			cB.state,
-			{ cardId: cA.card.id, expectedVersion: 1, stage: "in_progress" },
+			{ cardId: cA.card.id, expectedVersion: 1 },
 			{ ...meta(140), actor: "person:owner", actorKind: "person" },
 		);
 		const bA = applyBindGoal(
-			pA.state,
-			{ cardId: cA.card.id, sessionId: sA, goalId: "g-a", dispatchId: "dsp-a", callerSessionId: sA },
+			qA.state,
+			{
+				cardId: cA.card.id,
+				sessionId: sA,
+				goalId: "g-a",
+				dispatchId: qA.dispatch.dispatchId,
+				callerSessionId: sA,
+			},
 			{ ...meta(150), actor: "server", actorKind: "system" },
 		);
 

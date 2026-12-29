@@ -1,0 +1,568 @@
+// End-to-end isolated server integration tests for `myroam.kanban` (P0/P1 acceptance):
+// - real `SessionAccess`-scoped live board redaction for viewers without access (including revocation)
+// - real `TasksBoard` busy-session protection (never preempts unrelated active goal)
+// - Event Center consumer adapter ACK-only-after-commit + replay/delete non-resurrection
+// - full real flow: ingest -> dispatch -> bindGoal (reject stale dispatchId & wrong session) ->
+//   TasksBoard 3:1 (75% + requiresReview stays in_progress) -> 100% + evidence -> Review ->
+//   reject empty done -> requestApproval (`raiseAsServer`) -> answer in Inbox -> auto-consume once ->
+//   Done -> Archive
+// - `KanbanAgentBridge` security boundary (person denied, cross-session denied, manual/non-orchestrator denied)
+
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+	BACKGROUND_CONTEXT as context,
+	type Ctx,
+	type EpochMs,
+	type PiRoamPrincipal,
+	Request,
+	type RequestId,
+	type SessionId,
+	type WorkspaceId,
+	uuidv7,
+} from "@earendil-works/pi-roam/v1";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { type PagePerson, person } from "@earendil-works/pi-roam/v1/testing";
+import { type CommandId, TasksBoard, type TreeId } from "../../tasks/contract.ts";
+import {
+	type ApprovalRecord,
+	type BoardState,
+	KanbanAgentBridge,
+	type KanbanBoardId,
+	KanbanBoardKind,
+	type KanbanCard,
+} from "../contract.ts";
+import { createEventCenterConsumer } from "../integrations/event-center.server.ts";
+import { type IsolatedKanbanInstance, startIsolatedKanban } from "./instance.ts";
+
+let inst: IsolatedKanbanInstance;
+let kanbanId: KanbanBoardId;
+let sessionA: SessionId;
+let sessionB: SessionId;
+let sessionE2E: SessionId;
+let sessionOrch: SessionId;
+let viewerNoAccess: PagePerson;
+
+type BoardRef = { readonly board: { readonly value: BoardState } } & Record<
+	string,
+	(...args: never[]) => Promise<unknown>
+>;
+
+async function withBoard<T>(
+	who: PagePerson | PiRoamPrincipal,
+	fn: (ctx: Ctx<PiRoamPrincipal>, board: BoardRef) => Promise<T>,
+): Promise<T> {
+	const principal: PiRoamPrincipal = "person" in who ? { kind: "person", person: who.person, name: who.name } : who;
+	const run = async (ctx: Ctx<PiRoamPrincipal>) => {
+		const ref = await ctx.get(KanbanBoardKind.contract, { workspace: inst.store.pi as WorkspaceId, thing: kanbanId });
+		try {
+			return await fn(ctx, ref as unknown as BoardRef);
+		} finally {
+			ref.release();
+		}
+	};
+	if (principal.kind === "person") {
+		return (await inst.server.client(principal, context)).root(run, context);
+	}
+	return inst.server.host.root(run, context, { principal });
+}
+
+async function waitForBoard(
+	predicate: (board: BoardState) => boolean,
+	label: string,
+	timeoutMs = 15_000,
+): Promise<BoardState> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const snap = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		if (predicate(snap)) return snap;
+		if (Date.now() > deadline) assert.fail(`Timed out waiting for board: ${label}`);
+		await delay(40);
+	}
+}
+
+before(async () => {
+	inst = await startIsolatedKanban();
+	sessionA = await inst.makeSession("Worker A");
+	sessionB = await inst.makeSession("Worker B");
+	sessionE2E = await inst.makeSession("Worker E2E");
+	sessionOrch = await inst.makeSession("Orchestrator");
+	viewerNoAccess = await person(
+		inst.server,
+		{ name: "ViewerNoSession", in: [inst.store.pi], role: "viewer" },
+		context,
+	);
+	kanbanId = await inst.server.host.root(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		try {
+			const made = await makeThing(
+				things,
+				KanbanBoardKind,
+				{ workspace: inst.store.pi, name: "Kanban", input: {}, by: { kind: "person", person: inst.owner.person } },
+				ctx,
+			);
+			return made.thing as KanbanBoardId;
+		} finally {
+			things.release();
+		}
+	}, context);
+});
+
+after(async () => {
+	await inst?.close();
+});
+
+describe("Kanban isolated server integration (P0/P1)", () => {
+	it("redacts private Worker, Goal, evidence, binding, dispatch, approval, activity, and audit data from viewers without SessionAccess", async () => {
+		const card = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-a",
+					label: "Project A",
+					provider: "github",
+					repoId: "repo-a",
+					sessionId: sessionA,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			const created = (await b.createCard!(
+				{ title: "Secret Goal Work", projectId: "proj-a", priority: "high" } as never,
+				ctx as never,
+			)) as KanbanCard;
+			const dispatch = (await b.dispatchCard!(
+				{ cardId: created.id, expectedVersion: created.version } as never,
+				ctx as never,
+			)) as { readonly dispatchId: string };
+			await b.bindGoal!(
+				{
+					cardId: created.id,
+					sessionId: sessionA,
+					goalId: "g-secret-1",
+					dispatchId: dispatch.dispatchId,
+				} as never,
+				ctx as never,
+			);
+			return created;
+		});
+
+		// Viewer initially inherits read on sessionA from Pi and sees private details.
+		const beforeRevoke = await withBoard(viewerNoAccess, async (_ctx, b) => b.board.value);
+		assert.equal(beforeRevoke.cards[card.id]?.workerSessionId, sessionA);
+
+		// Revoke viewer's access to sessionA and keep a live board watch open to verify immediate live redaction.
+		const viewerClient = await inst.server.client(
+			{ kind: "person", person: viewerNoAccess.person, name: viewerNoAccess.name },
+			context,
+		);
+		const viewerBoard = await viewerClient.root(async (ctx) => {
+			const ref = await ctx.get(KanbanBoardKind.contract, {
+				workspace: inst.store.pi as WorkspaceId,
+				thing: kanbanId,
+			});
+			try {
+				await inst.store.setRole(
+					{
+						workspace: sessionA,
+						party: { kind: "person", person: viewerNoAccess.person },
+						role: "none",
+						source: { kind: "manual" },
+						by: { kind: "person", person: inst.owner.person },
+					},
+					context,
+				);
+				const deadline = Date.now() + 10_000;
+				for (;;) {
+					const snap = ref.board!.value as BoardState;
+					if (snap.cards[card.id]?.workerSessionId === undefined) return snap;
+					if (Date.now() > deadline) assert.fail("Timed out waiting for live redaction after revocation");
+					await delay(40);
+				}
+			} finally {
+				ref.release();
+			}
+		}, context);
+
+		const viewed = viewerBoard.cards[card.id];
+		assert.ok(viewed !== undefined);
+		assert.equal(viewed.goalSummary, undefined);
+		assert.equal(viewed.workerSessionId, undefined);
+		assert.equal(viewed.binding, undefined);
+		assert.equal(viewed.activeDispatchId, undefined);
+		assert.equal(viewed.owner, "Restricted");
+		assert.equal(viewed.evidence.length, 0);
+		assert.equal(viewed.activities.length, 0);
+		assert.equal(Object.keys(viewerBoard.dispatches).length, 0);
+		assert.equal(Object.keys(viewerBoard.bindings).length, 0);
+
+		// Viewer cannot mutate the board.
+		await assert.rejects(() =>
+			withBoard(viewerNoAccess, async (ctx, b) => b.createCard!({ title: "Unauthorized" } as never, ctx as never)),
+		);
+	});
+
+	it("refuses dispatch when target session has an unrelated unfinished Active Goal in TasksBoard", async () => {
+		await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionB });
+			try {
+				await tasks.execute(
+					{
+						command: {
+							kind: "create",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: 0,
+							tasks: [{ title: "Unrelated active task", stage: "in_progress" }],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-b",
+					label: "Project B",
+					provider: "github",
+					repoId: "repo-b",
+					sessionId: sessionB,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			const created = (await b.createCard!(
+				{ title: "Should wait for B", projectId: "proj-b" } as never,
+				ctx as never,
+			)) as KanbanCard;
+			await assert.rejects(() =>
+				b.dispatchCard!({ cardId: created.id, expectedVersion: created.version } as never, ctx as never),
+			);
+		});
+	});
+
+	it("enforces KanbanAgentBridge boundaries for people, wrong-session workers, and unconfigured orchestrator", async () => {
+		// Person cannot open the worker-only bridge.
+		await assert.rejects(() =>
+			inst.server
+				.client({ kind: "person", person: inst.owner.person, name: inst.owner.name }, context)
+				.then((client) =>
+					client.root(async (ctx) => {
+						const ref = await ctx.get(KanbanAgentBridge, { session: sessionA });
+						ref.release();
+					}, context),
+				),
+		);
+
+		// Worker B cannot open Worker A's bridge.
+		await assert.rejects(() =>
+			inst.server.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(KanbanAgentBridge, { session: sessionA });
+					ref.release();
+				},
+				context,
+				{ principal: { kind: "worker", session: sessionB } },
+			),
+		);
+
+		// Unconfigured worker cannot list cards or invoke Orchestrator actions in manual mode.
+		await inst.server.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					assert.equal(ref.isOrchestrator.value, false);
+					await assert.rejects(() => ref.listCards({}, ctx));
+				} finally {
+					ref.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+	});
+
+	it("completes full isolated flow: Event Center consumer -> dispatch -> bindGoal -> real TasksBoard 3:1 -> Review -> Inbox approval -> auto-consume once -> Done -> Archive -> delete non-resurrection", async () => {
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-e2e",
+					label: "Project E2E",
+					provider: "github",
+					repoId: "repo-e2e",
+					sessionId: sessionE2E,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+		});
+
+		const envelope = {
+			sourceInstance: "ec-test",
+			eventId: "e-e2e-full-1",
+			provider: "github",
+			repoId: "repo-e2e",
+			objectType: "issue",
+			objectNumber: "77",
+			eventType: "opened",
+			occurredAt: Date.now() as EpochMs,
+			title: "E2E full flow issue",
+		};
+
+		// Commit failure must NOT ACK.
+		let acks = 0;
+		const failingConsumer = createEventCenterConsumer({
+			commit: async () => {
+				throw new Error("Simulated transient store outage");
+			},
+		});
+		const failedOut = await failingConsumer.handle(envelope, async () => {
+			acks++;
+		});
+		assert.equal(failedOut.acked, false);
+		assert.equal(acks, 0);
+
+		// Real commit ACKs once.
+		const consumer = createEventCenterConsumer({
+			commit: (raw) =>
+				withBoard(inst.owner, async (ctx, b) => {
+					const out = (await b.ingestEvent!(raw as never, ctx as never)) as {
+						readonly status: "created";
+						readonly cardId?: string;
+						readonly acked: boolean;
+					};
+					return out;
+				}),
+		});
+		const ingested = await consumer.handle(envelope, async () => {
+			acks++;
+		});
+		assert.equal(ingested.acked, true);
+		assert.equal(acks, 1);
+		assert.ok(ingested.cardId !== undefined);
+		const cardId = ingested.cardId;
+
+		// Empty backlog card cannot jump to Done.
+		await assert.rejects(() =>
+			withBoard(inst.owner, async (ctx, b) => {
+				const cur = b.board.value.cards[cardId]!;
+				return b.moveCard!({ cardId, expectedVersion: cur.version, stage: "done" } as never, ctx as never);
+			}),
+		);
+
+		// Dispatch to Worker E2E.
+		const dispatch = await withBoard(inst.owner, async (ctx, b) => {
+			const cur = b.board.value.cards[cardId]!;
+			return (await b.dispatchCard!({ cardId, expectedVersion: cur.version } as never, ctx as never)) as {
+				readonly dispatchId: string;
+			};
+		});
+
+		// Create a real Tasks goal in sessionE2E with 3:1 weights (task 1 done with evidence, task 2 review + requiresReview).
+		const taskIds = await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionE2E });
+			try {
+				const res = await tasks.execute(
+					{
+						command: {
+							kind: "create",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: 0,
+							tasks: [
+								{ title: "Core fix", weight: 3, key: "t1" },
+								{ title: "Sign-off check", weight: 1, key: "t2", requiresReview: true },
+							],
+						},
+					},
+					ctx,
+				);
+				const created = (res.result as { readonly tasks: readonly { readonly task: string }[] }).tasks;
+				const t1 = created[0]!.task;
+				const t2 = created[1]!.task;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: res.revision,
+							task: t1 as never,
+							stage: "done",
+							evidence: ["unit-pass.log"],
+						},
+					},
+					ctx,
+				);
+				const snap2 = tasks.snapshot.value;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: snap2.tree.revision,
+							task: t2 as never,
+							stage: "review",
+						},
+					},
+					ctx,
+				);
+				return { goalId: snap2.active, t1, t2 };
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		// Reject stale dispatchId via KanbanAgentBridge, then bind valid dispatchId as Worker E2E.
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionE2E });
+				try {
+					await assert.rejects(() =>
+						bridge.bindGoal({ cardId, goalId: taskIds.goalId, dispatchId: "dsp-stale" }, ctx),
+					);
+					await bridge.bindGoal({ cardId, goalId: taskIds.goalId, dispatchId: dispatch.dispatchId }, ctx);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionE2E } },
+		);
+
+		// Sync via real TasksBoard: 3:1 = 75%, task requiresReview keeps whole card in_progress.
+		const board75 = await waitForBoard(
+			(board) => board.cards[cardId]?.goalSummary?.percent === 75,
+			"75% progress sync",
+		);
+		assert.equal(board75.cards[cardId]!.stage, "in_progress");
+		assert.equal(board75.cards[cardId]!.goalSummary?.waitingReview, 1);
+
+		// Complete task 2 with human sign-off -> 100% + evidence automatically moves card to Review!
+		await inst.server.host.root(async (ctx) => {
+			const tasks = await ctx.get(TasksBoard, { session: sessionE2E });
+			try {
+				const rev = tasks.snapshot.value.tree.revision;
+				await tasks.execute(
+					{
+						command: {
+							kind: "update",
+							commandId: uuidv7() as CommandId,
+							tree: "main" as TreeId,
+							expectedRevision: rev,
+							task: taskIds.t2 as never,
+							stage: "done",
+							evidence: ["human-signed-off.log"],
+						},
+					},
+					ctx,
+				);
+			} finally {
+				tasks.release();
+			}
+		}, context);
+
+		const boardReview = await waitForBoard(
+			(board) => board.cards[cardId]?.stage === "review",
+			"100% Goal promotion to Review",
+		);
+		assert.equal(boardReview.cards[cardId]!.goalSummary?.percent, 100);
+
+		// Raise a real native Inbox approval (`raiseAsServer`).
+		const approval = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.requestApproval!(
+				{
+					cardId,
+					action: "accept",
+					plan: "Accept E2E issue # 77",
+					risk: "Low risk after human sign-off",
+					alternative: "Return to worker",
+					recommendation: "Approve once",
+				} as never,
+				ctx as never,
+			)) as ApprovalRecord;
+		});
+		assert.ok(approval.requestId.length > 0);
+		assert.equal(approval.status, "pending");
+
+		// Answer the native Pi Roam request as the owner through the real `Request` contract (Inbox path).
+		const ownerClient = await inst.server.client(
+			{ kind: "person", person: inst.owner.person, name: inst.owner.name },
+			context,
+		);
+		await ownerClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: approval.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+
+		// Background reconciliation loop consumes the approval once and moves the card to Done.
+		const boardDone = await waitForBoard(
+			(board) => board.cards[cardId]?.stage === "done" && board.approvals[approval.id]?.status === "consumed",
+			"background auto-consume of Inbox approval",
+		);
+		assert.equal(boardDone.cards[cardId]!.flags.awaitingApproval, false);
+
+		// Re-running reconcile does NOT consume it twice.
+		const secondReconcile = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.reconcile!({} as never, ctx as never)) as { readonly approvalsConsumed: number };
+		});
+		assert.equal(secondReconcile.approvalsConsumed, 0);
+
+		// Replay after delete never resurrects.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.archiveCard!({ cardId, reason: "Completed E2E" } as never, ctx as never);
+			await b.deleteCard!({ cardId } as never, ctx as never);
+		});
+		const replay = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.ingestEvent!(
+				{ ...envelope, eventId: "e-e2e-replay-after-del", reopened: true } as never,
+				ctx as never,
+			)) as { readonly status: string };
+		});
+		assert.equal(replay.status, "ignored_deleted");
+
+		// Configure dedicated Orchestrator session and verify live `isOrchestrator` + `listCards` + `prioritize`.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!({ orchestratorSessionId: sessionOrch, runMode: "suggest" } as never, ctx as never);
+		});
+		await inst.server.host.root(
+			async (ctx) => {
+				const ref = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					const deadline = Date.now() + 5_000;
+					while (ref.isOrchestrator.value !== true) {
+						if (Date.now() > deadline) assert.fail("Timed out waiting for isOrchestrator");
+						await delay(20);
+					}
+					const listed = await ref.listCards({}, ctx);
+					assert.ok(listed.cards.length >= 1);
+					const target = listed.cards[0]!;
+					const res = await ref.orchestratorAction(
+						{ kind: "prioritize", cardId: target.id, expectedVersion: target.version, priority: "high" },
+						ctx,
+					);
+					assert.equal(res.ok, true);
+				} finally {
+					ref.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+	});
+});

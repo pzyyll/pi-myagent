@@ -1,17 +1,11 @@
 // Isolated server fixture helper for Kanban integration tests (never touches a daily Pi Roam instance).
 
-import {
-	BACKGROUND_CONTEXT as context,
-	type PiRoamPrincipal,
-	type SessionId,
-	sessionOf,
-} from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	owner as machineOwner,
 	type PagePerson,
-	person,
 	TEST_MODEL_PROVIDER,
 	type TestServer,
 	testServer,
@@ -33,9 +27,7 @@ export async function startIsolatedKanban(): Promise<IsolatedKanbanInstance> {
 	const repository = mirroredRoamRepository(["kanban", "tasks", "my-agent-setting"]);
 	const server = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
 	const store = await thingsStore(server.host, context);
-	const owner = await person(server, machineOwner, context);
-	const principal: PiRoamPrincipal = { kind: "person", person: owner.person, name: owner.name };
-	void principal;
+	const owner = await machineOwner(server, context);
 	return {
 		server,
 		store,

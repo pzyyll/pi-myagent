@@ -7,6 +7,7 @@ import { it } from "node:test";
 import { type SessionId } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ApprovalForm } from "../../roam/kanban/approval-form.tsx";
+import { KanbanSettingsSurface } from "../../roam/kanban/bindings.tsx";
 import { KanbanBoardSurface } from "../../roam/kanban/board.tsx";
 import { type EpochMs, emptyBoardState, type BoardState } from "../../roam/kanban/contract.ts";
 import kanbanWeb from "../../roam/kanban/web.tsx";
@@ -35,6 +36,8 @@ function sampleBoard(): BoardState {
 				title: "Fix duplicate delivery",
 				projectId: "pi-myagent",
 				source: "event_center",
+				repoId: "repo-a",
+				sourceLink: "https://github.com/example/repo-a/issues/103",
 				priority: "high",
 				owner: "worker-roam-a",
 				workerSessionId: "worker-roam-a" as SessionId,
@@ -217,4 +220,85 @@ it("submits approve and reject decisions from the native Inbox ApprovalForm", as
 	await page.screen.findByText(/# 108 · Partition table/);
 	await page.user.click(page.screen.getByRole("button", { name: /Approve/i }));
 	assert.deepEqual(answers, [{ decision: "approve" }]);
+});
+
+it("displays sourceLink, approval history, repoId filter, and batchArchive skip reasons", async () => {
+	const page = await componentPage({
+		facets: [{ name: "kanban", facet: kanbanWeb }],
+		builtIns: ["things", "coding", "transcript", "preferences"],
+	});
+	const base = sampleBoard();
+	const board: BoardState = {
+		...base,
+		approvals: {
+			"apr-103": {
+				id: "apr-103",
+				requestId: "req-103",
+				cardId: "c-103",
+				cardVersion: 2,
+				action: "accept",
+				paramDigest: "sha256:beef",
+				target: "pi-myagent",
+				approver: "person:owner",
+				plan: "plan",
+				risk: "risk",
+				alternative: "alt",
+				recommendation: "rec",
+				status: "rejected",
+				reason: "Need stronger log",
+				createdAt: 1000 as EpochMs,
+				expiresAt: 99999 as EpochMs,
+			},
+		},
+	};
+	page.render(
+		<KanbanBoardSurface
+			board={board}
+			onBatchArchive={async () => ({
+				archived: [],
+				skipped: [{ cardId: "c-103", reason: "archiveBlockedActive" }],
+			})}
+			onCreate={async () => {}}
+			onDispatch={async () => {}}
+		/>,
+	);
+	// Open card detail and check sanitized sourceLink & approval history.
+	await page.user.click(await page.screen.findByRole("button", { name: "Fix duplicate delivery" }));
+	await page.screen.findByText("https://github.com/example/repo-a/issues/103");
+	await page.screen.findByText(/Need stronger log/);
+	assert.ok(document.querySelector("[data-kanban-source-link]") !== null);
+
+	// Close modal, test repoId filter dropdown, then open More Menu -> Batch archive -> trigger skipped result banner.
+	await page.user.keyboard("{Escape}");
+	await page.user.click(page.screen.getByRole("button", { name: "Filters" }));
+	const repoSelect = (await page.screen.findByLabelText("Repository")) as HTMLSelectElement;
+	Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(repoSelect, "repo-a");
+	repoSelect.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.ok(page.screen.queryByText("# 103") !== null);
+	await page.user.keyboard("{Escape}");
+	await page.user.click(page.screen.getByRole("button", { name: "More actions" }));
+	await page.user.click(await page.screen.findByRole("menuitem", { name: "Batch archive" }));
+	const checkbox = document.querySelector<HTMLInputElement>("[data-kanban-card='c-103'] input[type='checkbox']");
+	assert.ok(checkbox !== null);
+	await page.user.click(checkbox);
+	await page.user.click(page.screen.getByRole("button", { name: "Archive selected" }));
+	await page.screen.findByText(/Archived 0; skipped: # 103: Cannot archive a card while work is in progress\./i);
+});
+
+it("renders KanbanSettingsSurface with Pi Roam base-kit rows and binding editor", async () => {
+	const page = await componentPage({
+		facets: [{ name: "kanban", facet: kanbanWeb }],
+		builtIns: ["things", "coding", "transcript", "preferences"],
+	});
+	page.render(
+		<KanbanSettingsSurface
+			board={sampleBoard()}
+			onRemoveBinding={async () => {}}
+			onUpdateConfig={async () => {}}
+			onUpsertBinding={async () => {}}
+		/>,
+	);
+	await page.screen.findByText("Board settings");
+	await page.screen.findByText("Authorized project bindings");
+	assert.ok(document.querySelector("[data-kanban-add-binding]") !== null);
 });

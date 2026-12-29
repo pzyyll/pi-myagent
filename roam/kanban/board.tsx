@@ -22,6 +22,7 @@ import {
 	ChevronLeftIcon,
 	ChevronRightIcon,
 	ErrorLine,
+	Menu,
 	MoreHorizIcon,
 	Popover,
 	SearchIcon,
@@ -34,6 +35,7 @@ import {
 import { useState } from "react";
 import { ArchiveView } from "./archive.tsx";
 import {
+	type ApprovalRecord,
 	type BoardState,
 	KANBAN_STAGES,
 	type KanbanBoardKind,
@@ -44,9 +46,10 @@ import {
 	type SessionId,
 	archiveBlockOf,
 	formatCardNumber,
+	sanitizeHttpUrl,
 } from "./contract.ts";
 import { GoalSummaryBox, ProgressLine } from "./goal-summary.tsx";
-import { messages } from "./messages.ts";
+import { KANBAN_ERROR_KEYS, type KanbanErrorKey, messages } from "./messages.ts";
 import styles from "./board.module.css";
 
 type SubView = "board" | "archive";
@@ -150,7 +153,9 @@ export function KanbanBoardPage({ held, workspace, thing }: ThingViewProps<typeo
 			onBatchArchive={edit ? (args) => edit.batchArchive(args, BACKGROUND_CONTEXT) : undefined}
 			onCreate={edit ? (args) => edit.createCard(args, BACKGROUND_CONTEXT) : undefined}
 			onDelete={edit ? (args) => edit.deleteCard(args, BACKGROUND_CONTEXT) : undefined}
+			onDispatch={edit ? (args) => edit.dispatchCard(args, BACKGROUND_CONTEXT) : undefined}
 			onMove={edit ? (args) => edit.moveCard(args, BACKGROUND_CONTEXT) : undefined}
+			onRequestApproval={edit ? (args) => edit.requestApproval(args, BACKGROUND_CONTEXT) : undefined}
 			onRestore={edit ? (args) => edit.restoreCard(args, BACKGROUND_CONTEXT) : undefined}
 			onReturn={edit ? (args) => edit.returnCard(args, BACKGROUND_CONTEXT) : undefined}
 			onTogglePause={edit ? (paused) => edit.updateConfig({ paused }, BACKGROUND_CONTEXT) : undefined}
@@ -159,6 +164,11 @@ export function KanbanBoardPage({ held, workspace, thing }: ThingViewProps<typeo
 		/>
 	);
 }
+
+export type BatchArchiveOutcome = {
+	readonly archived: readonly string[];
+	readonly skipped: readonly { readonly cardId: string; readonly reason: string }[];
+};
 
 export type KanbanBoardSurfaceProps = {
 	readonly board: BoardState;
@@ -183,7 +193,10 @@ export type KanbanBoardSurfaceProps = {
 		readonly order?: number;
 	}) => Promise<unknown>;
 	readonly onArchive?: (input: { readonly cardId: string; readonly reason?: string }) => Promise<unknown>;
-	readonly onBatchArchive?: (input: { readonly cardIds: string[]; readonly reason?: string }) => Promise<unknown>;
+	readonly onBatchArchive?: (input: {
+		readonly cardIds: string[];
+		readonly reason?: string;
+	}) => Promise<BatchArchiveOutcome | unknown>;
 	readonly onRestore?: (input: { readonly cardId: string }) => Promise<unknown>;
 	readonly onDelete?: (input: { readonly cardId: string }) => Promise<unknown>;
 	readonly onAccept?: (input: { readonly cardId: string; readonly expectedVersion: number }) => Promise<unknown>;
@@ -191,6 +204,19 @@ export type KanbanBoardSurfaceProps = {
 		readonly cardId: string;
 		readonly expectedVersion: number;
 		readonly reason: string;
+	}) => Promise<unknown>;
+	readonly onDispatch?: (input: {
+		readonly cardId: string;
+		readonly expectedVersion: number;
+		readonly prompt?: string;
+	}) => Promise<unknown>;
+	readonly onRequestApproval?: (input: {
+		readonly cardId: string;
+		readonly action: ApprovalRecord["action"];
+		readonly plan: string;
+		readonly risk: string;
+		readonly alternative: string;
+		readonly recommendation: string;
 	}) => Promise<unknown>;
 	readonly onTogglePause?: (paused: boolean) => Promise<unknown>;
 	readonly onOpenSession?: (sessionId: SessionId) => void;
@@ -210,6 +236,8 @@ export function KanbanBoardSurface({
 	onDelete,
 	onAccept,
 	onReturn,
+	onDispatch,
+	onRequestApproval,
 	onTogglePause,
 	onOpenSession,
 }: KanbanBoardSurfaceProps) {
@@ -222,12 +250,14 @@ export function KanbanBoardSurface({
 	const [subView, setSubView] = useState<SubView>("board");
 	const [search, setSearch] = useState("");
 	const [projectFilter, setProjectFilter] = useState("all");
+	const [repoFilter, setRepoFilter] = useState("all");
 	const [sourceFilter, setSourceFilter] = useState<"all" | KanbanSource>("all");
 	const [priorityFilter, setPriorityFilter] = useState<"all" | KanbanPriority>("all");
 	const [decisionOnly, setDecisionOnly] = useState(false);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [batchMode, setBatchMode] = useState(false);
 	const [batchSelected, setBatchSelected] = useState<ReadonlySet<string>>(() => new Set());
+	const [batchResult, setBatchResult] = useState<string | undefined>(undefined);
 	const [creating, setCreating] = useState(false);
 	const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -238,8 +268,24 @@ export function KanbanBoardSurface({
 	const [newPriority, setNewPriority] = useState<KanbanPriority>("normal");
 	const [newCriteria, setNewCriteria] = useState("");
 
+	// Request approval inline form fields (inside card detail modal)
+	const [approvalOpen, setApprovalOpen] = useState(false);
+	const [approvalAction, setApprovalAction] = useState<ApprovalRecord["action"]>("accept");
+	const [approvalPlan, setApprovalPlan] = useState("");
+	const [approvalRisk, setApprovalRisk] = useState("");
+	const [approvalAlt, setApprovalAlt] = useState("");
+	const [approvalRec, setApprovalRec] = useState("");
+
 	const readOnly = onCreate === undefined;
 	const projectList = Object.values(board.bindings);
+	const repoList = Array.from(
+		new Set([
+			...Object.values(board.cards)
+				.map((c) => c.repoId)
+				.filter((v): v is string => Boolean(v)),
+			...projectList.map((b) => b.repoId).filter((v): v is string => Boolean(v)),
+		]),
+	).sort();
 
 	const run = async (fn: () => Promise<unknown>) => {
 		setError(undefined);
@@ -253,13 +299,14 @@ export function KanbanBoardSurface({
 	const matches = (card: KanbanCard): boolean => {
 		if (projectFilter === "unassigned" && card.projectId !== undefined) return false;
 		if (projectFilter !== "all" && projectFilter !== "unassigned" && card.projectId !== projectFilter) return false;
+		if (repoFilter !== "all" && card.repoId !== repoFilter) return false;
 		if (sourceFilter !== "all" && card.source !== sourceFilter) return false;
 		if (priorityFilter !== "all" && card.priority !== priorityFilter) return false;
 		if (decisionOnly && !isDecisionCard(card, board)) return false;
 		const q = search.trim().toLowerCase();
 		if (q) {
 			const hay =
-				`${formatCardNumber(card.number)} ${card.number} ${card.title} ${card.projectId ?? ""}`.toLowerCase();
+				`${formatCardNumber(card.number)} ${card.number} ${card.title} ${card.projectId ?? ""} ${card.repoId ?? ""}`.toLowerCase();
 			if (!hay.includes(q)) return false;
 		}
 		return true;
@@ -316,7 +363,45 @@ export function KanbanBoardSurface({
 	};
 
 	const hasActiveFilter =
-		projectFilter !== "all" || sourceFilter !== "all" || priorityFilter !== "all" || decisionOnly;
+		projectFilter !== "all" ||
+		repoFilter !== "all" ||
+		sourceFilter !== "all" ||
+		priorityFilter !== "all" ||
+		decisionOnly;
+
+	const selectedApprovals =
+		selectedCard === undefined
+			? []
+			: Object.values(board.approvals)
+					.filter((row) => row.cardId === selectedCard.id)
+					.sort((a, b) => b.createdAt - a.createdAt);
+	const safeSourceLink = selectedCard === undefined ? undefined : sanitizeHttpUrl(selectedCard.sourceLink);
+	const selectedBinding = selectedCard?.projectId === undefined ? undefined : board.bindings[selectedCard.projectId];
+	const dispatchDisabledReason =
+		selectedCard === undefined
+			? undefined
+			: board.config.paused
+				? t("dispatchDisabledPaused")
+				: selectedBinding === undefined || !selectedBinding.authorized
+					? t("dispatchDisabledUnbound")
+					: selectedCard.flags.queued || selectedCard.stage === "in_progress"
+						? t("dispatchDisabledActive")
+						: undefined;
+
+	const approvalStatusText = (status: ApprovalRecord["status"]): string => {
+		if (status === "pending") return t("approvalStatusPending");
+		if (status === "approved") return t("approvalStatusApproved");
+		if (status === "consumed") return t("approvalStatusConsumed");
+		if (status === "rejected") return t("approvalStatusRejected");
+		if (status === "expired") return t("approvalStatusExpired");
+		return t("approvalStatusInvalidated");
+	};
+
+	const approvalActionText = (action: ApprovalRecord["action"]): string => {
+		if (action === "accept") return t("approvalActionAccept");
+		if (action === "transition_done") return t("approvalActionTransitionDone");
+		return t("approvalActionHighRisk");
+	};
 
 	return (
 		<div className={styles.panel} data-kanban-panel="">
@@ -394,6 +479,24 @@ export function KanbanBoardSurface({
 											))}
 										</select>
 									</label>
+									{repoList.length > 0 ? (
+										<label className={styles.field}>
+											<span>{t("repoLabel")}</span>
+											<select
+												className={styles.select}
+												data-kanban-filter-repo=""
+												onChange={(e) => setRepoFilter(e.currentTarget.value)}
+												value={repoFilter}
+											>
+												<option value="all">{t("repoLabel")}</option>
+												{repoList.map((repo) => (
+													<option key={repo} value={repo}>
+														{repo}
+													</option>
+												))}
+											</select>
+										</label>
+									) : null}
 									<label className={styles.field}>
 										<span>{t("sourceLabel")}</span>
 										<select
@@ -433,6 +536,7 @@ export function KanbanBoardSurface({
 											hierarchy="tertiary"
 											onClick={() => {
 												setProjectFilter("all");
+												setRepoFilter("all");
 												setSourceFilter("all");
 												setPriorityFilter("all");
 												setDecisionOnly(false);
@@ -448,8 +552,8 @@ export function KanbanBoardSurface({
 						</Popover.Portal>
 					</Popover.Root>
 
-					<Popover.Root popup={morePopup}>
-						<Popover.Trigger
+					<Menu.Root popup={morePopup}>
+						<Menu.Trigger
 							render={
 								<IconButton
 									aria-label={t("moreActions")}
@@ -460,53 +564,45 @@ export function KanbanBoardSurface({
 							}
 						>
 							<MoreHorizIcon />
-						</Popover.Trigger>
-						<Popover.Portal>
-							<Popover.Positioner align="end" sideOffset={6}>
-								<Popover.Popup aria-label={t("moreActions")} className={styles.popup}>
-									<Button
-										density="compact"
+						</Menu.Trigger>
+						<Menu.Portal>
+							<Menu.Positioner align="end" sideOffset={6}>
+								<Menu.Popup aria-label={t("moreActions")}>
+									<Menu.Item
 										disabled={onTogglePause === undefined}
-										hierarchy="tertiary"
 										onClick={() => {
 											morePopup.onOpenChange(false);
 											if (onTogglePause) void run(() => onTogglePause(!board.config.paused));
 										}}
-										type="button"
 									>
 										{board.config.paused ? t("resumeScheduling") : t("pauseScheduling")}
-									</Button>
-									<Button
-										density="compact"
+									</Menu.Item>
+									<Menu.Item
 										disabled={onBatchArchive === undefined}
-										hierarchy="tertiary"
 										onClick={() => {
 											morePopup.onOpenChange(false);
 											setBatchMode((prev) => !prev);
 											setBatchSelected(new Set());
+											setBatchResult(undefined);
 											setSubView("board");
 										}}
-										type="button"
 									>
 										{t("batchArchive")}
-									</Button>
+									</Menu.Item>
 									{settingsTarget === undefined ? null : (
-										<Button
-											density="compact"
-											hierarchy="tertiary"
+										<Menu.Item
 											onClick={() => {
 												morePopup.onOpenChange(false);
 												links.open(settingsTarget as never, { kind: "settings" });
 											}}
-											type="button"
 										>
 											{t("settings")}
-										</Button>
+										</Menu.Item>
 									)}
-								</Popover.Popup>
-							</Popover.Positioner>
-						</Popover.Portal>
-					</Popover.Root>
+								</Menu.Popup>
+							</Menu.Positioner>
+						</Menu.Portal>
+					</Menu.Root>
 
 					<Button
 						data-kanban-new=""
@@ -522,6 +618,14 @@ export function KanbanBoardSurface({
 			</header>
 
 			{error === undefined ? null : <ErrorLine text={error} />}
+			{batchResult === undefined ? null : (
+				<div className={styles.contextBar} data-kanban-batch-result="" role="status">
+					<span>{batchResult}</span>
+					<Button density="compact" hierarchy="tertiary" onClick={() => setBatchResult(undefined)} type="button">
+						{t("close")}
+					</Button>
+				</div>
+			)}
 
 			{batchMode ? (
 				<div className={`${styles.contextBar} ${styles.contextBarBatch}`}>
@@ -544,7 +648,25 @@ export function KanbanBoardSurface({
 							onClick={() => {
 								if (!onBatchArchive) return;
 								void run(async () => {
-									await onBatchArchive({ cardIds: [...batchSelected] });
+									const res = (await onBatchArchive({
+										cardIds: [...batchSelected],
+									})) as BatchArchiveOutcome | undefined;
+									if (res !== undefined && Array.isArray(res.skipped) && res.skipped.length > 0) {
+										const details = res.skipped
+											.map((item) => {
+												const skippedCard = board.cards[item.cardId];
+												const label = skippedCard ? formatCardNumber(skippedCard.number) : item.cardId;
+												const reasonKey = item.reason as KanbanErrorKey;
+												const reasonText = (KANBAN_ERROR_KEYS as readonly string[]).includes(reasonKey)
+													? t(reasonKey)
+													: item.reason;
+												return `${label}: ${reasonText}`;
+											})
+											.join("; ");
+										setBatchResult(t("batchResultSummary", res.archived.length, details));
+									} else {
+										setBatchResult(undefined);
+									}
 									setBatchMode(false);
 									setBatchSelected(new Set());
 								});
@@ -620,7 +742,10 @@ export function KanbanBoardSurface({
 			{selectedCard === undefined ? null : (
 				<KanbanModal
 					onOpenChange={(open) => {
-						if (!open) setSelectedId(null);
+						if (!open) {
+							setSelectedId(null);
+							setApprovalOpen(false);
+						}
 					}}
 					open
 					title={`${formatCardNumber(selectedCard.number)} · ${selectedCard.title}`}
@@ -676,12 +801,32 @@ export function KanbanBoardSurface({
 							</label>
 							<div>
 								<div className={styles.muted}>{t("ownerLabel")}</div>
-								<div>{restricted ? t("noCard") : selectedCard.owner}</div>
+								<div>{restricted ? t("restrictedOwner") : selectedCard.owner}</div>
 							</div>
 							<div>
 								<div className={styles.muted}>{t("sourceLabel")}</div>
 								<div>{selectedCard.source === "event_center" ? t("sourceEventCenter") : t("sourceManual")}</div>
 							</div>
+							{selectedCard.repoId ? (
+								<div>
+									<div className={styles.muted}>{t("repoLabel")}</div>
+									<div>{selectedCard.repoId}</div>
+								</div>
+							) : null}
+							{safeSourceLink !== undefined ? (
+								<div>
+									<div className={styles.muted}>{t("linkLabel")}</div>
+									<a
+										className={styles.sourceLink}
+										data-kanban-source-link=""
+										href={safeSourceLink}
+										rel="noopener noreferrer"
+										target="_blank"
+									>
+										{safeSourceLink}
+									</a>
+								</div>
+							) : null}
 						</div>
 
 						{selectedCard.manualOverride ? <div className={styles.muted}>{t("manualOverrideNote")}</div> : null}
@@ -727,6 +872,100 @@ export function KanbanBoardSurface({
 							</ul>
 						</div>
 
+						<div>
+							<div
+								className={styles.muted}
+							>{`${t("approvalHistoryHeading")} (${selectedApprovals.length})`}</div>
+							{selectedApprovals.length === 0 ? (
+								<div className={styles.muted}>{t("approvalHistoryEmpty")}</div>
+							) : (
+								<ul className={styles.activityList} data-kanban-approval-history="">
+									{selectedApprovals.map((apr) => (
+										<li className={styles.approvalHistoryRow} key={apr.id}>
+											<span>{`${approvalActionText(apr.action)} · ${approvalStatusText(apr.status)} · ${apr.paramDigest}`}</span>
+											{apr.reason ? <span className={styles.muted}>{apr.reason}</span> : null}
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+
+						{approvalOpen && onRequestApproval !== undefined ? (
+							<div className={styles.approvalInlineForm} data-kanban-request-approval-form="">
+								<label className={styles.field}>
+									<span>{t("approvalFormAction")}</span>
+									<select
+										className={styles.select}
+										onChange={(e) => setApprovalAction(e.currentTarget.value as ApprovalRecord["action"])}
+										value={approvalAction}
+									>
+										<option value="accept">{t("approvalActionAccept")}</option>
+										<option value="transition_done">{t("approvalActionTransitionDone")}</option>
+										<option value="high_risk">{t("approvalActionHighRisk")}</option>
+									</select>
+								</label>
+								<label className={styles.field}>
+									<span>{t("approvalFormPlan")}</span>
+									<TextArea
+										data-kanban-approval-plan=""
+										onChange={(e) => setApprovalPlan(e.currentTarget.value)}
+										value={approvalPlan}
+									/>
+								</label>
+								<label className={styles.field}>
+									<span>{t("approvalFormRisk")}</span>
+									<TextArea
+										data-kanban-approval-risk=""
+										onChange={(e) => setApprovalRisk(e.currentTarget.value)}
+										value={approvalRisk}
+									/>
+								</label>
+								<label className={styles.field}>
+									<span>{t("approvalFormAlternative")}</span>
+									<Input onChange={(e) => setApprovalAlt(e.currentTarget.value)} value={approvalAlt} />
+								</label>
+								<label className={styles.field}>
+									<span>{t("approvalFormRecommendation")}</span>
+									<Input onChange={(e) => setApprovalRec(e.currentTarget.value)} value={approvalRec} />
+								</label>
+								<div className={styles.approvalActions}>
+									<Button
+										density="compact"
+										hierarchy="secondary"
+										onClick={() => setApprovalOpen(false)}
+										type="button"
+									>
+										{t("cancel")}
+									</Button>
+									<Button
+										density="compact"
+										disabled={!approvalPlan.trim() || !approvalRisk.trim()}
+										hierarchy="primary"
+										onClick={() =>
+											void run(async () => {
+												await onRequestApproval({
+													cardId: selectedCard.id,
+													action: approvalAction,
+													plan: approvalPlan.trim(),
+													risk: approvalRisk.trim(),
+													alternative: approvalAlt.trim(),
+													recommendation: approvalRec.trim(),
+												});
+												setApprovalOpen(false);
+												setApprovalPlan("");
+												setApprovalRisk("");
+												setApprovalAlt("");
+												setApprovalRec("");
+											})
+										}
+										type="button"
+									>
+										{t("approvalFormSubmit")}
+									</Button>
+								</div>
+							</div>
+						) : null}
+
 						<div className={styles.goalLinks}>
 							{selectedCard.archived !== undefined ? (
 								<Button
@@ -739,6 +978,33 @@ export function KanbanBoardSurface({
 								</Button>
 							) : (
 								<>
+									{onDispatch !== undefined ? (
+										<Button
+											data-kanban-dispatch-btn=""
+											disabled={readOnly || dispatchDisabledReason !== undefined}
+											hierarchy="secondary"
+											onClick={() =>
+												void run(() =>
+													onDispatch({ cardId: selectedCard.id, expectedVersion: selectedCard.version }),
+												)
+											}
+											title={dispatchDisabledReason}
+											type="button"
+										>
+											{t("dispatchCard")}
+										</Button>
+									) : null}
+									{onRequestApproval !== undefined && !approvalOpen ? (
+										<Button
+											data-kanban-request-approval-btn=""
+											disabled={readOnly}
+											hierarchy="secondary"
+											onClick={() => setApprovalOpen(true)}
+											type="button"
+										>
+											{t("requestApproval")}
+										</Button>
+									) : null}
 									{selectedCard.stage === "review" &&
 									!selectedCard.flags.awaitingApproval &&
 									!selectedCard.flags.syncError ? (
@@ -802,6 +1068,13 @@ export function KanbanBoardSurface({
 								{t("deleteCard")}
 							</Button>
 						</div>
+						{selectedCard.archived === undefined &&
+						onDispatch !== undefined &&
+						dispatchDisabledReason !== undefined ? (
+							<div className={styles.muted} data-kanban-dispatch-reason="">
+								{dispatchDisabledReason}
+							</div>
+						) : null}
 					</div>
 				</KanbanModal>
 			)}

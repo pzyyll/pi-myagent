@@ -39,9 +39,14 @@ export function applyQueueDispatch(
 	const dispatchId = `dsp-${card.number}-g${gen}`;
 	const requestId = dispatchRequestId(card.id, gen, binding.sessionId);
 	const now = meta.now as EpochMs;
-	const prompt =
+	const basePrompt =
 		input.prompt?.trim().slice(0, 4000) ||
 		`Kanban ${formatCardNumber(card.number)}: ${card.title}\nAcceptance criteria: ${card.criteria || "Report evidence or blockers."}\nCreate or reuse a Goal in Tasks and report its stable Goal ID.`;
+	const prompt = (
+		binding.readOnly
+			? `[READ-ONLY BINDING] Do not edit files, commit, push, or cause side effects; inspect and report findings only.\n${basePrompt}`
+			: basePrompt
+	).slice(0, 4000);
 
 	const dispatch: DispatchRecord = {
 		dispatchId,
@@ -94,15 +99,22 @@ export function applyQueueDispatch(
 	return { state: next, dispatch };
 }
 
+export type DispatchGuardResult =
+	| { readonly kind: "cancel"; readonly reason: string }
+	| { readonly kind: "defer"; readonly reason: string }
+	| undefined;
+
 /**
- * Re-validates authorization, pause, archive and version right before sending, executes `sender(dispatch)`,
- * and updates delivery status with exponential backoff or escalation on failure.
+ * Re-validates authorization, pause, archive, card version/generation, and optional live `guard` (SessionAccess +
+ * TasksBoard busy state) right before sending, executes `sender(dispatch)`, and updates delivery status with
+ * exponential backoff or escalation on failure.
  */
 export async function runDispatchAttempt(
 	state: BoardState,
 	dispatchId: string,
 	sender: (dispatch: DispatchRecord) => Promise<void>,
 	meta: TransitionMeta,
+	guard?: (state: BoardState, dispatch: DispatchRecord) => Promise<DispatchGuardResult>,
 ): Promise<{ readonly state: BoardState; readonly dispatch: DispatchRecord }> {
 	const existing = state.dispatches[dispatchId];
 	if (existing === undefined) failDomain("cardNotFound", `Dispatch ${dispatchId} not found`);
@@ -113,34 +125,117 @@ export async function runDispatchAttempt(
 	const card = state.cards[existing.cardId];
 	const binding = state.bindings[existing.projectId];
 	const now = meta.now as EpochMs;
-	if (
-		card === undefined ||
-		card.archived !== undefined ||
-		state.config.paused ||
-		binding === undefined ||
-		!binding.authorized ||
-		binding.sessionId !== existing.sessionId
-	) {
-		const reason =
+	const staticCancelReason =
+		card === undefined
+			? "Card removed"
+			: card.archived !== undefined
+				? "Card archived"
+				: state.config.paused
+					? "Board paused"
+					: binding === undefined || !binding.authorized || binding.sessionId !== existing.sessionId
+						? "Binding revoked or changed"
+						: card.activeDispatchId !== existing.dispatchId
+							? "Superseded by newer dispatch"
+							: card.projectId !== existing.projectId || card.version !== existing.cardVersion
+								? "Card drifted since dispatch was queued"
+								: undefined;
+	if (staticCancelReason !== undefined) {
+		const cancelled: DispatchRecord = {
+			...existing,
+			status: "cancelled",
+			lastError: staticCancelReason,
+			updatedAt: now,
+		};
+		const nextCards =
 			card === undefined
-				? "Card removed"
-				: card.archived !== undefined
-					? "Card archived"
-					: state.config.paused
-						? "Board paused"
-						: "Binding revoked or changed";
-		const cancelled: DispatchRecord = { ...existing, status: "cancelled", lastError: reason, updatedAt: now };
+				? state.cards
+				: {
+						...state.cards,
+						[card.id]: addActivity(
+							{ ...card, flags: { ...card.flags, queued: false }, updatedAt: now },
+							meta,
+							`Dispatch ${existing.dispatchId} cancelled: ${staticCancelReason}`,
+						),
+					};
 		return {
 			state: addAudit(
-				{ ...state, revision: state.revision + 1, dispatches: { ...state.dispatches, [dispatchId]: cancelled } },
+				{
+					...state,
+					revision: state.revision + 1,
+					cards: nextCards,
+					dispatches: { ...state.dispatches, [dispatchId]: cancelled },
+				},
 				meta,
 				"dispatch.cancelled",
-				reason,
+				staticCancelReason,
 				"refused",
 				existing.cardId,
 			),
 			dispatch: cancelled,
 		};
+	}
+
+	if (guard !== undefined) {
+		const decision = await guard(state, existing);
+		if (decision?.kind === "cancel") {
+			const cancelled: DispatchRecord = {
+				...existing,
+				status: "cancelled",
+				lastError: decision.reason,
+				updatedAt: now,
+			};
+			const nextCard = addActivity(
+				{ ...card!, flags: { ...card!.flags, queued: false }, updatedAt: now },
+				meta,
+				`Dispatch ${existing.dispatchId} cancelled: ${decision.reason}`,
+			);
+			return {
+				state: addAudit(
+					{
+						...state,
+						revision: state.revision + 1,
+						cards: { ...state.cards, [nextCard.id]: nextCard },
+						dispatches: { ...state.dispatches, [dispatchId]: cancelled },
+					},
+					meta,
+					"dispatch.cancelled",
+					decision.reason,
+					"refused",
+					existing.cardId,
+				),
+				dispatch: cancelled,
+			};
+		}
+		if (decision?.kind === "defer") {
+			const deferred: DispatchRecord = {
+				...existing,
+				status: "pending",
+				lastError: decision.reason,
+				nextAttemptAt: (meta.now + BASE_BACKOFF_MS) as EpochMs,
+				updatedAt: now,
+			};
+			const nextCard = {
+				...card!,
+				flags: { ...card!.flags, queued: true, deliveryError: decision.reason },
+				updatedAt: now,
+			};
+			return {
+				state: addAudit(
+					{
+						...state,
+						revision: state.revision + 1,
+						cards: { ...state.cards, [nextCard.id]: nextCard },
+						dispatches: { ...state.dispatches, [dispatchId]: deferred },
+					},
+					meta,
+					"dispatch.deferred",
+					decision.reason,
+					"refused",
+					existing.cardId,
+				),
+				dispatch: deferred,
+			};
+		}
 	}
 
 	const attempts = existing.attempts + 1;
@@ -149,8 +244,8 @@ export async function runDispatchAttempt(
 		const sent: DispatchRecord = { ...existing, status: "sent", attempts, updatedAt: now };
 		const nextCard = addActivity(
 			{
-				...card,
-				flags: { ...card.flags, deliveryFailed: false },
+				...card!,
+				flags: { ...card!.flags, deliveryFailed: false },
 				updatedAt: now,
 			},
 			meta,
@@ -186,8 +281,13 @@ export async function runDispatchAttempt(
 		};
 		const nextCard = addActivity(
 			{
-				...card,
-				flags: { ...card.flags, deliveryFailed: true, deliveryError: message },
+				...card!,
+				flags: {
+					...card!.flags,
+					...(exhausted ? { queued: false } : {}),
+					deliveryFailed: true,
+					deliveryError: message,
+				},
 				updatedAt: now,
 			},
 			meta,

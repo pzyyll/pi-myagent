@@ -7,13 +7,8 @@ import { describe, it } from "node:test";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { Task, TaskId, TaskTree, TreeId } from "../../tasks/contract.ts";
 import { type EpochMs, emptyBoardState } from "../contract.ts";
-import {
-	applyAcceptCard,
-	applyCreateCard,
-	applyMoveCard,
-	applyUpsertBinding,
-	KanbanDomainError,
-} from "../store.server.ts";
+import { applyAcceptCard, applyCreateCard, applyUpsertBinding, KanbanDomainError } from "../store.server.ts";
+import { applyQueueDispatch } from "../dispatch.server.ts";
 import {
 	applyBindGoal,
 	applySyncGoalError,
@@ -54,14 +49,16 @@ describe("M3b Tasks progress sync and rules", () => {
 		const sA = "sess-a" as SessionId;
 		const s = applyUpsertBinding(emptyBoardState(), { projectId: "p-a", label: "A", sessionId: sA }, meta(100)).state;
 		const created = applyCreateCard(s, { title: "Fix dup delivery", projectId: "p-a" }, meta(110));
-		const moved = applyMoveCard(
-			created.state,
-			{ cardId: created.card.id, expectedVersion: 1, stage: "in_progress" },
-			meta(120),
-		);
+		const queued = applyQueueDispatch(created.state, { cardId: created.card.id, expectedVersion: 1 }, meta(120));
 		const bound = applyBindGoal(
-			moved.state,
-			{ cardId: created.card.id, sessionId: sA, goalId: "g-208", dispatchId: "dsp-1", callerSessionId: sA },
+			queued.state,
+			{
+				cardId: created.card.id,
+				sessionId: sA,
+				goalId: "g-208",
+				dispatchId: queued.dispatch.dispatchId,
+				callerSessionId: sA,
+			},
 			meta(130),
 		);
 
@@ -135,14 +132,16 @@ describe("M3b Tasks progress sync and rules", () => {
 		const sA = "sess-a" as SessionId;
 		const s = applyUpsertBinding(emptyBoardState(), { projectId: "p-a", label: "A", sessionId: sA }, meta(100)).state;
 		const created = applyCreateCard(s, { title: "Secret work", projectId: "p-a" }, meta(110));
-		const moved = applyMoveCard(
-			created.state,
-			{ cardId: created.card.id, expectedVersion: 1, stage: "in_progress" },
-			meta(120),
-		);
+		const queued = applyQueueDispatch(created.state, { cardId: created.card.id, expectedVersion: 1 }, meta(120));
 		const bound = applyBindGoal(
-			moved.state,
-			{ cardId: created.card.id, sessionId: sA, goalId: "g-secret", dispatchId: "dsp-1", callerSessionId: sA },
+			queued.state,
+			{
+				cardId: created.card.id,
+				sessionId: sA,
+				goalId: "g-secret",
+				dispatchId: queued.dispatch.dispatchId,
+				callerSessionId: sA,
+			},
 			meta(130),
 		);
 		const synced = applySyncGoalTree(

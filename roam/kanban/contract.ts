@@ -16,6 +16,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	Server,
 	type SessionId,
 	SessionId as SessionIdSchema,
 	type Static,
@@ -61,6 +62,18 @@ export const CARD_LIMITS = {
 /** Formats a card's display label as `# 101` (no `KB-` prefix). */
 export function formatCardNumber(number: number): string {
 	return `# ${number}`;
+}
+
+/** Accepts only `http:` and `https:` URLs for rendered source links; rejects `javascript:` and malformed strings. */
+export function sanitizeHttpUrl(raw: string | undefined): string | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) return undefined;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export const ActivityEntry = obj({
@@ -437,6 +450,7 @@ export const MoveCardInput = obj({
 	expectedVersion: int({ min: 1 }),
 	stage: opt(KanbanStage),
 	order: opt(num()),
+	reason: opt(str({ max: 400 })),
 });
 export const UpdateCardInput = obj({
 	cardId: str({ min: 1, max: 120 }),
@@ -485,6 +499,138 @@ export const BindingInput = obj({
 	authorized: opt(bool()),
 	maxConcurrent: opt(int({ min: 1, max: 10 })),
 });
+export const BindGoalInput = obj({
+	cardId: str({ min: 1, max: 120 }),
+	sessionId: SessionIdSchema,
+	goalId: str({ min: 1, max: 120 }),
+	dispatchId: str({ min: 1, max: 160 }),
+	role: opt(oneOf("primary", "collaborator")),
+	weight: opt(num({ min: 0.01, max: 100 })),
+});
+export const RequestApprovalInput = obj({
+	cardId: str({ min: 1, max: 120 }),
+	action: oneOf("accept", "transition_done", "high_risk"),
+	target: opt(str({ min: 1, max: 200 })),
+	approver: opt(str({ min: 1, max: 120 })),
+	plan: str({ min: 1, max: 1000 }),
+	risk: str({ min: 1, max: 1000 }),
+	alternative: str({ max: 1000 }),
+	recommendation: str({ max: 1000 }),
+	ttlMs: opt(int({ min: 1_000, max: 30 * 24 * 60 * 60 * 1000 })),
+});
+export const WorkerEvidenceInput = obj({
+	cardId: str({ min: 1, max: 120 }),
+	label: str({ min: 1, max: 500 }),
+	sourceVersion: opt(str({ max: 120 })),
+});
+export const WorkerBlockerInput = obj({
+	cardId: str({ min: 1, max: 120 }),
+	reason: str({ min: 1, max: 300 }),
+});
+export const OrchestratorCommandInput = union([
+	obj({
+		kind: oneOf("prioritize"),
+		cardId: str({ min: 1, max: 120 }),
+		expectedVersion: int({ min: 1 }),
+		priority: KanbanPriority,
+	}),
+	obj({
+		kind: oneOf("accept"),
+		cardId: str({ min: 1, max: 120 }),
+		expectedVersion: int({ min: 1 }),
+		reason: opt(str({ max: 400 })),
+	}),
+	obj({
+		kind: oneOf("return"),
+		cardId: str({ min: 1, max: 120 }),
+		expectedVersion: int({ min: 1 }),
+		reason: str({ min: 1, max: 400 }),
+	}),
+	obj({
+		kind: oneOf("followup_blocked"),
+		cardId: str({ min: 1, max: 120 }),
+		note: str({ min: 1, max: 300 }),
+	}),
+	obj({
+		kind: oneOf("archive_duplicate"),
+		cardId: str({ min: 1, max: 120 }),
+		reason: str({ min: 1, max: 300 }),
+	}),
+	obj({
+		kind: oneOf("dispatch"),
+		cardId: str({ min: 1, max: 120 }),
+		expectedVersion: int({ min: 1 }),
+		prompt: opt(str({ max: 4000 })),
+	}),
+	obj({
+		kind: oneOf("request_approval"),
+		cardId: str({ min: 1, max: 120 }),
+		action: oneOf("accept", "transition_done", "high_risk"),
+		target: opt(str({ min: 1, max: 200 })),
+		plan: str({ min: 1, max: 1000 }),
+		risk: str({ min: 1, max: 1000 }),
+		alternative: str({ max: 1000 }),
+		recommendation: str({ max: 1000 }),
+		ttlMs: opt(int({ min: 1_000, max: 30 * 24 * 60 * 60 * 1000 })),
+	}),
+]);
+export const AgentCardSummary = obj({
+	id: str(),
+	number: int({ min: 1 }),
+	stage: KanbanStage,
+	version: int({ min: 1 }),
+	title: str(),
+	projectId: opt(str()),
+	repoId: opt(str()),
+	priority: KanbanPriority,
+	unassigned: bool(),
+	queued: bool(),
+	paused: bool(),
+	awaitingApproval: bool(),
+	deliveryFailed: bool(),
+	blockedReason: opt(str()),
+	syncError: opt(str()),
+	goalId: opt(str()),
+	percent: opt(num({ min: 0, max: 100 })),
+	waitingReview: opt(int({ min: 0 })),
+	evidenceCount: int({ min: 0 }),
+});
+export type AgentCardSummary = Static<typeof AgentCardSummary>;
+
+/**
+ * Worker-facing remote contract scoped strictly to one session (`admit` allows only `server` or that session's own
+ * `worker`). Enforces bound-card checks for Worker calls and `orchestratorSessionId` + `runMode` checks on the server.
+ */
+export const KanbanAgentBridge = kanbanPlugin.remote("agent-bridge", {
+	version: 1,
+	params: {
+		session: SessionIdSchema,
+	},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {
+		isOrchestrator: bool(),
+	},
+	methods: {
+		bindGoal: method(
+			obj({
+				cardId: str({ min: 1, max: 120 }),
+				goalId: str({ min: 1, max: 120 }),
+				dispatchId: str({ min: 1, max: 160 }),
+				role: opt(oneOf("primary", "collaborator")),
+				weight: opt(num({ min: 0.01, max: 100 })),
+			}),
+			obj({ card: KanbanCard, duplicate: bool() }),
+		),
+		reportEvidence: method(WorkerEvidenceInput, KanbanCard),
+		reportBlocker: method(WorkerBlockerInput, KanbanCard),
+		listCards: method(obj({ stage: opt(KanbanStage) }), obj({ cards: arr(AgentCardSummary) })),
+		orchestratorAction: method(
+			OrchestratorCommandInput,
+			obj({ ok: bool(), cardId: str(), summary: str(), dispatchId: opt(str()), approvalId: opt(str()) }),
+		),
+	},
+});
 
 export const KanbanBoardView = kanbanPlugin.view("board");
 
@@ -521,6 +667,8 @@ export const KanbanBoardKind = kanbanPlugin.thing("board", {
 			obj({ cardId: str({ min: 1, max: 120 }), expectedVersion: int({ min: 1 }), prompt: opt(str({ max: 4000 })) }),
 			DispatchRecord,
 		),
+		bindGoal: method(BindGoalInput, obj({ card: KanbanCard, duplicate: bool() })),
+		requestApproval: method(RequestApprovalInput, ApprovalRecord),
 		syncGoals: method(obj({}), obj({ synced: int({ min: 0 }) })),
 		reconcile: method(
 			obj({}),
@@ -552,6 +700,8 @@ export const KanbanBoardKind = kanbanPlugin.thing("board", {
 				"removeBinding",
 				"ingestEvent",
 				"dispatchCard",
+				"bindGoal",
+				"requestApproval",
 				"syncGoals",
 				"reconcile",
 			],

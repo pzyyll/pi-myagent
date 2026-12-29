@@ -42,6 +42,7 @@ export function computeParamDigest(params: Record<string, unknown>): string {
 export function applyCreateApproval(
 	state: BoardState,
 	input: {
+		readonly id?: string;
 		readonly cardId: string;
 		readonly action: ApprovalRecord["action"];
 		readonly paramDigest: string;
@@ -52,12 +53,16 @@ export function applyCreateApproval(
 		readonly alternative: string;
 		readonly recommendation: string;
 		readonly requestId: string;
+		readonly expectedCardVersion?: number;
 		readonly ttlMs?: number;
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly approval: ApprovalRecord } {
 	const card = requireCard(state, input.cardId);
 	if (card.archived !== undefined) failDomain("cardArchived");
+	if (input.expectedCardVersion !== undefined && card.version !== input.expectedCardVersion) {
+		failDomain("staleVersion");
+	}
 
 	// Do not re-request the exact same decision while pending or after rejection at the same card state.
 	for (const existing of Object.values(state.approvals)) {
@@ -71,7 +76,7 @@ export function applyCreateApproval(
 		}
 	}
 
-	const id = meta.newId();
+	const id = input.id ?? meta.newId();
 	const now = meta.now as EpochMs;
 	const expiresAt = (meta.now + (input.ttlMs ?? DEFAULT_APPROVAL_TTL_MS)) as EpochMs;
 	const approval: ApprovalRecord = {

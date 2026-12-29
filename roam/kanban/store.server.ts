@@ -115,8 +115,21 @@ export function hasPendingApproval(state: BoardState, cardId: string): boolean {
 	return Object.values(state.approvals).some((row) => row.cardId === cardId && row.status === "pending");
 }
 
-function hasValidEvidence(card: KanbanCard): boolean {
+export function hasValidEvidence(card: KanbanCard): boolean {
 	return card.evidence.some((item) => !item.stale);
+}
+
+/** Shared invariant enforced across `applyMoveCard` and `applyAcceptCard` before entering `done`. */
+export function assertCanEnterDone(state: BoardState, card: KanbanCard, reason?: string): void {
+	if (hasPendingApproval(state, card.id) || card.flags.awaitingApproval) {
+		failDomain("approvalRequired");
+	}
+	if (card.flags.syncError || card.goalSummary?.syncError) {
+		failDomain("syncErrorBlocksAccept");
+	}
+	if (!hasValidEvidence(card) && !reason?.trim()) {
+		failDomain("evidenceRequired");
+	}
 }
 
 /** Creates a manual card in Backlog with sequential `# 101` numbering. */
@@ -265,7 +278,7 @@ export function applyUpdateCard(
 	return { state: next, card: updated };
 }
 
-/** Moves or reorders a card with optimistic version locking and approval/sync guards. */
+/** Moves or reorders a card with optimistic version locking and unified Review/Done guards. */
 export function applyMoveCard(
 	state: BoardState,
 	input: {
@@ -273,6 +286,7 @@ export function applyMoveCard(
 		readonly expectedVersion: number;
 		readonly stage?: KanbanStage;
 		readonly order?: number;
+		readonly reason?: string;
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly card: KanbanCard } {
@@ -289,16 +303,21 @@ export function applyMoveCard(
 		input.order ?? (targetStage === existing.stage ? existing.order : nextOrderInStage(state, targetStage));
 	if (!Number.isFinite(targetOrder)) failDomain("invalidTransition");
 
+	if (targetStage === "review" && existing.stage === "backlog" && !hasValidEvidence(existing)) {
+		failDomain("invalidTransition");
+	}
+
 	if (targetStage === "done" && existing.stage !== "done") {
-		if (hasPendingApproval(state, existing.id) || existing.flags.awaitingApproval) {
-			failDomain("approvalRequired");
-		}
-		if (existing.flags.syncError || existing.goalSummary?.syncError) {
-			failDomain("syncErrorBlocksAccept");
-		}
-		if (existing.stage === "backlog") {
+		if (existing.stage !== "review") {
+			if (hasPendingApproval(state, existing.id) || existing.flags.awaitingApproval) {
+				failDomain("approvalRequired");
+			}
+			if (existing.flags.syncError || existing.goalSummary?.syncError) {
+				failDomain("syncErrorBlocksAccept");
+			}
 			failDomain("invalidTransition");
 		}
+		assertCanEnterDone(state, existing, input.reason);
 	}
 
 	const stageChanged = targetStage !== existing.stage;
@@ -497,9 +516,7 @@ export function applyAcceptCard(
 	if (existing.archived !== undefined) failDomain("cardArchived");
 	if (existing.version !== input.expectedVersion) failDomain("staleVersion");
 	if (existing.stage !== "review") failDomain("invalidTransition");
-	if (hasPendingApproval(state, existing.id) || existing.flags.awaitingApproval) failDomain("approvalRequired");
-	if (existing.flags.syncError || existing.goalSummary?.syncError) failDomain("syncErrorBlocksAccept");
-	if (!hasValidEvidence(existing) && !input.reason?.trim()) failDomain("evidenceRequired");
+	assertCanEnterDone(state, existing, input.reason);
 	const now = meta.now as EpochMs;
 	const note = input.reason?.trim() ? `Accepted (${input.reason.trim()})` : "Accepted into Done";
 	const updated = addActivity(

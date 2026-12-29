@@ -3,39 +3,41 @@
 import type { MessageData } from "@earendil-works/pi-roam/v1";
 import { kanbanPlugin } from "./plugin.ts";
 
-export type KanbanErrorKey =
-	| "staleVersion"
-	| "cardNotFound"
-	| "cardArchived"
-	| "cardNotArchived"
-	| "cardDeleted"
-	| "titleRequired"
-	| "forbidden"
-	| "approvalRequired"
-	| "approvalInvalid"
-	| "approvalExpired"
-	| "approvalConsumed"
-	| "syncErrorBlocksAccept"
-	| "invalidTransition"
-	| "archiveBlockedActive"
-	| "archiveBlockedPendingApproval"
-	| "archiveBlockedQueued"
-	| "deleteBlockedActive"
-	| "deleteBlockedPendingApproval"
-	| "deleteBlockedQueued"
-	| "manualOverrideLocked"
-	| "projectUnbound"
-	| "projectBusy"
-	| "sessionRevoked"
-	| "sessionBusy"
-	| "goalAlreadyBound"
-	| "goalMismatch"
-	| "evidenceRequired"
-	| "paused"
-	| "workerForbidden"
-	| "orchestratorCannotClearReview"
-	| "orchestratorCannotDelete"
-	| "invalidEnvelope";
+export const KANBAN_ERROR_KEYS = [
+	"staleVersion",
+	"cardNotFound",
+	"cardArchived",
+	"cardNotArchived",
+	"cardDeleted",
+	"titleRequired",
+	"forbidden",
+	"approvalRequired",
+	"approvalInvalid",
+	"approvalExpired",
+	"approvalConsumed",
+	"syncErrorBlocksAccept",
+	"invalidTransition",
+	"archiveBlockedActive",
+	"archiveBlockedPendingApproval",
+	"archiveBlockedQueued",
+	"deleteBlockedActive",
+	"deleteBlockedPendingApproval",
+	"deleteBlockedQueued",
+	"manualOverrideLocked",
+	"projectUnbound",
+	"projectBusy",
+	"sessionRevoked",
+	"sessionBusy",
+	"goalAlreadyBound",
+	"goalMismatch",
+	"evidenceRequired",
+	"paused",
+	"workerForbidden",
+	"orchestratorCannotClearReview",
+	"orchestratorCannotDelete",
+	"invalidEnvelope",
+] as const;
+export type KanbanErrorKey = (typeof KANBAN_ERROR_KEYS)[number];
 
 export const messages = kanbanPlugin.messages({
 	en: {
@@ -56,8 +58,10 @@ export const messages = kanbanPlugin.messages({
 		sourceLabel: "Source",
 		criteriaLabel: "Acceptance criteria",
 		linkLabel: "Source link",
+		repoLabel: "Repository",
 		ownerLabel: "Owner",
 		unassigned: "Unassigned",
+		restrictedOwner: "Restricted",
 		cancel: "Cancel",
 		createSubmit: "Add to Backlog",
 		save: "Save",
@@ -69,13 +73,63 @@ export const messages = kanbanPlugin.messages({
 		batchSelected: (count: number) => `${count} selected`,
 		selectAllDone: "Select all Done",
 		archiveSelected: "Archive selected",
+		batchResultSummary: (archived: number, skipped: string) => `Archived ${archived}; skipped: ${skipped}`,
 		settings: "Board settings",
+		configHeading: "Board settings",
 		autoArchiveLabel: "Auto-archive after Done (days, 0 = off)",
+		autoArchiveHint: "Completed cards move to Archive automatically without waking a model.",
 		runModeLabel: "Run mode",
+		runModeHint: "Manual stops autonomous Orchestrator wakeups.",
+		pausedLabel: "Pause scheduling",
+		pausedHint: "Stops new dispatches and Orchestrator wakeups; running Workers keep syncing.",
+		orchestratorSessionLabel: "Orchestrator session ID",
+		orchestratorSessionHint:
+			"Dedicated session permitted to call Orchestrator tools. Empty disables Orchestrator tools.",
+		clearOrchestrator: "Clear Orchestrator",
 		modeManual: "Manual",
 		modeSuggest: "Suggest",
 		modeLimited: "Limited auto",
 		bindingsHeading: "Authorized project bindings",
+		bindingAdd: "Add binding",
+		bindingEdit: "Edit",
+		bindingRevoke: "Revoke",
+		bindingAuthorize: "Authorize",
+		bindingRemove: "Remove",
+		bindingProjectId: "Project ID",
+		bindingLabel: "Label",
+		bindingProvider: "Provider",
+		bindingRepoId: "Repository ID",
+		bindingSessionId: "Worker session ID",
+		bindingConcurrency: "Max concurrent",
+		bindingReadOnly: "Read-only binding",
+		bindingAuthorized: "Authorized",
+		bindingEmpty: "No project bindings configured.",
+		bindingSave: "Save binding",
+		bindingStatusAuthorized: "authorized",
+		bindingStatusRevoked: "revoked",
+		bindingStatusReadOnly: "read-only",
+		dispatchCard: "Dispatch",
+		dispatchDisabledUnbound: "Bind an authorized project session before dispatching.",
+		dispatchDisabledPaused: "Scheduling is paused.",
+		dispatchDisabledActive: "A dispatch is already active or queued.",
+		requestApproval: "Request approval",
+		approvalFormPlan: "Plan",
+		approvalFormRisk: "Risk",
+		approvalFormAlternative: "Alternative",
+		approvalFormRecommendation: "Recommendation",
+		approvalFormAction: "Action",
+		approvalFormSubmit: "Send to Inbox",
+		approvalHistoryHeading: "Approvals",
+		approvalHistoryEmpty: "None",
+		approvalActionAccept: "Accept to Done",
+		approvalActionTransitionDone: "Transition to Done",
+		approvalActionHighRisk: "High-risk action",
+		approvalStatusPending: "pending",
+		approvalStatusApproved: "approved",
+		approvalStatusConsumed: "consumed",
+		approvalStatusRejected: "rejected",
+		approvalStatusExpired: "expired",
+		approvalStatusInvalidated: "invalidated",
 		stageBacklog: "Backlog",
 		stageInProgress: "In Progress",
 		stageReview: "Review",
@@ -190,8 +244,10 @@ export const messages = kanbanPlugin.messages({
 		sourceLabel: "来源",
 		criteriaLabel: "验收条件",
 		linkLabel: "原始链接",
+		repoLabel: "仓库",
 		ownerLabel: "负责人",
 		unassigned: "待归属",
+		restrictedOwner: "受限",
 		cancel: "取消",
 		createSubmit: "加入积压区",
 		save: "保存",
@@ -203,13 +259,62 @@ export const messages = kanbanPlugin.messages({
 		batchSelected: (count: number) => `已选 ${count} 张`,
 		selectAllDone: "全选 Done",
 		archiveSelected: "归档所选",
+		batchResultSummary: (archived: number, skipped: string) => `已归档 ${archived} 张；已跳过：${skipped}`,
 		settings: "看板设置",
+		configHeading: "看板设置",
 		autoArchiveLabel: "Done 自动归档期限（天，0 = 关闭）",
+		autoArchiveHint: "已完成卡片按期限自动归档，不唤醒模型。",
 		runModeLabel: "运行模式",
+		runModeHint: "手动模式下不触发助理自动唤醒。",
+		pausedLabel: "暂停调度",
+		pausedHint: "暂停新派发与助理唤醒，既有 Worker 继续同步。",
+		orchestratorSessionLabel: "助理 Session ID",
+		orchestratorSessionHint: "允许调用助理工具的专用会话；留空则禁用助理工具。",
+		clearOrchestrator: "清除助理",
 		modeManual: "手动模式",
 		modeSuggest: "建议模式",
 		modeLimited: "有限自动",
 		bindingsHeading: "已授权项目绑定",
+		bindingAdd: "新增绑定",
+		bindingEdit: "编辑",
+		bindingRevoke: "撤销授权",
+		bindingAuthorize: "重新授权",
+		bindingRemove: "移除",
+		bindingProjectId: "项目 ID",
+		bindingLabel: "显示名称",
+		bindingProvider: "来源平台",
+		bindingRepoId: "仓库 ID",
+		bindingSessionId: "Worker Session ID",
+		bindingConcurrency: "并发上限",
+		bindingReadOnly: "只读绑定",
+		bindingAuthorized: "已授权",
+		bindingEmpty: "尚未配置项目绑定。",
+		bindingSave: "保存绑定",
+		bindingStatusAuthorized: "已授权",
+		bindingStatusRevoked: "已撤销",
+		bindingStatusReadOnly: "只读",
+		dispatchCard: "派发",
+		dispatchDisabledUnbound: "请先绑定已授权的项目 Session。",
+		dispatchDisabledPaused: "当前已暂停调度。",
+		dispatchDisabledActive: "该卡片已有进行中或排队中的派发。",
+		requestApproval: "发起审批",
+		approvalFormPlan: "方案",
+		approvalFormRisk: "风险",
+		approvalFormAlternative: "替代方案",
+		approvalFormRecommendation: "建议",
+		approvalFormAction: "动作",
+		approvalFormSubmit: "发送到 Inbox",
+		approvalHistoryHeading: "审批记录",
+		approvalHistoryEmpty: "暂无",
+		approvalActionAccept: "验收至 Done",
+		approvalActionTransitionDone: "转入 Done",
+		approvalActionHighRisk: "高风险动作",
+		approvalStatusPending: "待审批",
+		approvalStatusApproved: "已批准",
+		approvalStatusConsumed: "已消费",
+		approvalStatusRejected: "已拒绝",
+		approvalStatusExpired: "已过期",
+		approvalStatusInvalidated: "已失效",
 		stageBacklog: "积压区",
 		stageInProgress: "处理中",
 		stageReview: "Review",

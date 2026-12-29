@@ -41,7 +41,7 @@ describe("M1 archive and delete", () => {
 		);
 		const done = applyMoveCard(
 			review.state,
-			{ cardId: created.card.id, expectedVersion: 3, stage: "done" },
+			{ cardId: created.card.id, expectedVersion: 3, stage: "done", reason: "Verified manually" },
 			meta(1300),
 		);
 

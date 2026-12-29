@@ -70,6 +70,9 @@ export function applyBindGoal(
 	if (projectBinding.sessionId !== input.sessionId) {
 		failDomain("forbidden", "myroam.kanban: session is not bound to this card's project");
 	}
+	if (card.activeDispatchId === undefined || card.activeDispatchId !== input.dispatchId) {
+		failDomain("goalMismatch", "myroam.kanban: dispatchId does not match the active dispatch");
+	}
 
 	// Idempotent repeat binding.
 	if (
@@ -311,14 +314,111 @@ export function redactCardForReader(card: KanbanCard, canReadBoundSession: boole
 	if (canReadBoundSession) return card;
 	const copy: KanbanCard = {
 		...card,
+		owner: card.flags.unassigned ? "Unassigned" : "Restricted",
 		evidence: [],
+		activities: [],
 		flags: { ...card.flags },
 	};
 	delete (copy as { goalSummary?: GoalSummary }).goalSummary;
 	delete (copy as { workerSessionId?: SessionId }).workerSessionId;
 	delete (copy as { binding?: GoalBinding }).binding;
+	delete (copy as { activeDispatchId?: string }).activeDispatchId;
 	delete (copy.flags as { blockedReason?: string }).blockedReason;
+	delete (copy.flags as { deliveryError?: string }).deliveryError;
 	return copy;
+}
+
+/** Collects every session ID referenced by `state` so callers can resolve live `SessionAccess` grants. */
+export function referencedSessionIds(state: BoardState): SessionId[] {
+	const ids = new Set<SessionId>();
+	if (state.config.orchestratorSessionId !== undefined) ids.add(state.config.orchestratorSessionId);
+	for (const binding of Object.values(state.bindings)) ids.add(binding.sessionId);
+	for (const dispatch of Object.values(state.dispatches)) ids.add(dispatch.sessionId);
+	for (const card of Object.values(state.cards)) {
+		if (card.binding !== undefined) ids.add(card.binding.sessionId);
+		if (card.workerSessionId !== undefined) ids.add(card.workerSessionId);
+		if (card.goalSummary !== undefined) ids.add(card.goalSummary.sessionId);
+	}
+	return [...ids];
+}
+
+function cardSessionIds(card: KanbanCard): SessionId[] {
+	const ids = new Set<SessionId>();
+	if (card.binding !== undefined) ids.add(card.binding.sessionId);
+	if (card.workerSessionId !== undefined) ids.add(card.workerSessionId);
+	if (card.goalSummary !== undefined) ids.add(card.goalSummary.sessionId);
+	return [...ids];
+}
+
+/** Redacts the entire board snapshot strictly to sessions present in `accessibleSessionIds`. */
+export function redactBoardForReader(state: BoardState, accessibleSessionIds: ReadonlySet<SessionId>): BoardState {
+	const canRead = (sessionId: SessionId | undefined) => sessionId === undefined || accessibleSessionIds.has(sessionId);
+	const redactedCardIds = new Set<string>();
+	const cards: BoardState["cards"] = {};
+	for (const [id, card] of Object.entries(state.cards)) {
+		const sessions = cardSessionIds(card);
+		const allowed = sessions.every((sessionId) => accessibleSessionIds.has(sessionId));
+		if (!allowed) redactedCardIds.add(id);
+		cards[id] = redactCardForReader(card, allowed);
+	}
+	const bindings: BoardState["bindings"] = {};
+	for (const [projectId, binding] of Object.entries(state.bindings)) {
+		if (accessibleSessionIds.has(binding.sessionId)) bindings[projectId] = binding;
+	}
+	const dispatches: BoardState["dispatches"] = {};
+	for (const [dispatchId, dispatch] of Object.entries(state.dispatches)) {
+		if (accessibleSessionIds.has(dispatch.sessionId) && !redactedCardIds.has(dispatch.cardId)) {
+			dispatches[dispatchId] = dispatch;
+		}
+	}
+	const approvals: BoardState["approvals"] = {};
+	for (const [approvalId, approval] of Object.entries(state.approvals)) {
+		if (!redactedCardIds.has(approval.cardId)) approvals[approvalId] = approval;
+	}
+	const config: BoardState["config"] = { ...state.config };
+	if (!canRead(config.orchestratorSessionId)) {
+		delete (config as { orchestratorSessionId?: SessionId }).orchestratorSessionId;
+	}
+	const decisions = state.decisions.filter((entry) => !redactedCardIds.has(entry.cardId));
+	const audit = state.audit.filter((entry) => {
+		if (entry.cardId !== undefined && redactedCardIds.has(entry.cardId)) return false;
+		if (
+			entry.action.startsWith("binding.") ||
+			entry.action.startsWith("dispatch.") ||
+			entry.action.startsWith("goal.")
+		) {
+			for (const sessionId of referencedSessionIds(state)) {
+				if (!accessibleSessionIds.has(sessionId) && entry.summary.includes(sessionId)) return false;
+			}
+		}
+		return true;
+	});
+	return { ...state, config, bindings, cards, dispatches, approvals, decisions, audit };
+}
+
+/** Reads a specific session's live `TasksBoard` snapshot to check whether it is busy with unrelated work. */
+export async function readSessionBusyState(
+	ctx: Ctx<PiRoamPrincipal>,
+	sessionId: SessionId,
+	targetGoalId?: string,
+): Promise<{ readonly busy: boolean; readonly reason?: string }> {
+	const board = await ctx.get(TasksBoard, { session: sessionId });
+	try {
+		const snapshot = board.snapshot.value as TasksSnapshot;
+		const tree = snapshot.tree;
+		const unfinishedTaskCount = tree.tasks.filter((t) => !t.archived && t.stage !== "done").length;
+		const pendingControlCount = tree.controlRequests.filter((r) => r.status === "pending").length;
+		const reviewCount = pendingReviewCount(tree.tasks);
+		return checkSessionBusy({
+			activeTreeId: snapshot.active,
+			targetGoalId,
+			unfinishedTaskCount,
+			pendingControlCount,
+			pendingReviewCount: reviewCount,
+		});
+	} finally {
+		board.release();
+	}
 }
 
 /** Reads a specific Goal tree directly from `myroam.tasks` (`TasksBoard` v6) through the server host context. */
