@@ -5,14 +5,7 @@
 
 import { Button } from "@earendil-works/elanor-react";
 import { defineFacet, Translations, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import {
-	ViewColumn2Icon,
-	requestForm,
-	thingPage,
-	useMessages,
-	useThing,
-	useThings,
-} from "@earendil-works/pi-roam/v1/web";
+import { requestForm, thingPage, useMessages, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { useOpenThing } from "@earendil-works/pi-roam/v1/web/kit";
 import { ApprovalForm } from "./approval-form.tsx";
@@ -28,6 +21,25 @@ import {
 import { messages } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 import styles from "./board.module.css";
+
+const KANBAN_ICON_PATH =
+	"M19.5 2h-15A2.5 2.5 0 0 0 2 4.5v15A2.5 2.5 0 0 0 4.5 22h15a2.5 2.5 0 0 0 2.5-2.5v-15A2.5 2.5 0 0 0 19.5 2m-8.8 15.2a1.2 1.2 0 0 1-1.2 1.2H5.8c-.66 0-1.2-.54-1.2-1.2V5.8a1.2 1.2 0 0 1 1.2-1.2h3.7c.66 0 1.2.54 1.2 1.2zm8.7-5c0 .66-.54 1.2-1.2 1.2h-3.7c-.66 0-1.2-.54-1.2-1.2V5.8c0-.66.54-1.2 1.2-1.2h3.7c.66 0 1.2.54 1.2 1.2z";
+
+function KanbanIcon() {
+	return (
+		<svg
+			aria-hidden="true"
+			focusable="false"
+			height="1em"
+			viewBox="0 0 24 24"
+			width="1em"
+			xmlns="http://www.w3.org/2000/svg"
+		>
+			<path d="M0 0h24v24H0z" fill="none" />
+			<path d={KANBAN_ICON_PATH} fill="currentColor" />
+		</svg>
+	);
+}
 
 function RailKanbanCount({ workspace, thing }: { readonly workspace: WorkspaceId; readonly thing: string }) {
 	const hold = useThing(KanbanBoardKind, workspace, thing as never, BOARD_READ);
@@ -55,7 +67,7 @@ function RailKanbanButton({ root }: { readonly root: WorkspaceId }) {
 			density="compact"
 			disabled={row === undefined}
 			hierarchy="tertiary"
-			iconStart={<ViewColumn2Icon aria-hidden="true" />}
+			iconStart={<KanbanIcon />}
 			onClick={() => {
 				if (row !== undefined) openThing(root, row.thing, row);
 			}}
@@ -79,7 +91,7 @@ export default defineFacet((_host, self) => {
 
 	thingPage(self, KanbanBoardKind, {
 		title: messages.message("title"),
-		icon: ViewColumn2Icon,
+		icon: KanbanIcon,
 		views: [
 			{
 				id: KanbanBoardView,
@@ -97,7 +109,7 @@ export default defineFacet((_host, self) => {
 
 	requestForm(self, KanbanApprovalRequest, ApprovalForm, {
 		title: messages.message("approvalTitle"),
-		icon: ViewColumn2Icon,
+		icon: KanbanIcon,
 	});
 
 	self.contribute(Translations, messages.translations);
