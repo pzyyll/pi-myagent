@@ -185,7 +185,7 @@ describe("M3c policy and background dispatch", () => {
 		assert.equal(sentCount, 0);
 	});
 
-	it("migrates board documents from v1 and strips legacy isolation claims without granting autonomy", () => {
+	it("migrates v1 and v2 board documents without granting autonomy", () => {
 		const meta = makeMeta();
 		const state = applyUpsertBinding(
 			emptyBoardState(),
@@ -203,6 +203,8 @@ describe("M3c policy and background dispatch", () => {
 		assert.equal("toolIsolationVerified" in migrated.bindings["p-a"]!, false);
 		assert.equal(migrated.config.allowedAutoActions, undefined);
 		assert.equal(migrated.bindings["p-a"]?.bindingGen, state.bindings["p-a"]?.bindingGen);
+		assert.equal(migrateKanbanBoard(state, 2).config.allowedAutoActions, undefined);
 		assert.throws(() => migrateKanbanBoard(legacy, 0));
+		assert.throws(() => migrateKanbanBoard(legacy, 3));
 	});
 });

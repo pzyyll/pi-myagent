@@ -20,6 +20,7 @@
 	},
 	"dependencies": {
 		"@dnd-kit/core": "^6.3.1",
+		"@pzyyll/event-center-pi-roam-provider": "0.7.0",
 		"motion": "^15.0.3"
 	},
 	"devDependencies": {

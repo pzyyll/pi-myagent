@@ -315,6 +315,7 @@ export const BoardConfig = obj({
 	modelUnavailableReason: opt(str({ max: 300 })),
 	approverPersonId: opt(str({ max: 120 })),
 	allowedAutoActions: opt(arr(AutonomousAction)),
+	eventCenterSourceIds: opt(arr(str({ min: 1, max: 120 }), { max: 100 })),
 });
 export type BoardConfig = Static<typeof BoardConfig>;
 
@@ -522,6 +523,7 @@ export const ConfigPatchInput = obj({
 	orchestratorSessionId: opt(union([SessionIdSchema, nul()])),
 	approverPersonId: opt(union([str({ min: 1, max: 120 }), nul()])),
 	allowedAutoActions: opt(arr(AutonomousAction)),
+	eventCenterSourceIds: opt(arr(str({ min: 1, max: 120 }), { max: 100 })),
 });
 export const BindingInput = obj({
 	projectId: str({ min: 1, max: 120 }),

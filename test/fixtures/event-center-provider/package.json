@@ -1,0 +1,7 @@
+{
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@pzyyll/event-center-pi-roam-provider": "0.7.0"
+	}
+}

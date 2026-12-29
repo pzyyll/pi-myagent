@@ -876,19 +876,29 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 			{ orchestratorSessionId: sessionOrch },
 			{ approverPersonId: null },
 			{ allowedAutoActions: ["accept" as const] },
+			{ eventCenterSourceIds: ["source-r02"] },
 		] as const) {
 			await assert.rejects(() => withBoard(otherEditor, (ctx, b) => b.updateConfig!(patch as never, ctx as never)));
 		}
 		// A workspace administrator can appoint governance, not only the machine owner.
 		const appointed = await withBoard(adminR02, (ctx, b) =>
 			b.updateConfig!(
-				{ approverPersonId: otherEditor.person, runMode: "limited", allowedAutoActions: ["prioritize"] } as never,
+				{
+					approverPersonId: otherEditor.person,
+					runMode: "limited",
+					allowedAutoActions: ["prioritize"],
+					eventCenterSourceIds: [" source-a ", "source-a", "source-b"],
+				} as never,
 				ctx as never,
 			),
 		);
 		assert.equal((appointed as { readonly approverPersonId?: string }).approverPersonId, otherEditor.person);
 		assert.equal((appointed as { readonly runMode?: string }).runMode, "limited");
 		assert.deepEqual((appointed as { readonly allowedAutoActions?: string[] }).allowedAutoActions, ["prioritize"]);
+		assert.deepEqual((appointed as { readonly eventCenterSourceIds?: string[] }).eventCenterSourceIds, [
+			"source-a",
+			"source-b",
+		]);
 		// Ordinary settings remain available to editors; the owner resets governance before the routing scenario.
 		const editorPaused = await withBoard(otherEditor, (ctx, b) =>
 			b.updateConfig!({ paused: false } as never, ctx as never),

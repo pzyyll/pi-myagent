@@ -92,6 +92,7 @@ export type KanbanSettingsSurfaceProps = {
 		readonly orchestratorSessionId?: SessionId | null;
 		readonly approverPersonId?: string | null;
 		readonly allowedAutoActions?: AutonomousAction[];
+		readonly eventCenterSourceIds?: string[];
 	}) => Promise<unknown>;
 	readonly onUpsertBinding?: (binding: {
 		readonly projectId: string;
@@ -118,6 +119,7 @@ export function KanbanSettingsSurface({
 	const [daysDraft, setDaysDraft] = useState<string | undefined>(undefined);
 	const [orchDraft, setOrchDraft] = useState<string | undefined>(undefined);
 	const [approverDraft, setApproverDraft] = useState<string | undefined>(undefined);
+	const [sourcesDraft, setSourcesDraft] = useState<string | undefined>(undefined);
 	const [bindingDraft, setBindingDraft] = useState<BindingDraft | undefined>(undefined);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -152,6 +154,7 @@ export function KanbanSettingsSurface({
 	const daysValue = daysDraft ?? String(board.config.autoArchiveDays);
 	const orchValue = orchDraft ?? board.config.orchestratorSessionId ?? "";
 	const approverValue = approverDraft ?? board.config.approverPersonId ?? "";
+	const sourcesValue = sourcesDraft ?? (board.config.eventCenterSourceIds ?? []).join(", ");
 	const bindings = Object.values(board.bindings);
 	const canEdit = !readOnly && onUpdateConfig !== undefined;
 
@@ -170,6 +173,18 @@ export function KanbanSettingsSurface({
 		void run(async () => {
 			await onUpdateConfig({ orchestratorSessionId: trimmed ? (trimmed as SessionId) : null });
 			setOrchDraft(undefined);
+		});
+	};
+
+	const saveSources = () => {
+		if (!onUpdateConfig) return;
+		const ids = sourcesValue
+			.split(",")
+			.map((id) => id.trim())
+			.filter(Boolean);
+		void run(async () => {
+			await onUpdateConfig({ eventCenterSourceIds: [...new Set(ids)] });
+			setSourcesDraft(undefined);
 		});
 	};
 
@@ -325,6 +340,25 @@ export function KanbanSettingsSurface({
 							disabled={pending}
 							label={t("clearApprover")}
 							onChoose={() => void run(() => onUpdateConfig({ approverPersonId: null }))}
+						/>
+					) : null}
+					<InputRow
+						data={{ "data-kanban-setting-event-center-sources": "" }}
+						description={t("eventCenterSourcesHint")}
+						label={t("eventCenterSourcesLabel")}
+						onChange={(next) => {
+							if (canEdit) setSourcesDraft(next);
+						}}
+						onSubmit={canEdit ? saveSources : undefined}
+						placeholder={t("eventCenterSourcesPlaceholder")}
+						value={sourcesValue}
+					/>
+					{canEdit && sourcesDraft !== undefined ? (
+						<ActionRow
+							data={{ "data-kanban-save-event-center-sources": "" }}
+							disabled={pending}
+							label={t("save")}
+							onChoose={saveSources}
 						/>
 					) : null}
 				</RowList>

@@ -19,9 +19,9 @@ import {
 import type { KanbanErrorKey } from "./messages.ts";
 import { kanbanPlugin } from "./plugin.ts";
 
-/** Version 2 adds explicit AI action grants and discards legacy self-declared tool-isolation flags. */
+/** V2 adds explicit AI grants and drops self-declared isolation; v3 adds authorized Event Center source IDs. */
 export function migrateKanbanBoard(old: unknown, from: number): BoardState {
-	if (from !== 1) throw new Error(`myroam.kanban: unsupported board version ${from}`);
+	if (from !== 1 && from !== 2) throw new Error(`myroam.kanban: unsupported board version ${from}`);
 	const previous = old as BoardState;
 	const bindings: Record<string, ProjectBinding> = {};
 	for (const [projectId, raw] of Object.entries(previous.bindings)) {
@@ -36,7 +36,7 @@ export function migrateKanbanBoard(old: unknown, from: number): BoardState {
 /** Persisted single-document store providing atomic updates and restart recovery. */
 export const KanbanBoardDoc = kanbanPlugin.document("board", {
 	schema: BoardStateSchema,
-	version: 2,
+	version: 3,
 	persist: true,
 	initial: () => emptyBoardState(),
 	migrate: (old, from) => migrateKanbanBoard(old, from),
@@ -666,6 +666,7 @@ export function applyUpdateConfig(
 		readonly orchestratorSessionId?: BoardConfig["orchestratorSessionId"] | null;
 		readonly approverPersonId?: string | null;
 		readonly allowedAutoActions?: readonly AutonomousAction[];
+		readonly eventCenterSourceIds?: readonly string[];
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly config: BoardConfig } {
@@ -684,6 +685,9 @@ export function applyUpdateConfig(
 	}
 	if (patch.allowedAutoActions !== undefined) {
 		nextConfig.allowedAutoActions = [...new Set(patch.allowedAutoActions)];
+	}
+	if (patch.eventCenterSourceIds !== undefined) {
+		nextConfig.eventCenterSourceIds = [...new Set(patch.eventCenterSourceIds.map((id) => id.trim()).filter(Boolean))];
 	}
 	if (patch.approverPersonId === null) {
 		delete (nextConfig as { approverPersonId?: string }).approverPersonId;

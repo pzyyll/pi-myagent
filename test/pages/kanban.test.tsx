@@ -305,4 +305,5 @@ it("renders KanbanSettingsSurface with Pi Roam base-kit rows and binding editor"
 	assert.ok(document.querySelector("[data-kanban-add-binding]") !== null);
 	assert.ok(document.querySelector("[data-kanban-auto-prioritize]") !== null);
 	assert.ok(document.querySelector("[data-kanban-auto-dispatch]") !== null);
+	assert.ok(document.querySelector("[data-kanban-setting-event-center-sources]") !== null);
 });

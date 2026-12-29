@@ -69,6 +69,12 @@ import {
 } from "./dispatch.server.ts";
 import { applyIngest } from "./ingest.server.ts";
 import {
+	type EventCenterDeliveryEvent,
+	runEventCenterPoller,
+	toKanbanEventEnvelope,
+	withKanbanEventCenterProvider,
+} from "./integrations/event-center.server.ts";
+import {
 	applyBindGoal,
 	applySyncGoalError,
 	applySyncGoalTree,
@@ -639,6 +645,25 @@ export default defineFacet((host, self) => {
 			}
 		};
 
+		const eventCenterSources = () => serialize(async () => [...(readState().config.eventCenterSourceIds ?? [])]);
+
+		const commitEventCenterDelivery = (root: Ctx<PiRoamPrincipal>, event: EventCenterDeliveryEvent) =>
+			serialize(async () => {
+				if (root.abortSignal?.aborted) return { acked: false, reason: "cancelled" };
+				const current = readState();
+				if (!(current.config.eventCenterSourceIds ?? []).includes(event.source_id)) {
+					return { acked: false, reason: "source_not_authorized" };
+				}
+				const result = applyIngest(current, toKanbanEventEnvelope(event), {
+					now: epochNow(),
+					actor: "event-center",
+					actorKind: "system",
+					newId: () => uuidv7(),
+				});
+				if (result.state !== current) await writeState(result.state, root);
+				return { acked: result.acked, ...(result.acked ? {} : { reason: "kanban_ingest_refused" }) };
+			});
+
 		// Lifecycle-owned background loop: starts when KanbanStore opens and stops cleanly on close/reload.
 		storeSelf.open(
 			async () => {
@@ -675,6 +700,20 @@ export default defineFacet((host, self) => {
 				const timer = setInterval(runOnce, BACKGROUND_INTERVAL_MS);
 				timer.unref?.();
 				loopTrigger = runOnce;
+				const providerLoop = runEventCenterPoller({
+					signal: controller.signal,
+					getSources: eventCenterSources,
+					withProvider: (work) =>
+						runtime.value.host.root(
+							(root) => withKanbanEventCenterProvider(root, work),
+							withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
+						),
+					commit: (event) =>
+						runtime.value.host.root(
+							(root) => commitEventCenterDelivery(root, event),
+							withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
+						),
+				}).catch(() => undefined);
 				return {
 					stop: async () => {
 						loopTrigger = undefined;
@@ -683,6 +722,7 @@ export default defineFacet((host, self) => {
 						if (inFlight !== undefined) {
 							await inFlight.catch(() => undefined);
 						}
+						await providerLoop;
 					},
 				};
 			},
@@ -1387,7 +1427,8 @@ export default defineFacet((host, self) => {
 						args.approverPersonId !== undefined ||
 						args.orchestratorSessionId !== undefined ||
 						args.runMode !== undefined ||
-						args.allowedAutoActions !== undefined
+						args.allowedAutoActions !== undefined ||
+						args.eventCenterSourceIds !== undefined
 					) {
 						await assertGovernanceAdmin(ctx, workspace);
 					}

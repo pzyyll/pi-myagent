@@ -1,5 +1,9 @@
 // Isolated server fixture helper for Kanban integration tests (never touches a daily Pi Roam instance).
 
+import { cpSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { BACKGROUND_CONTEXT as context, type SessionId, sessionOf } from "@earendil-works/pi-roam/v1";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
@@ -24,8 +28,37 @@ export type IsolatedKanbanInstance = {
 
 /** Spins up an isolated Pi Roam test server with `myroam.kanban` and `myroam.tasks` loaded from this checkout. */
 export async function startIsolatedKanban(): Promise<IsolatedKanbanInstance> {
-	const repository = mirroredRoamRepository(["kanban", "tasks", "my-agent-setting"]);
-	const server = await testServer({ plugins: [repository.root, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] }, context);
+	const repository = mirroredRoamRepository(
+		["kanban", "tasks", "my-agent-setting"],
+		["@pzyyll/event-center-pi-roam-provider"],
+	);
+	const providerFixture = join(repository.root, "provider-fixture");
+	cpSync(
+		join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "..", "test", "fixtures", "event-center-provider"),
+		providerFixture,
+		{
+			recursive: true,
+		},
+	);
+	const fixtureModule = join(providerFixture, "node_modules", "@pzyyll", "event-center-pi-roam-provider");
+	mkdirSync(dirname(fixtureModule), { recursive: true });
+	cpSync(
+		join(
+			fileURLToPath(new URL(".", import.meta.url)),
+			"..",
+			"..",
+			"..",
+			"node_modules",
+			"@pzyyll",
+			"event-center-pi-roam-provider",
+		),
+		fixtureModule,
+		{ recursive: true },
+	);
+	const server = await testServer(
+		{ plugins: [repository.root, providerFixture, TEST_MODEL_PROVIDER], leaveOut: ["ssh"] },
+		context,
+	);
 	const store = await thingsStore(server.host, context);
 	const owner = await machineOwner(server, context);
 	return {
