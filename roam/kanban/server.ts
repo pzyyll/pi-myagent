@@ -73,6 +73,7 @@ import {
 	readSessionBusyState,
 	readTasksGoal,
 	redactBoardForReader,
+	redactCardForReader,
 	referencedSessionIds,
 } from "./integrations/tasks.server.ts";
 import { errorMessage } from "./messages.ts";
@@ -1210,59 +1211,111 @@ export default defineFacet((host, self) => {
 							};
 						});
 
+			const cardSessionsOf = (card: BoardState["cards"][string]): SessionId[] => {
+				const ids = new Set<SessionId>();
+				if (card.binding !== undefined) ids.add(card.binding.sessionId);
+				if (card.workerSessionId !== undefined) ids.add(card.workerSessionId);
+				if (card.goalSummary !== undefined) ids.add(card.goalSummary.sessionId);
+				return [...ids];
+			};
+
+			const canCallerReadCard = async (
+				ctx: Ctx<PiRoamPrincipal>,
+				card: BoardState["cards"][string],
+			): Promise<boolean> => {
+				const sessions = cardSessionsOf(card);
+				for (const sid of sessions) {
+					const access = await resolveSessionTicks(ctx, ctx.principal, sid);
+					if (!access.allowed || !access.ticks.includes("read")) return false;
+				}
+				return true;
+			};
+
+			const redactForCaller = async (
+				ctx: Ctx<PiRoamPrincipal>,
+				card: BoardState["cards"][string],
+			): Promise<BoardState["cards"][string]> => {
+				const allowed = await canCallerReadCard(ctx, card);
+				return redactCardForReader(card, allowed);
+			};
+
+			const assertCallerCanReadCard = async (ctx: Ctx<PiRoamPrincipal>, cardId: string): Promise<void> => {
+				const current = clonePlain(store.board.value as BoardState);
+				const card = current.cards[cardId];
+				if (card === undefined) return;
+				if (!(await canCallerReadCard(ctx, card))) {
+					throw toChordError(new KanbanDomainError("forbidden", "No read access to bound session"));
+				}
+			};
+
 			return {
 				board: () => redactedBoard,
-				createCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				createCard: async (args, ctx) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyCreateCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
-				updateCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+					});
+					return redactForCaller(ctx, card);
+				},
+				updateCard: async (args, ctx) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyUpdateCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+					return redactForCaller(ctx, card);
+				},
 				moveCard: async (args, ctx) => {
 					if (args.stage === "done") {
+						await assertCallerCanReadCard(ctx, args.cardId);
 						await assertLiveTasksReadyForDone(ctx, store, serialize, args.cardId, makeMeta());
 					}
-					return mutate(ctx, (s, meta) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyMoveCard(s, args, meta);
 						return { state: res.state, result: res.card };
 					});
+					return redactForCaller(ctx, card);
 				},
-				archiveCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				archiveCard: async (args, ctx) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyArchiveCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+					return redactForCaller(ctx, card);
+				},
 				batchArchive: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyBatchArchive(s, args, meta);
 						return { state: res.state, result: { archived: res.archived, skipped: res.skipped } };
 					}),
-				restoreCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				restoreCard: async (args, ctx) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyRestoreCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+					return redactForCaller(ctx, card);
+				},
 				deleteCard: (args, ctx) =>
 					mutate(ctx, (s, meta) => {
 						const res = applyDeleteCard(s, args, meta);
 						return { state: res.state, result: { deleted: res.deleted, cardId: res.cardId } };
 					}),
 				acceptCard: async (args, ctx) => {
+					await assertCallerCanReadCard(ctx, args.cardId);
 					await assertLiveTasksReadyForDone(ctx, store, serialize, args.cardId, makeMeta());
-					return mutate(ctx, (s, meta) => {
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyAcceptCard(s, args, meta);
 						return { state: res.state, result: res.card };
 					});
+					return redactForCaller(ctx, card);
 				},
-				returnCard: (args, ctx) =>
-					mutate(ctx, (s, meta) => {
+				returnCard: async (args, ctx) => {
+					await assertCallerCanReadCard(ctx, args.cardId);
+					const card = await mutate(ctx, (s, meta) => {
 						const res = applyReturnCard(s, args, meta);
 						return { state: res.state, result: res.card };
-					}),
+					});
+					return redactForCaller(ctx, card);
+				},
 				updateConfig: async (args, ctx) => {
 					if (args.orchestratorSessionId !== undefined && args.orchestratorSessionId !== null) {
 						await assertSessionBindingAccess(ctx, ctx.principal, args.orchestratorSessionId, false);
@@ -1336,7 +1389,7 @@ export default defineFacet((host, self) => {
 						return { state: res.state, result: { card: res.card, duplicate: res.duplicate } };
 					});
 					triggerBackground();
-					return out;
+					return { card: await redactForCaller(ctx, out.card), duplicate: out.duplicate };
 				},
 				requestApproval: (args, ctx) => raiseAndRecordApproval(ctx, runtime, store, workspace, args, makeMeta()),
 				syncGoals: (_args, ctx) =>

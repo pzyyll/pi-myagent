@@ -1147,4 +1147,83 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 		assert.ok(revBoard.bindings["proj-r03-rev"]?.bindingGen !== undefined);
 		assert.equal(revBoard.bindings["proj-r03-rev"]?.authorizedBy, `person:${inst.owner.person}`);
 	});
+
+	it("R04: redacts write RPC card responses identically to board subscriptions for editors without session access", async () => {
+		const sessionR04 = await inst.makeSession("Worker R04");
+		const editorNoSession = await person(
+			inst.server,
+			{ name: "EditorNoSessionR04", in: [inst.store.pi], role: "editor" },
+			context,
+		);
+		await inst.store.setRole(
+			{
+				workspace: sessionR04,
+				party: { kind: "person", person: editorNoSession.person },
+				role: "none",
+				source: { kind: "manual" },
+				by: { kind: "person", person: inst.owner.person },
+			},
+			context,
+		);
+
+		const card = await withBoard(inst.owner, async (ctx, b) => {
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r04",
+					label: "Project R04",
+					sessionId: sessionR04,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			const created = (await b.createCard!(
+				{ title: "R04 Secret Evidence Card", projectId: "proj-r04" } as never,
+				ctx as never,
+			)) as KanbanCard;
+			await b.dispatchCard!({ cardId: created.id, expectedVersion: created.version } as never, ctx as never);
+			return created;
+		});
+
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionR04 });
+				try {
+					await bridge.reportEvidence({ cardId: card.id, label: "SECRET_TOKEN_EVIDENCE_R04" }, ctx);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionR04 } },
+		);
+
+		const latestVersion = (await withBoard(inst.owner, async (_ctx, b) => b.board.value)).cards[card.id]!.version;
+		const rpcCard = await withBoard(editorNoSession, async (ctx, b) => {
+			return (await b.updateCard!(
+				{ cardId: card.id, expectedVersion: latestVersion, priority: "high" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+		const serialized = JSON.stringify(rpcCard);
+		assert.equal(serialized.includes("SECRET_TOKEN_EVIDENCE_R04"), false);
+		assert.equal(serialized.includes(sessionR04), false);
+		assert.equal(rpcCard.workerSessionId, undefined);
+		assert.equal(rpcCard.evidence.length, 0);
+		assert.equal(rpcCard.activities.length, 0);
+		assert.equal(rpcCard.owner, "Restricted");
+
+		// Authorized owner still sees the evidence.
+		const ownerCard = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.updateCard!(
+				{ cardId: card.id, expectedVersion: rpcCard.version, priority: "normal" } as never,
+				ctx as never,
+			)) as KanbanCard;
+		});
+		assert.equal(
+			ownerCard.evidence.some((e) => e.label === "SECRET_TOKEN_EVIDENCE_R04"),
+			true,
+		);
+	});
 });
