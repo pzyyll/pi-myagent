@@ -230,6 +230,7 @@ export const ApprovalRecord = obj({
 	goalId: opt(str({ max: 120 })),
 	goalRevision: opt(int({ min: 0 })),
 	evidenceDigest: opt(str({ max: 128 })),
+	approverPersonId: opt(str({ max: 120 })),
 	action: oneOf("accept", "transition_done", "high_risk"),
 	paramDigest: str({ min: 1, max: 128 }),
 	target: str({ min: 1, max: 200 }),
@@ -492,6 +493,7 @@ export const ConfigPatchInput = obj({
 	paused: opt(bool()),
 	autoArchiveDays: opt(int({ min: 0, max: 365 })),
 	orchestratorSessionId: opt(union([SessionIdSchema, nul()])),
+	approverPersonId: opt(union([str({ min: 1, max: 120 }), nul()])),
 });
 export const BindingInput = obj({
 	projectId: str({ min: 1, max: 120 }),

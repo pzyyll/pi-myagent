@@ -20,6 +20,7 @@ import {
 	invalid,
 	method,
 	obj,
+	type PersonId,
 	type PiRoamPrincipal,
 	type Reference,
 	type SessionId,
@@ -31,6 +32,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerKey,
+	People,
 	ServerRuntime,
 	serveRequestTypes,
 	SessionAccess,
@@ -200,6 +202,36 @@ async function assertSessionBindingAccess(
 	}
 }
 
+async function verifyPersonExists(ctx: Ctx<PiRoamPrincipal>, personId: string): Promise<PersonId> {
+	const people = await ctx.get(People, {});
+	try {
+		const found = await people.named({ person: personId as PersonId }, ctx);
+		if (found === null) {
+			throw toChordError(new KanbanDomainError("forbidden", "Designated approver person does not exist"));
+		}
+		return found.person;
+	} finally {
+		people.release();
+	}
+}
+
+async function verifyApproverAccess(
+	ctx: Ctx<PiRoamPrincipal>,
+	personId: PersonId,
+	sessionId: SessionId | undefined,
+): Promise<boolean> {
+	const people = await ctx.get(People, {});
+	try {
+		const found = await people.named({ person: personId }, ctx);
+		if (found === null) return false;
+	} finally {
+		people.release();
+	}
+	if (sessionId === undefined) return true;
+	const access = await resolveSessionTicks(ctx, { kind: "person", person: personId, name: "" }, sessionId);
+	return access.allowed && access.ticks.includes("read");
+}
+
 async function validateLiveTasksForApproval(
 	root: Ctx<PiRoamPrincipal>,
 	state: BoardState,
@@ -210,6 +242,13 @@ async function validateLiveTasksForApproval(
 	const card = state.cards[approval.cardId];
 	if (card === undefined || card.archived !== undefined) {
 		return { kind: "invalidate", reason: "Card removed or archived" };
+	}
+	if (approval.approverPersonId !== undefined) {
+		const boundSession = card.binding?.sessionId ?? card.workerSessionId;
+		const stillAllowed = await verifyApproverAccess(root, approval.approverPersonId as PersonId, boundSession);
+		if (!stillAllowed) {
+			return { kind: "invalidate", reason: "Designated approver access revoked" };
+		}
 	}
 	if (approval.dispatchId !== undefined && card.activeDispatchId !== approval.dispatchId) {
 		return { kind: "invalidate", reason: "Dispatch changed since approval request" };
@@ -609,6 +648,13 @@ export default defineFacet((host, self) => {
 
 	const raiseAndRecordApproval = async (
 		ctx: Ctx<PiRoamPrincipal>,
+		runtime: {
+			readonly value: {
+				readonly host: {
+					root: <T>(fn: (root: Ctx<PiRoamPrincipal>) => Promise<T>, context: Context) => Promise<T>;
+				};
+			};
+		},
 		store: Reference<typeof KanbanStore>,
 		workspace: WorkspaceId,
 		input: {
@@ -628,88 +674,123 @@ export default defineFacet((host, self) => {
 		const card = requireCard(snapshot, input.cardId);
 		if (card.archived !== undefined) throw toChordError(new KanbanDomainError("cardArchived", "Card is archived"));
 		const target = input.target?.trim() || card.projectId || formatCardNumber(card.number);
-		const approver =
-			input.approver?.trim() ||
-			(snapshot.config.approverPersonId ? `person:${snapshot.config.approverPersonId}` : meta.actor);
-		let goalRevision = card.goalSummary?.syncVersion;
-		if (card.binding?.status === "active") {
-			try {
-				const { tree } = await readTasksGoal(ctx, card.binding.sessionId, card.binding.goalId);
-				const measure = measureTree(tree);
-				const waiting = pendingReviewCount(tree.tasks);
-				goalRevision = tree.revision;
-				if (
-					(input.action === "accept" || input.action === "transition_done") &&
-					(waiting > 0 || measure.total === 0 || measure.completed !== measure.total)
-				) {
-					throw toChordError(
-						new KanbanDomainError(
-							"approvalInvalid",
-							waiting > 0
-								? "Tasks human sign-off (requiresReview) is pending"
-								: `Tasks Goal is not 100% complete (${measure.percent}%)`,
-						),
-					);
-				}
-			} catch (error) {
-				if (error instanceof KanbanDomainError || (error && typeof error === "object" && "code" in error)) {
-					throw error;
-				}
-				throw toChordError(new KanbanDomainError("syncErrorBlocksAccept", "Tasks Goal could not be read"));
-			}
+		const isAiCaller = meta.actorKind === "ai" || meta.actorKind === "worker";
+		if (isAiCaller && input.approver !== undefined) {
+			throw toChordError(new KanbanDomainError("forbidden", "AI callers cannot specify a substitute approver"));
 		}
-		const evidenceDigest = computeEvidenceDigest(card.evidence);
-		const paramDigest = computeParamDigest({
-			action: input.action,
-			cardId: card.id,
-			cardVersion: card.version,
-			dispatchId: card.activeDispatchId ?? null,
-			goalId: card.binding?.goalId ?? null,
-			goalRevision: goalRevision ?? null,
-			evidenceDigest,
-			target,
-			plan: input.plan,
-		});
-		// Check duplicate rejection before raising a native Inbox prompt.
-		for (const existing of Object.values(snapshot.approvals)) {
-			if (
-				existing.cardId === card.id &&
-				existing.paramDigest === paramDigest &&
-				existing.action === input.action &&
-				(existing.status === "pending" || existing.status === "rejected")
-			) {
-				throw toChordError(
-					new KanbanDomainError("approvalInvalid", "Identical approval request already pending or rejected"),
-				);
-			}
-		}
-
+		const configuredPersonId = snapshot.config.approverPersonId?.trim();
 		const approvalId = meta.newId();
 		const now = meta.now as EpochMs;
 		const expiresAt = (meta.now + (input.ttlMs ?? 24 * 60 * 60 * 1000)) as EpochMs;
-		const requestId = await raiseNativeApproval(
-			ctx,
-			workspace,
-			{
-				id: approvalId,
-				requestId: "",
+
+		const prepared = await runtime.value.host.root(async (root) => {
+			let approverPersonId: PersonId | undefined;
+			if (isAiCaller) {
+				if (!configuredPersonId) {
+					throw toChordError(
+						new KanbanDomainError(
+							"approvalRequired",
+							"Configure approverPersonId in Board Settings before AI can request approvals",
+						),
+					);
+				}
+				approverPersonId = await verifyPersonExists(root, configuredPersonId);
+			} else if (configuredPersonId) {
+				approverPersonId = await verifyPersonExists(root, configuredPersonId);
+			} else if (meta.actorKind === "person" && meta.actor.startsWith("person:")) {
+				approverPersonId = await verifyPersonExists(root, meta.actor.slice("person:".length));
+			}
+			if (approverPersonId === undefined) {
+				throw toChordError(
+					new KanbanDomainError("approvalRequired", "No valid designated approver person is configured"),
+				);
+			}
+			const boundSession = card.binding?.sessionId ?? card.workerSessionId;
+			if (!(await verifyApproverAccess(root, approverPersonId, boundSession))) {
+				throw toChordError(
+					new KanbanDomainError("forbidden", "Designated approver lacks access to the target session"),
+				);
+			}
+			const approver = `person:${approverPersonId}`;
+			let goalRevision = card.goalSummary?.syncVersion;
+			if (card.binding?.status === "active") {
+				try {
+					const { tree } = await readTasksGoal(root, card.binding.sessionId, card.binding.goalId);
+					const measure = measureTree(tree);
+					const waiting = pendingReviewCount(tree.tasks);
+					goalRevision = tree.revision;
+					if (
+						(input.action === "accept" || input.action === "transition_done") &&
+						(waiting > 0 || measure.total === 0 || measure.completed !== measure.total)
+					) {
+						throw toChordError(
+							new KanbanDomainError(
+								"approvalInvalid",
+								waiting > 0
+									? "Tasks human sign-off (requiresReview) is pending"
+									: `Tasks Goal is not 100% complete (${measure.percent}%)`,
+							),
+						);
+					}
+				} catch (error) {
+					if (error instanceof KanbanDomainError || (error && typeof error === "object" && "code" in error)) {
+						throw error;
+					}
+					throw toChordError(new KanbanDomainError("syncErrorBlocksAccept", "Tasks Goal could not be read"));
+				}
+			}
+			const evidenceDigest = computeEvidenceDigest(card.evidence);
+			const paramDigest = computeParamDigest({
+				action: input.action,
 				cardId: card.id,
 				cardVersion: card.version,
-				action: input.action,
-				paramDigest,
+				dispatchId: card.activeDispatchId ?? null,
+				goalId: card.binding?.goalId ?? null,
+				goalRevision: goalRevision ?? null,
+				evidenceDigest,
 				target,
-				approver,
 				plan: input.plan,
-				risk: input.risk,
-				alternative: input.alternative,
-				recommendation: input.recommendation,
-				status: "pending",
-				createdAt: now,
-				expiresAt,
-			},
-			card.number,
-			card.title,
-		);
+			});
+			// Check duplicate rejection before raising a native Inbox prompt.
+			for (const existing of Object.values(snapshot.approvals)) {
+				if (
+					existing.cardId === card.id &&
+					existing.paramDigest === paramDigest &&
+					existing.action === input.action &&
+					(existing.status === "pending" || existing.status === "rejected")
+				) {
+					throw toChordError(
+						new KanbanDomainError("approvalInvalid", "Identical approval request already pending or rejected"),
+					);
+				}
+			}
+			const requestId = await raiseNativeApproval(
+				root,
+				workspace,
+				{
+					id: approvalId,
+					requestId: "",
+					cardId: card.id,
+					cardVersion: card.version,
+					action: input.action,
+					paramDigest,
+					target,
+					approver,
+					approverPersonId,
+					plan: input.plan,
+					risk: input.risk,
+					alternative: input.alternative,
+					recommendation: input.recommendation,
+					status: "pending",
+					createdAt: now,
+					expiresAt,
+				},
+				card.number,
+				card.title,
+				[approverPersonId],
+			);
+			return { approverPersonId, approver, goalRevision, evidenceDigest, paramDigest, requestId };
+		}, ctx);
 		return serialize(async () => {
 			const current = clonePlain(store.board.value as BoardState);
 			let res: ReturnType<typeof applyCreateApproval>;
@@ -722,17 +803,18 @@ export default defineFacet((host, self) => {
 						expectedCardVersion: card.version,
 						dispatchId: card.activeDispatchId,
 						goalId: card.binding?.goalId,
-						goalRevision,
-						evidenceDigest,
+						goalRevision: prepared.goalRevision,
+						evidenceDigest: prepared.evidenceDigest,
 						action: input.action,
-						paramDigest,
+						paramDigest: prepared.paramDigest,
 						target,
-						approver,
+						approver: prepared.approver,
+						approverPersonId: prepared.approverPersonId,
 						plan: input.plan,
 						risk: input.risk,
 						alternative: input.alternative,
 						recommendation: input.recommendation,
-						requestId,
+						requestId: prepared.requestId,
 						ttlMs: input.ttlMs,
 					},
 					meta,
@@ -888,7 +970,7 @@ export default defineFacet((host, self) => {
 					}
 					if (args.kind === "request_approval") {
 						const workspace = await resolvePiWorkspace(ctx, boardWorkspace);
-						const approval = await raiseAndRecordApproval(ctx, store, workspace, args, meta);
+						const approval = await raiseAndRecordApproval(ctx, runtime, store, workspace, args, meta);
 						return {
 							ok: true,
 							cardId: args.cardId,
@@ -1130,6 +1212,9 @@ export default defineFacet((host, self) => {
 					if (args.orchestratorSessionId !== undefined && args.orchestratorSessionId !== null) {
 						await assertSessionBindingAccess(ctx, ctx.principal, args.orchestratorSessionId, false);
 					}
+					if (args.approverPersonId !== undefined && args.approverPersonId !== null) {
+						await verifyPersonExists(ctx, args.approverPersonId);
+					}
 					const config = await mutate(ctx, (s, meta) => {
 						const res = applyUpdateConfig(s, args, meta);
 						return { state: res.state, result: res.config };
@@ -1198,7 +1283,7 @@ export default defineFacet((host, self) => {
 					triggerBackground();
 					return out;
 				},
-				requestApproval: (args, ctx) => raiseAndRecordApproval(ctx, store, workspace, args, makeMeta()),
+				requestApproval: (args, ctx) => raiseAndRecordApproval(ctx, runtime, store, workspace, args, makeMeta()),
 				syncGoals: (_args, ctx) =>
 					serialize(async () => {
 						const snapshotState = clonePlain(store.board.value as BoardState);

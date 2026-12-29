@@ -86,6 +86,10 @@ export const messages = kanbanPlugin.messages({
 		orchestratorSessionHint:
 			"Dedicated session permitted to call Orchestrator tools. Empty disables Orchestrator tools.",
 		clearOrchestrator: "Clear Orchestrator",
+		approverLabel: "Approver person ID",
+		approverHint:
+			"Configured person who receives AI-initiated Inbox approval requests. Required before AI can request approval.",
+		clearApprover: "Clear approver",
 		modeManual: "Manual",
 		modeSuggest: "Suggest",
 		modeLimited: "Limited auto",
@@ -271,6 +275,9 @@ export const messages = kanbanPlugin.messages({
 		orchestratorSessionLabel: "助理 Session ID",
 		orchestratorSessionHint: "允许调用助理工具的专用会话；留空则禁用助理工具。",
 		clearOrchestrator: "清除助理",
+		approverLabel: "指定审批人 ID",
+		approverHint: "AI 发起的 Inbox 审批请求仅发送给该人员；未配置时禁止 AI 发起审批。",
+		clearApprover: "清除审批人",
 		modeManual: "手动模式",
 		modeSuggest: "建议模式",
 		modeLimited: "有限自动",

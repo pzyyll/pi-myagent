@@ -89,6 +89,7 @@ export type KanbanSettingsSurfaceProps = {
 		readonly paused?: boolean;
 		readonly autoArchiveDays?: number;
 		readonly orchestratorSessionId?: SessionId | null;
+		readonly approverPersonId?: string | null;
 	}) => Promise<unknown>;
 	readonly onUpsertBinding?: (binding: {
 		readonly projectId: string;
@@ -114,6 +115,7 @@ export function KanbanSettingsSurface({
 	const { t } = useMessages(messages);
 	const [daysDraft, setDaysDraft] = useState<string | undefined>(undefined);
 	const [orchDraft, setOrchDraft] = useState<string | undefined>(undefined);
+	const [approverDraft, setApproverDraft] = useState<string | undefined>(undefined);
 	const [bindingDraft, setBindingDraft] = useState<BindingDraft | undefined>(undefined);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string | undefined>(undefined);
@@ -138,6 +140,7 @@ export function KanbanSettingsSurface({
 
 	const daysValue = daysDraft ?? String(board.config.autoArchiveDays);
 	const orchValue = orchDraft ?? board.config.orchestratorSessionId ?? "";
+	const approverValue = approverDraft ?? board.config.approverPersonId ?? "";
 	const bindings = Object.values(board.bindings);
 	const canEdit = !readOnly && onUpdateConfig !== undefined;
 
@@ -156,6 +159,15 @@ export function KanbanSettingsSurface({
 		void run(async () => {
 			await onUpdateConfig({ orchestratorSessionId: trimmed ? (trimmed as SessionId) : null });
 			setOrchDraft(undefined);
+		});
+	};
+
+	const saveApprover = () => {
+		if (!onUpdateConfig) return;
+		const trimmed = approverValue.trim();
+		void run(async () => {
+			await onUpdateConfig({ approverPersonId: trimmed ? trimmed : null });
+			setApproverDraft(undefined);
 		});
 	};
 
@@ -250,6 +262,34 @@ export function KanbanSettingsSurface({
 							disabled={pending}
 							label={t("clearOrchestrator")}
 							onChoose={() => void run(() => onUpdateConfig({ orchestratorSessionId: null }))}
+						/>
+					) : null}
+					<InputRow
+						data={{ "data-kanban-setting-approver": "" }}
+						description={t("approverHint")}
+						label={t("approverLabel")}
+						onChange={(next) => {
+							if (canEdit) setApproverDraft(next);
+						}}
+						onSubmit={canEdit ? saveApprover : undefined}
+						placeholder="person-id"
+						value={approverValue}
+					/>
+					{canEdit && approverDraft !== undefined ? (
+						<ActionRow
+							data={{ "data-kanban-save-approver": "" }}
+							disabled={pending}
+							label={t("save")}
+							onChoose={saveApprover}
+						/>
+					) : null}
+					{canEdit && board.config.approverPersonId !== undefined ? (
+						<ActionRow
+							danger
+							data={{ "data-kanban-clear-approver": "" }}
+							disabled={pending}
+							label={t("clearApprover")}
+							onChoose={() => void run(() => onUpdateConfig({ approverPersonId: null }))}
 						/>
 					) : null}
 				</RowList>

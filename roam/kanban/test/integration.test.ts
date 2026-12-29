@@ -776,4 +776,254 @@ describe("Kanban isolated server integration (P0/P1)", () => {
 		);
 		assert.equal(finalBoard.approvals[oldApproval.id]?.status, "invalidated");
 	});
+
+	it("R02: routes Orchestrator approvals strictly to configured approverPersonId and rejects unconfigured, wrong-person, revoked, expired, and duplicate answers", async () => {
+		const sessionR02 = await inst.makeSession("Worker R02");
+		const approverR02 = await person(
+			inst.server,
+			{ name: "ApproverR02", in: [inst.store.pi], role: "editor" },
+			context,
+		);
+		const otherEditor = await person(
+			inst.server,
+			{ name: "OtherEditorR02", in: [inst.store.pi], role: "editor" },
+			context,
+		);
+
+		const card = await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!(
+				{ orchestratorSessionId: sessionOrch, runMode: "limited", approverPersonId: null } as never,
+				ctx as never,
+			);
+			await b.upsertBinding!(
+				{
+					projectId: "proj-r02",
+					label: "Project R02",
+					provider: "github",
+					repoId: "repo-r02",
+					sessionId: sessionR02,
+					readOnly: false,
+					authorized: true,
+					maxConcurrent: 1,
+				} as never,
+				ctx as never,
+			);
+			const created = (await b.createCard!(
+				{ title: "R02 Approval Routing", projectId: "proj-r02" } as never,
+				ctx as never,
+			)) as KanbanCard;
+			const dispatch = (await b.dispatchCard!(
+				{ cardId: created.id, expectedVersion: created.version } as never,
+				ctx as never,
+			)) as { readonly dispatchId: string };
+			return { ...created, dispatchId: dispatch.dispatchId };
+		});
+
+		// 1. Without configured approverPersonId, Orchestrator request_approval MUST fail cleanly without leaving a pending record.
+		await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					await assert.rejects(() =>
+						bridge.orchestratorAction(
+							{
+								kind: "request_approval",
+								cardId: card.id,
+								action: "high_risk",
+								plan: "Do high-risk step",
+								risk: "Needs real approver",
+								alternative: "Abort",
+								recommendation: "Approve once",
+							},
+							ctx,
+						),
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+
+		const boardNoApprover = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.equal(
+			Object.values(boardNoApprover.approvals).some((a) => a.cardId === card.id),
+			false,
+		);
+
+		// 2. Configure approverPersonId; Orchestrator raises request strictly to approverR02.
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.updateConfig!({ approverPersonId: approverR02.person } as never, ctx as never);
+		});
+
+		const raised = await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					return await bridge.orchestratorAction(
+						{
+							kind: "request_approval",
+							cardId: card.id,
+							action: "high_risk",
+							plan: "Plan R02-A",
+							risk: "Risk R02-A",
+							alternative: "Alt",
+							recommendation: "Rec",
+						},
+						ctx,
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+		assert.ok(raised.approvalId !== undefined);
+		const aprId = raised.approvalId;
+
+		const boardRaised = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		const aprRec = boardRaised.approvals[aprId]!;
+		assert.equal(aprRec.approver, `person:${approverR02.person}`);
+
+		// 3. Another editor cannot answer a request addressed solely to approverR02.
+		const otherClient = await inst.server.client(
+			{ kind: "person", person: otherEditor.person, name: otherEditor.name },
+			context,
+		);
+		await assert.rejects(() =>
+			otherClient.root(async (ctx) => {
+				const req = await ctx.get(Request, { request: aprRec.requestId as RequestId });
+				try {
+					await req.answer!({ answer: { decision: "approve" } }, ctx);
+				} finally {
+					req.release();
+				}
+			}, context),
+		);
+
+		// 4. Revoke approverR02's access to sessionR02 before settlement -> approval is refused/invalidated.
+		await inst.store.setRole(
+			{
+				workspace: sessionR02,
+				party: { kind: "person", person: approverR02.person },
+				role: "none",
+				source: { kind: "manual" },
+				by: { kind: "person", person: inst.owner.person },
+			},
+			context,
+		);
+		const approverClient = await inst.server.client(
+			{ kind: "person", person: approverR02.person, name: approverR02.name },
+			context,
+		);
+		await approverClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: aprRec.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.reconcile!({} as never, ctx as never);
+		});
+		const afterRevoked = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.equal(afterRevoked.approvals[aprId]?.status, "invalidated");
+
+		// Restore approver access for expiry & single-consume checks.
+		await inst.store.unsetRole(
+			{
+				workspace: sessionR02,
+				party: { kind: "person", person: approverR02.person },
+				caller: { kind: "person", person: inst.owner.person },
+			},
+			context,
+		);
+
+		// 5. Expiry prevents execution.
+		const shortApr = await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					return await bridge.orchestratorAction(
+						{
+							kind: "request_approval",
+							cardId: card.id,
+							action: "high_risk",
+							plan: "Plan R02-Expiry",
+							risk: "Risk R02-Expiry",
+							alternative: "Alt",
+							recommendation: "Rec",
+							ttlMs: 1_000,
+						},
+						ctx,
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+		const shortRec = (await withBoard(inst.owner, async (_ctx, b) => b.board.value)).approvals[shortApr.approvalId!]!;
+		await delay(1_150);
+		await approverClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: shortRec.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+		await withBoard(inst.owner, async (ctx, b) => {
+			await b.reconcile!({} as never, ctx as never);
+		});
+		const afterExpired = await withBoard(inst.owner, async (_ctx, b) => b.board.value);
+		assert.notEqual(afterExpired.approvals[shortApr.approvalId!]?.status, "consumed");
+
+		// 6. Valid approval by approverR02 executes exactly once; repeat answer rejected.
+		const goodApr = await inst.server.host.root(
+			async (ctx) => {
+				const bridge = await ctx.get(KanbanAgentBridge, { session: sessionOrch });
+				try {
+					return await bridge.orchestratorAction(
+						{
+							kind: "request_approval",
+							cardId: card.id,
+							action: "high_risk",
+							plan: "Plan R02-Good",
+							risk: "Risk R02-Good",
+							alternative: "Alt",
+							recommendation: "Rec",
+						},
+						ctx,
+					);
+				} finally {
+					bridge.release();
+				}
+			},
+			context,
+			{ principal: { kind: "worker", session: sessionOrch } },
+		);
+		const goodRec = (await withBoard(inst.owner, async (_ctx, b) => b.board.value)).approvals[goodApr.approvalId!]!;
+		await approverClient.root(async (ctx) => {
+			const req = await ctx.get(Request, { request: goodRec.requestId as RequestId });
+			try {
+				await req.answer!({ answer: { decision: "approve" } }, ctx);
+			} finally {
+				req.release();
+			}
+		}, context);
+		const consumedBoard = await waitForBoard(
+			(b) => b.approvals[goodApr.approvalId!]?.status === "consumed",
+			"R02 valid approval consumed",
+		);
+		assert.equal(consumedBoard.approvals[goodApr.approvalId!]?.status, "consumed");
+		const dupReconcile = await withBoard(inst.owner, async (ctx, b) => {
+			return (await b.reconcile!({} as never, ctx as never)) as { readonly approvalsConsumed: number };
+		});
+		assert.equal(dupReconcile.approvalsConsumed, 0);
+	});
 });

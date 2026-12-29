@@ -141,6 +141,7 @@ export function applyCreateApproval(
 		readonly paramDigest: string;
 		readonly target: string;
 		readonly approver: string;
+		readonly approverPersonId?: string;
 		readonly plan: string;
 		readonly risk: string;
 		readonly alternative: string;
@@ -189,6 +190,7 @@ export function applyCreateApproval(
 		paramDigest: input.paramDigest,
 		target: input.target,
 		approver: input.approver,
+		...(input.approverPersonId === undefined ? {} : { approverPersonId: input.approverPersonId }),
 		plan: input.plan.slice(0, 1000),
 		risk: input.risk.slice(0, 1000),
 		alternative: input.alternative.slice(0, 1000),

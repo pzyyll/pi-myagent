@@ -617,7 +617,7 @@ export function applyReturnCard(
 	return { state: next, card: next.cards[updated.id]! };
 }
 
-/** Updates board-level configuration (`runMode`, `paused`, `autoArchiveDays`, `orchestratorSessionId`). */
+/** Updates board-level configuration (`runMode`, `paused`, `autoArchiveDays`, `orchestratorSessionId`, `approverPersonId`). */
 export function applyUpdateConfig(
 	state: BoardState,
 	patch: {
@@ -625,6 +625,7 @@ export function applyUpdateConfig(
 		readonly paused?: boolean;
 		readonly autoArchiveDays?: number;
 		readonly orchestratorSessionId?: BoardConfig["orchestratorSessionId"] | null;
+		readonly approverPersonId?: string | null;
 	},
 	meta: TransitionMeta,
 ): { readonly state: BoardState; readonly config: BoardConfig } {
@@ -640,6 +641,13 @@ export function applyUpdateConfig(
 		delete (nextConfig as { orchestratorSessionId?: BoardConfig["orchestratorSessionId"] }).orchestratorSessionId;
 	} else if (patch.orchestratorSessionId !== undefined) {
 		nextConfig.orchestratorSessionId = patch.orchestratorSessionId;
+	}
+	if (patch.approverPersonId === null) {
+		delete (nextConfig as { approverPersonId?: string }).approverPersonId;
+	} else if (patch.approverPersonId !== undefined) {
+		const trimmed = patch.approverPersonId.trim();
+		if (trimmed === "") delete (nextConfig as { approverPersonId?: string }).approverPersonId;
+		else nextConfig.approverPersonId = trimmed;
 	}
 	const next = addAudit(
 		{ ...state, revision: state.revision + 1, config: nextConfig },
