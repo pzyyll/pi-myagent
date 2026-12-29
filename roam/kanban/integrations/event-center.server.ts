@@ -6,6 +6,7 @@ import type { Ctx, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { EventCenterProvider } from "@pzyyll/event-center-pi-roam-provider/contract.server";
 import { kanbanPlugin } from "../plugin.ts";
 import type { IngestResult } from "../ingest.server.ts";
+import { EventCenterAvailability } from "./event-center-availability.contract.server.ts";
 
 export const EVENT_CENTER_CONSUMER_ID = "myroam.kanban.consumer";
 export const EVENT_CENTER_EVENT_TYPES = [
@@ -121,6 +122,27 @@ export async function withKanbanEventCenterProvider<T>(
 	}
 }
 
+/** Resolves the optional local availability signal on the server root. Returns undefined when unavailable. */
+export async function waitKanbanEventCenterChange(
+	root: Ctx<PiRoamPrincipal>,
+	after: string,
+): Promise<{ readonly revision: string } | undefined> {
+	let ref: Awaited<ReturnType<Ctx<PiRoamPrincipal>["get"]>> | undefined;
+	try {
+		ref = await root.get(EventCenterAvailability, { plugin: kanbanPlugin.name }, { readyTimeout: 500 });
+	} catch {
+		return undefined;
+	}
+	const availability = ref as unknown as {
+		waitForChange(input: { readonly after: string }, ctx: Ctx<PiRoamPrincipal>): Promise<{ readonly revision: string }>;
+	};
+	try {
+		return await availability.waitForChange({ after }, root);
+	} finally {
+		ref.release();
+	}
+}
+
 /**
  * Converts the trusted Event Center envelope into the Kanban ingest shape. Only recognized normalized GitHub
  * events with a numeric subject and title pass; anything else keeps just IDs and becomes a durable quarantine.
@@ -163,6 +185,11 @@ export type EventCenterCommitOutcome = { readonly acked: boolean; readonly reaso
 export type EventCenterPollerOptions = {
 	readonly signal: AbortSignal;
 	readonly getSources: () => Promise<readonly string[]>;
+	readonly waitForSourcesChange?: (signal: AbortSignal) => Promise<void>;
+	readonly waitForChange?: (
+		after: string,
+		signal: AbortSignal,
+	) => Promise<{ readonly revision: string } | undefined>;
 	readonly withProvider: <T>(work: (provider: ProviderPort) => Promise<T>) => Promise<T | undefined>;
 	readonly commit: (event: EventCenterDeliveryEvent) => Promise<EventCenterCommitOutcome>;
 	readonly retryMs?: number;
@@ -188,16 +215,29 @@ async function wait(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
-/** Runs the provider claim loop until cancelled. Never sends raw payloads or errors in NACK reasons or callbacks. */
+function waitForSources(
+	waitForSourcesChange: ((signal: AbortSignal) => Promise<void>) | undefined,
+	idleMs: number,
+	signal: AbortSignal,
+): Promise<void> {
+	if (waitForSourcesChange) return waitForSourcesChange(signal);
+	return wait(idleMs, signal);
+}
+
+/**
+ * Runs the Event Center consumer loop until cancelled. Uses EventCenterAvailability to wait with zero idle claims,
+ * then drains immediately with waitSeconds: 0. Never sends raw payloads or errors in NACK reasons or callbacks.
+ */
 export async function runEventCenterPoller(options: EventCenterPollerOptions): Promise<void> {
 	const retryMs = options.retryMs ?? 1000;
 	const maxRetryMs = options.maxRetryMs ?? 30_000;
 	const idleMs = options.idleMs ?? 2000;
-	const waitSeconds = options.claimWaitSeconds ?? 20;
 	const limit = options.limit ?? 10;
 	const subscribed = new Set<string>();
 	let failures = 0;
+	let lastRevision = "";
 	const nextDelay = () => Math.min(maxRetryMs, retryMs * 2 ** Math.min(failures, 5));
+
 	while (!options.signal.aborted) {
 		let sources: readonly string[];
 		try {
@@ -208,9 +248,15 @@ export async function runEventCenterPoller(options: EventCenterPollerOptions): P
 			continue;
 		}
 		if (sources.length === 0) {
+			subscribed.clear();
+			lastRevision = "";
 			failures = 0;
-			await wait(idleMs, options.signal);
+			await waitForSources(options.waitForSourcesChange, idleMs, options.signal);
 			continue;
+		}
+		const sourceSet = new Set(sources);
+		for (const id of [...subscribed]) {
+			if (!sourceSet.has(id)) subscribed.delete(id);
 		}
 		let retry = false;
 		for (const sourceId of sources) {
@@ -240,61 +286,121 @@ export async function runEventCenterPoller(options: EventCenterPollerOptions): P
 			await wait(nextDelay(), options.signal);
 			continue;
 		}
-		let batch: { readonly items: readonly EventCenterClaimedItem[] } | undefined;
-		try {
-			batch = await options.withProvider((provider) => provider.claim({ limit, waitSeconds }));
-		} catch {
-			subscribed.clear();
-			failures++;
-			options.onError?.("claim_failed");
-			await wait(nextDelay(), options.signal);
-			continue;
-		}
-		if (batch === undefined) {
-			subscribed.clear();
-			failures++;
-			options.onError?.("provider_unavailable");
-			await wait(nextDelay(), options.signal);
-			continue;
-		}
-		failures = 0;
-		let ackNeedsRetry = false;
-		for (const item of batch.items) {
+
+		// Wait for an availability revision before claiming. Source-config changes abort this wait to refresh subscriptions.
+		if (options.waitForChange) {
+			const waitAc = new AbortController();
+			const onStop = () => waitAc.abort();
 			if (options.signal.aborted) break;
-			const lease = { deliveryId: item.deliveryId, leaseToken: item.leaseToken };
-			let outcome: EventCenterCommitOutcome;
-			try {
-				outcome = await options.commit(item.event);
-			} catch {
-				outcome = { acked: false, reason: "kanban_persist_failed" };
+			options.signal.addEventListener("abort", onStop, { once: true });
+			let sourcesChanged = false;
+			if (options.waitForSourcesChange) {
+				void options.waitForSourcesChange(waitAc.signal).then(() => {
+					if (!waitAc.signal.aborted && !options.signal.aborted) {
+						sourcesChanged = true;
+						waitAc.abort();
+					}
+				}, () => undefined);
 			}
-			if (!outcome.acked) {
-				if (options.signal.aborted) break;
-				const reason =
-					outcome.reason === "source_not_authorized" ? "source_not_authorized" : "kanban_persist_failed";
-				try {
-					const result = await options.withProvider((provider) => provider.nack({ ...lease, error: reason }));
-					if (result === undefined) options.onError?.("nack_failed");
-				} catch {
-					options.onError?.("nack_failed");
+			let next: { readonly revision: string } | undefined;
+			try {
+				next = await options.waitForChange(lastRevision, waitAc.signal);
+			} catch {
+				if (options.signal.aborted) {
+					options.signal.removeEventListener("abort", onStop);
+					break;
 				}
+				if (sourcesChanged) {
+					options.signal.removeEventListener("abort", onStop);
+					continue;
+				}
+				subscribed.clear();
+				failures++;
+				options.onError?.("provider_unavailable");
+				options.signal.removeEventListener("abort", onStop);
+				await wait(nextDelay(), options.signal);
+				continue;
+			} finally {
+				options.signal.removeEventListener("abort", onStop);
+				waitAc.abort();
+			}
+			if (options.signal.aborted) break;
+			if (sourcesChanged) continue;
+			if (next === undefined) {
+				subscribed.clear();
+				failures++;
+				options.onError?.("provider_unavailable");
+				await wait(nextDelay(), options.signal);
 				continue;
 			}
+			lastRevision = next.revision;
+		}
+
+		// Drain immediately using waitSeconds: 0 while batches are full.
+		let ackNeedsRetry = false;
+		let drainFailed = false;
+		for (;;) {
+			if (options.signal.aborted) break;
+			let batch: { readonly items: readonly EventCenterClaimedItem[] } | undefined;
 			try {
-				const result = await options.withProvider((provider) => provider.ack(lease));
-				if (result === undefined) {
+				batch = await options.withProvider((provider) =>
+					provider.claim({ limit, waitSeconds: options.waitForChange ? 0 : (options.claimWaitSeconds ?? 0) }),
+				);
+			} catch {
+				subscribed.clear();
+				failures++;
+				options.onError?.("claim_failed");
+				drainFailed = true;
+				break;
+			}
+			if (batch === undefined) {
+				subscribed.clear();
+				failures++;
+				options.onError?.("provider_unavailable");
+				drainFailed = true;
+				break;
+			}
+			failures = 0;
+			for (const item of batch.items) {
+				if (options.signal.aborted) break;
+				const lease = { deliveryId: item.deliveryId, leaseToken: item.leaseToken };
+				let outcome: EventCenterCommitOutcome;
+				try {
+					outcome = await options.commit(item.event);
+				} catch {
+					outcome = { acked: false, reason: "kanban_persist_failed" };
+				}
+				if (!outcome.acked) {
+					if (options.signal.aborted) break;
+					const reason =
+						outcome.reason === "source_not_authorized" ? "source_not_authorized" : "kanban_persist_failed";
+					try {
+						const result = await options.withProvider((provider) => provider.nack({ ...lease, error: reason }));
+						if (result === undefined) options.onError?.("nack_failed");
+					} catch {
+						options.onError?.("nack_failed");
+					}
+					continue;
+				}
+				try {
+					const result = await options.withProvider((provider) => provider.ack(lease));
+					if (result === undefined) {
+						ackNeedsRetry = true;
+						options.onError?.("ack_failed");
+						break;
+					}
+				} catch {
 					ackNeedsRetry = true;
 					options.onError?.("ack_failed");
 					break;
 				}
-			} catch {
-				// The board commit is durable. Let the lease expire and redeliver; deduplication makes the retry safe.
-				ackNeedsRetry = true;
-				options.onError?.("ack_failed");
-				break;
 			}
+			if (ackNeedsRetry || batch.items.length < limit) break;
 		}
-		if (ackNeedsRetry) {
+		if (drainFailed) {
+			await wait(nextDelay(), options.signal);
+		} else if (ackNeedsRetry) {
+			lastRevision = "";
 			failures++;
 			await wait(nextDelay(), options.signal);
 		}

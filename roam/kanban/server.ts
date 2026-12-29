@@ -72,6 +72,7 @@ import {
 	type EventCenterDeliveryEvent,
 	runEventCenterPoller,
 	toKanbanEventEnvelope,
+	waitKanbanEventCenterChange,
 	withKanbanEventCenterProvider,
 } from "./integrations/event-center.server.ts";
 import {
@@ -498,6 +499,27 @@ export default defineFacet((host, self) => {
 
 	let boardWorkspace: WorkspaceId | undefined;
 	let loopTrigger: (() => void) | undefined;
+	let lastSourceIdsKey: string | undefined;
+	const sourceWaiters = new Set<() => void>();
+
+	const notifySourcesChanged = () => {
+		for (const wake of [...sourceWaiters]) {
+			sourceWaiters.delete(wake);
+			wake();
+		}
+	};
+
+	const waitForSourcesChange = (signal: AbortSignal) =>
+		new Promise<void>((resolve) => {
+			if (signal.aborted) return resolve();
+			const done = () => {
+				sourceWaiters.delete(done);
+				signal.removeEventListener("abort", done);
+				resolve();
+			};
+			sourceWaiters.add(done);
+			signal.addEventListener("abort", done, { once: true });
+		});
 
 	const triggerBackground = () => {
 		loopTrigger?.();
@@ -508,11 +530,20 @@ export default defineFacet((host, self) => {
 		const runtime = storeSelf.registry(ServerRuntime);
 
 		const readState = () => clonePlain(doc.value as BoardState);
-		const writeState = (state: BoardState, ctx: Context) =>
-			doc.change((draft) => {
-				writeDraftState(draft as BoardState, state);
-				return { revision: state.revision };
-			}, ctx);
+		const writeState = (state: BoardState, ctx: Context) => {
+			const nextKey = JSON.stringify(state.config.eventCenterSourceIds ?? []);
+			const changedSources = lastSourceIdsKey !== undefined && lastSourceIdsKey !== nextKey;
+			lastSourceIdsKey = nextKey;
+			return doc
+				.change((draft) => {
+					writeDraftState(draft as BoardState, state);
+					return { revision: state.revision };
+				}, ctx)
+				.then((res) => {
+					if (changedSources) notifySourcesChanged();
+					return res;
+				});
+		};
 
 		const dispatchGuard = (
 			root: Ctx<PiRoamPrincipal>,
@@ -697,12 +728,19 @@ export default defineFacet((host, self) => {
 					})();
 				};
 
+				lastSourceIdsKey = JSON.stringify(readState().config.eventCenterSourceIds ?? []);
 				const timer = setInterval(runOnce, BACKGROUND_INTERVAL_MS);
 				timer.unref?.();
 				loopTrigger = runOnce;
 				const providerLoop = runEventCenterPoller({
 					signal: controller.signal,
 					getSources: eventCenterSources,
+					waitForSourcesChange,
+					waitForChange: (after, signal) =>
+						runtime.value.host.root(
+							(root) => waitKanbanEventCenterChange(root, after),
+							withAbortSignal(signal, BACKGROUND_CONTEXT),
+						),
 					withProvider: (work) =>
 						runtime.value.host.root(
 							(root) => withKanbanEventCenterProvider(root, work),

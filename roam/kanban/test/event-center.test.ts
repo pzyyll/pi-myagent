@@ -313,4 +313,110 @@ describe("Event Center provider integration", () => {
 		});
 		assert.equal(idle.signal.aborted, true);
 	});
+
+	it("makes zero claims on a quiet board, drains hints during active work, and refreshes on source edits", async () => {
+		const controller = new AbortController();
+		let claimCalls = 0;
+		const claimWaits: number[] = [];
+		const subscribedSources: string[] = [];
+		let revisionCounter = 0;
+		let sources: string[] = ["source-a"];
+		let wakeWait: ((rev: string) => void) | undefined;
+		let wakeSources: (() => void) | undefined;
+		let drainEntered: (() => void) | undefined;
+		let releaseDrain: (() => void) | undefined;
+		const processed: string[] = [];
+
+		const runP = runEventCenterPoller({
+			signal: controller.signal,
+			retryMs: 10,
+			getSources: async () => [...sources],
+			waitForSourcesChange: (signal) =>
+				new Promise<void>((resolve) => {
+					wakeSources = resolve;
+					signal.addEventListener("abort", () => resolve(), { once: true });
+				}),
+			waitForChange: (after, signal) => {
+				const current = `rev-${revisionCounter}`;
+				if (revisionCounter > 0 && after !== current) {
+					return Promise.resolve({ revision: current });
+				}
+				return new Promise<{ revision: string } | undefined>((resolve) => {
+					const onAbort = () => {
+						wakeWait = undefined;
+						resolve(undefined);
+					};
+					wakeWait = (rev) => {
+						signal.removeEventListener("abort", onAbort);
+						resolve({ revision: rev });
+					};
+					signal.addEventListener("abort", onAbort, { once: true });
+				});
+			},
+			withProvider: async (work) =>
+				work({
+					async subscribe(input) {
+						subscribedSources.push(input.sourceId);
+						return { subscriptionId: `sub-${input.sourceId}` };
+					},
+					async claim(input) {
+						claimCalls++;
+						claimWaits.push(input.waitSeconds ?? -1);
+						if (claimCalls === 1) {
+							return { items: [item("d1", event({ id: "e1" }))] };
+						}
+						if (claimCalls === 2) {
+							return { items: [item("d2", event({ id: "e2" }))] };
+						}
+						return { items: [] };
+					},
+					async ack() {
+						return { status: "acknowledged" as const };
+					},
+					async nack() {
+						return { status: "retry" as const };
+					},
+				}),
+			commit: async (ev) => {
+				processed.push(ev.id);
+				if (ev.id === "e1") {
+					drainEntered?.();
+					await new Promise<void>((resolve) => {
+						releaseDrain = resolve;
+					});
+				}
+				return { acked: true };
+			},
+		} as EventCenterPollerOptions);
+
+		// Quiet configured board must make ZERO claims.
+		await new Promise((r) => setTimeout(r, 120));
+		assert.equal(claimCalls, 0);
+		assert.deepEqual(subscribedSources, ["source-a"]);
+
+		// Hint 1 starts drain; while d1 is committing, hint 2 arrives and must trigger immediate follow-up drain!
+		const enteredP = new Promise<void>((resolve) => {
+			drainEntered = resolve;
+		});
+		revisionCounter = 1;
+		wakeWait?.("rev-1");
+		await enteredP;
+		revisionCounter = 2;
+		wakeWait?.("rev-2");
+		releaseDrain?.();
+		await new Promise((r) => setTimeout(r, 120));
+		assert.deepEqual(processed, ["e1", "e2"]);
+		assert.ok(claimWaits.every((w) => w === 0), `expected waitSeconds=0, got ${claimWaits}`);
+
+		// Source edit during idle time cancels wait and subscribes source-b with NO extra claim.
+		const claimsBeforeEdit = claimCalls;
+		sources = ["source-a", "source-b"];
+		wakeSources?.();
+		await new Promise((r) => setTimeout(r, 120));
+		assert.ok(subscribedSources.includes("source-b"));
+		assert.equal(claimCalls, claimsBeforeEdit);
+
+		controller.abort();
+		await runP;
+	});
 });

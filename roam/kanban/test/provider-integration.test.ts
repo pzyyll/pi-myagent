@@ -21,6 +21,7 @@ type BoardRef = { readonly board: { readonly value: BoardState } } & Record<
 
 type Control = {
 	subscribe(input: Record<string, unknown>): void;
+	waitForChange(input: { readonly after: string }, signal: AbortSignal | undefined): Promise<{ revision: string }>;
 	claim(input: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ items: EventCenterClaimedItem[] }>;
 	ack(input: { readonly deliveryId: string }): Promise<void>;
 	nack(input: { readonly deliveryId: string; readonly error?: string }): Promise<void>;
@@ -28,18 +29,24 @@ type Control = {
 
 const controlKey = Symbol.for("myroam.kanban.test.event-center");
 const held: EventCenterClaimedItem[] = [];
-const waiting: Array<{ wake(items: EventCenterClaimedItem[]): void }> = [];
-let claimAborted = false;
+const waiting: Array<{ wake(revision: string): void }> = [];
+let waitCounter = 0;
+let waitAborted = false;
 let onAck: ((deliveryId: string) => Promise<void>) | undefined;
+let onClaim: ((item: EventCenterClaimedItem) => Promise<void>) | undefined;
 const actions: string[] = [];
 const subscriptions: Record<string, unknown>[] = [];
 const nacks: Array<{ deliveryId: string; error?: string }> = [];
 let claimCount = 0;
+let waitCalls = 0;
 
 function deliver(item: EventCenterClaimedItem): void {
-	const next = waiting.shift();
-	if (next) next.wake([item]);
-	else held.push(item);
+	held.push(item);
+	waitCounter++;
+	const rev = `fixture:${waitCounter}`;
+	while (waiting.length > 0) {
+		waiting.shift()!.wake(rev);
+	}
 }
 
 const control: Control = {
@@ -47,24 +54,27 @@ const control: Control = {
 		subscriptions.push(structuredClone(input));
 		actions.push(`subscribe:${String(input.sourceId)}`);
 	},
-	async claim(_input, signal) {
-		claimCount++;
-		if (signal?.aborted) {
-			claimAborted = true;
-			return { items: [] };
+	async waitForChange(input, signal) {
+		waitCalls++;
+		const current = `fixture:${waitCounter}`;
+		if (input.after === "" ? waitCounter > 0 : input.after !== current) {
+			return { revision: current };
 		}
-		if (held.length > 0) return { items: [held.shift()!] };
-		return await new Promise((resolve) => {
+		if (signal?.aborted) {
+			waitAborted = true;
+			throw new Error("cancelled");
+		}
+		return await new Promise((resolve, reject) => {
 			const waiter = {
-				wake(items: EventCenterClaimedItem[]) {
+				wake(revision: string) {
 					clear();
-					resolve({ items });
+					resolve({ revision });
 				},
 			};
 			const aborted = () => {
-				claimAborted = true;
+				waitAborted = true;
 				clear();
-				resolve({ items: [] });
+				reject(new Error("cancelled"));
 			};
 			const clear = () => {
 				const at = waiting.indexOf(waiter);
@@ -74,6 +84,13 @@ const control: Control = {
 			waiting.push(waiter);
 			signal?.addEventListener("abort", aborted, { once: true });
 		});
+	},
+	async claim(_input, signal) {
+		claimCount++;
+		if (signal?.aborted || held.length === 0) return { items: [] };
+		const next = held.shift()!;
+		await onClaim?.(next);
+		return { items: [next] };
 	},
 	async ack(input) {
 		await onAck?.(input.deliveryId);
@@ -186,6 +203,10 @@ test("isolated Kanban subscribes, persists before ACK, deduplicates, quarantines
 		assert.equal(subscriptions[0]?.plugin, "myroam.kanban");
 		assert.equal(subscriptions[0]?.sourceId, "source-r05");
 		assert.deepEqual((subscriptions[0]?.filter as { types?: string[] })?.types, [...EVENT_CENTER_EVENT_TYPES]);
+		// Quiet configured board waits for availability with ZERO claims.
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		assert.equal(claimCount, 0);
+		assert.ok(waitCalls >= 1);
 
 		const ackObservations: KanbanCard[][] = [];
 		onAck = async (deliveryId) => {
@@ -231,12 +252,17 @@ test("isolated Kanban subscribes, persists before ACK, deduplicates, quarantines
 		assert.equal(quarantined.deadLetters[0]?.eventId, "event-r05-unknown");
 		assert.equal(quarantined.deadLetters[0]?.sourceInstance, "source-r05");
 
-		// Revoking the source stops ingestion even for a claim already in flight; the event receives a safe NACK code.
-		await withBoard(inst.owner, async (ctx, board) => {
-			await board.updateConfig!({ eventCenterSourceIds: [] } as never, ctx as never);
-		});
+		// Revoking the source while a claim is already in flight stops ingestion; the event receives a safe NACK code.
+		onClaim = async (claimed) => {
+			if (claimed.deliveryId === "delivery-revoked") {
+				await withBoard(inst!.owner, async (ctx, board) => {
+					await board.updateConfig!({ eventCenterSourceIds: [] } as never, ctx as never);
+				});
+			}
+		};
 		deliver(eventItem("delivery-revoked", "event-r05-revoked"));
 		await waitFor(() => nacks.find((row) => row.deliveryId === "delivery-revoked"), "revoked-source NACK");
+		onClaim = undefined;
 		assert.equal(nacks.find((row) => row.deliveryId === "delivery-revoked")?.error, "source_not_authorized");
 		assert.equal(actions.includes("ack:delivery-revoked"), false);
 		assert.equal(
@@ -244,17 +270,25 @@ test("isolated Kanban subscribes, persists before ACK, deduplicates, quarantines
 			1,
 		);
 
-		// Re-authorizing resumes polling; closing the store aborts the pending provider claim.
+		// While unconfigured, delivering another item issues zero claims until re-authorized.
+		const claimsWhileDisabled = claimCount;
+		deliver(eventItem("delivery-while-disabled", "event-r05-disabled"));
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		assert.equal(claimCount, claimsWhileDisabled);
+
+		// Re-authorizing resumes availability waiting and drains the pending item; closing the store aborts the pending wait.
+		const waitsBeforeReauth = waitCalls;
 		await withBoard(inst.owner, async (ctx, board) => {
 			await board.updateConfig!({ eventCenterSourceIds: ["source-r05"] } as never, ctx as never);
 		});
-		const claimsBeforeClose = claimCount;
-		await waitFor(() => (claimCount > claimsBeforeClose ? true : undefined), "polling after reauthorization", 8000);
+		await waitFor(() => (waitCalls > waitsBeforeReauth ? true : undefined), "availability wait after reauthorization", 8000);
+		await waitFor(() => (actions.includes("ack:delivery-while-disabled") ? true : undefined), "pending item drained after reauth", 8000);
 		await inst.close();
 		closed = true;
-		assert.equal(claimAborted, true);
+		assert.equal(waitAborted, true);
 	} finally {
 		onAck = undefined;
+		onClaim = undefined;
 		delete (globalThis as Record<symbol, unknown>)[controlKey];
 		if (!closed) await inst?.close().catch(() => undefined);
 	}
